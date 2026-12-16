@@ -1,0 +1,39 @@
+# Security Audit Mode
+
+## Scope
+
+Hide! should carry ordinary network connections from macOS applications, including independent command-line tools, through the same full-tunnel policy. A user should not need per-tool proxy settings. No special application allowlist, local proxy or scanner integration is required. Inspector observes the selected policy without relaxing it.
+
+The preview is offline. It cannot verify system routing. All live checks start as **Not tested**.
+
+## Protocol contract
+
+- TCP connections follow the chosen path if supported. A successful local handshake alone cannot establish remote reachability.
+- UDP follows the explicit UDP policy. Tor cannot transport general UDP. Block unsupported datagrams and prevent implicit direct retries.
+- Raw IP, ICMP and custom packet semantics require separate verification for each backend. A stream proxy or a local synthetic reply does not demonstrate end-to-end packet delivery. Do not promise transparent support.
+- IPv4, IPv6 and DNS each need independent evidence. Identify any mandatory operating system exceptions and distinguish them from application traffic.
+
+## Acceptance checks
+
+Use a controlled Mac and owned test endpoints. Compare the selected policy, the effective route, the physical interface and the endpoint observation. Keep only redacted results. Never infer absence of leaks from a single public address lookup.
+
+| Check | Expected evidence |
+| --- | --- |
+| Standard GUI and CLI clients with no proxy configuration | Both follow the same full-tunnel policy |
+| DNS address mapping | Synthetic answers stay bound to the correct destination and identity. No stale mapping after a switch |
+| Destination integrity | The controlled receiver confirms the intended destination even for an unrecognized application payload |
+| Transport and packet size | Document delivery failures by address family and selected path. No silent fallback |
+| Local exposure | No unexpected listener or management port |
+| Bounded concurrent sessions | Resources return to baseline after cancellation and idle cleanup |
+| Tunnel loss, sleep and interface changes | No unapproved application egress during transitions. Confirm recovery independently |
+| Unknown protocol | Explicitly blocked where unsupported. Report uncertainty if the OS bypasses interception |
+
+## Reporting
+
+Show Passed, Failed, Not tested or Inconclusive per check with a timestamp and OS and engine versions. Keep policy review separate from measured results. Invalidate previous results after route changes. A failed or inconclusive check must not produce a verified protection state.
+
+See [connection design](connections.md), [Apple routing guidance](https://developer.apple.com/documentation/networkextension/routing-your-vpn-network-traffic) and [Tor SOCKS limitations](https://spec.torproject.org/socks-extensions.html).
+
+## Local Mihomo check
+
+Set `HIDE_TEST_MIHOMO` to an absolute path to a trusted local Mihomo binary, then run `swift test`. The two optional tests use Mihomo's config checker and synthetic loopback relays. Python 3 is required for the relay test. The tests cover the four preset rule sets, Hybrid's TCP and UDP choices and the absence of TCP fallback to a local direct witness after relay loss. They do not measure macOS full-tunnel interception.

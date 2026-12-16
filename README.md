@@ -2,7 +2,7 @@
 
 **A system-wide VPN client for macOS.** See the route your apps use, switch network identities and check what happens if a connection fails.
 
-> **Design preview** · Hide! is in development. The screens use sample data. No VPN build is available yet.
+> **Local preview** · The app uses sample routes and runs offline. The system tunnel is in development.
 
 ![Hide! overview with an illustrative route across Europe, a New identity button and automatic Tor bridge selection](.design/globe.png)
 
@@ -32,9 +32,22 @@ When protection is active, Hide! should send traffic through an approved tunnel 
 | VPN then Tor | Tor reached through VPN | Blocked |
 | Hybrid, explicitly selected | Tor | Selected VPN or blocked |
 
-## First milestone
+## Run the macOS preview
 
-Test a native macOS packet tunnel with Mihomo on a real Mac. Verify DNS, IPv4, IPv6 and UDP behavior across a network change and an engine failure. Publish the observed limits alongside the results.
+On macOS 14 or later with Swift 6, run:
+
+```sh
+./scripts/run-preview.sh
+swift test
+```
+
+The script builds and opens the local preview. It does not configure a VPN. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. To test import, paste this sample into **Profiles → Import profile**, then review it before applying.
+
+```json
+{"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}
+```
+
+The preview accepts Hide! JSON with sample server locations. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships.
 
 ## Contributing
 

@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import Hide
+
+@Test func strictRoutePlanDoesNotAcceptUnclassifiedTraffic() {
+    for preset in Preset.allCases {
+        let plan = RoutePlan(policy: preset.policy)
+        #expect(plan.rules.last == "MATCH,REJECT")
+        #expect(plan.rules.allSatisfy { !$0.contains("DIRECT") })
+        #expect(plan.udp == (preset.policy.udp ? .vpn : .block))
+    }
+    #expect(RoutePlan(policy: Preset.chained.policy).requiredOutbounds == [.torOverVPN])
+    #expect(RoutePlan(policy: Preset.hybrid.policy).requiredOutbounds == [.tor, .vpn])
+}
+
+private struct Relay: Encodable {
+    var name: Route
+    let type = "socks5"
+    let server = "127.0.0.1"
+    let port: Int
+    var udp: Bool
+}
+
+private struct EngineFixture: Encodable {
+    let mode = "rule"
+    let proxies: [Relay]
+    let rules: [String]
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
+               "Set HIDE_TEST_MIHOMO to run against a local engine binary."))
+func mihomoAcceptsPresetRules() throws {
+    guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    for preset in Preset.allCases {
+        let plan = RoutePlan(policy: preset.policy)
+        let config = EngineFixture(
+            proxies: plan.requiredOutbounds.sorted { $0.rawValue < $1.rawValue }.enumerated().map {
+                Relay(name: $0.element, port: 18080 + $0.offset, udp: $0.element == .vpn)
+            },
+            rules: plan.rules
+        )
+        let path = dir.appendingPathComponent("config.json")
+        try JSONEncoder().encode(config).write(to: path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: engine)
+        process.arguments = ["-t", "-d", dir.path, "-f", path.path]
+        let messages = Pipe()
+        process.standardOutput = messages
+        process.standardError = messages
+        try process.run()
+        let output = messages.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0,
+                "\(preset.rawValue): \(String(decoding: output, as: UTF8.self))")
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
+               "Set HIDE_TEST_MIHOMO to run against a local engine binary."))
+func mihomoHybridSelectsTCPAndUDPRelaysAndDoesNotFallBackToDirect() throws {
+    guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let plan = RoutePlan(policy: Preset.hybrid.policy)
+    let fixture = EngineFixture(proxies: [
+        Relay(name: .vpn, port: 18080, udp: true),
+        Relay(name: .tor, port: 18081, udp: false)
+    ], rules: plan.rules)
+    let config = dir.appendingPathComponent("config.json")
+    try JSONEncoder().encode(fixture).write(to: config)
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/mihomo_loopback.py")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["python3", script.path, engine, config.path]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let messages = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0, "\(String(decoding: messages, as: UTF8.self))")
+}

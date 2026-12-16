@@ -1,0 +1,36 @@
+#!/bin/zsh
+set -euo pipefail
+
+cd "${0:A:h:h}"
+swift build
+products="$(swift build --show-bin-path)"
+bundle="$PWD/.build/Hide Preview.app"
+ps -ax -o pid=,comm= | while read -r pid executable; do
+    if [[ "$executable" == "$bundle/Contents/MacOS/Hide" ]]; then
+        kill "$pid" 2>/dev/null || true
+    fi
+done
+mkdir -p "$bundle/Contents/"{MacOS,Resources}
+
+cp "$products/Hide" "$bundle/Contents/MacOS/Hide"
+ditto "$products/Hide_Hide.bundle" "$bundle/Contents/Resources/Hide_Hide.bundle"
+cat > "$bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Hide Preview</string>
+  <key>CFBundleDisplayName</key><string>Hide! Preview</string>
+  <key>CFBundleIdentifier</key><string>org.hideclient.preview</string>
+  <key>CFBundleExecutable</key><string>Hide</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+</dict>
+</plist>
+PLIST
+
+plutil -lint "$bundle/Contents/Info.plist"
+codesign --force --sign - "$bundle"
+open -n "$bundle"

@@ -41,3 +41,5 @@ Before packaging, verify Developer ID signing, provisioning, system extension ap
 ## Connection workflow
 
 For profiles, identities, imports, bridges, map previews or Security Audit Mode, read the [connection requirements](../../../docs/connections.md). Keep the profile editor common to built-in, imported and custom drafts. Keep New identity visible on Overview. Check that the map never reveals bridge locations or implies a verified physical path. Use controlled checks of the client for diagnostics.
+
+For system-wide application compatibility, including ordinary CLI traffic, apply the [client audit criteria](../../../docs/SECURITY_AUDIT.md). Keep preview results separate from observed protection.
