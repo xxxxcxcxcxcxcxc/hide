@@ -10,11 +10,11 @@ enum Destination: String, Identifiable, CaseIterable {
     var icon: String {
         switch self {
         case .overview: "house"
-        case .identities: "person.crop.circle"
-        case .profiles: "square.stack"
+        case .identities: "person"
+        case .profiles: "square.3.layers.3d"
         case .servers: "server.rack"
-        case .routing: "point.topleft.down.to.point.bottomright.curvepath"
-        case .bridges: "link"
+        case .routing: "point.3.connected.trianglepath.dotted"
+        case .bridges: "network"
         case .inspector: "magnifyingglass"
         case .settings: "gearshape"
         }

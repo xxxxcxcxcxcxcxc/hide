@@ -21,7 +21,7 @@ struct WorkspaceView: View {
                     Text("Hide!").font(.title2.bold())
                 } icon: {
                     if let image = Self.brandIcon {
-                        Image(nsImage: image).resizable().frame(width: 26, height: 26)
+                        Image(nsImage: image).resizable().frame(width: 38, height: 38)
                     } else {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -133,6 +133,7 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
+            SubscriptionSettings(identity: model.identity).id(model.identity.id)
             ImportedServers(identity: model.identity).padding(18).hidePanel()
             Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
             VStack(spacing: 0) {
@@ -153,15 +154,24 @@ struct WorkspaceView: View {
             }
             .hidePanel()
         case .routing:
+            Text("Connection policy").font(.headline)
+            HStack(spacing: 12) {
+                routeSummary("TCP", model.identity.profile.policy.tcp.rawValue, "arrow.right")
+                routeSummary("UDP", model.identity.profile.policy.udp ? "VPN or blocked" : "Blocked", "arrow.up.arrow.down")
+            }
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             Button("Edit routes…") { model.sheet = .profile }
         case .bridges:
+            Label("Bridge discovery is inactive in the preview", systemImage: "network.slash")
+                .font(.callout).foregroundStyle(.secondary)
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
         case .inspector:
             #if HIDE_PACKET_LAB
             PacketLabView()
             Divider()
             #endif
+            Label("Protection unverified", systemImage: "shield.slash")
+                .font(.title3.bold())
             Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
             Text("Configured policy").font(.headline)
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
@@ -175,15 +185,49 @@ struct WorkspaceView: View {
             }
             .hidePanel()
         case .settings:
-            Picker("Appearance", selection: $model.preferences.appearance) {
-                ForEach(Appearance.allCases, id: \.self) { choice in
-                    Text(choice.rawValue).tag(choice)
+            Text("Appearance").font(.headline)
+            VStack(alignment: .leading, spacing: 12) {
+                Label("App theme", systemImage: "circle.lefthalf.filled").font(.headline)
+                Picker("Appearance", selection: $model.preferences.appearance) {
+                    ForEach(Appearance.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
                 }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             .padding(18)
             .hidePanel()
+            Text("Connection").font(.headline)
+            VStack(spacing: 0) {
+                settingsLink("Profiles", "Configure TCP, UDP and bridge policy", "square.3.layers.3d", .profiles)
+                Divider().padding(.leading, 50)
+                settingsLink("VPN subscriptions", "Manage the current identity’s subscription", "server.rack", .servers)
+                Divider().padding(.leading, 50)
+                settingsLink("Tor bridges", "Choose a bridge policy and manage saved bridges", "network", .bridges)
+            }.hidePanel()
         }
+    }
+
+    private func routeSummary(_ title: String, _ value: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon).font(.callout).foregroundStyle(.secondary)
+            Text(value).font(.headline)
+        }
+        .padding(16).hidePanel()
+    }
+
+    private func settingsLink(_ title: String, _ subtitle: String, _ icon: String, _ destination: Destination) -> some View {
+        Button { model.destination = destination } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).frame(width: 24).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(16).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 

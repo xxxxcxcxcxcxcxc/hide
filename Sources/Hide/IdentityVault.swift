@@ -4,6 +4,7 @@ import Security
 enum IdentitySecret: String {
     case nodes = "imported-nodes"
     case bridges = "tor-bridges"
+    case subscription = "subscription-url"
 }
 
 struct IdentityVault {
