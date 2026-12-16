@@ -173,17 +173,50 @@ def log_evidence(log):
     return os.pread(log.fileno(), 262_144, 0).decode(errors="replace")
 
 
+def route_summary(entry):
+    if not entry:
+        return "no route"
+    return f"{entry.get('destination', 'unknown destination')} via {entry.get('interface', 'unknown interface')}"
+
+
+def route_change(label, before, after):
+    if before == after:
+        return None
+    changed = ", ".join(sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key)))
+    return f"{label} changed ({changed}): {route_summary(before)} -> {route_summary(after)}."
+
+
+def cleanup_changes(defaults, addresses, dns, targets, current_defaults, current_addresses, current_dns):
+    changes = []
+    for index, (_, family, address) in enumerate(targets):
+        label = "IPv4" if family == socket.AF_INET else "IPv6"
+        changes.append(route_change(f"{label} default route", defaults[index], current_defaults[index]))
+        changes.append(route_change(f"{label} test route {address}", addresses[index], current_addresses[index]))
+    if dns != current_dns:
+        changes.append("The system DNS snapshot changed. The lab did not configure a DNS server.")
+    return [change for change in changes if change]
+
+
 def wait_for_tunnel(process, previous, defaults, targets):
     deadline = time.monotonic() + 6
+    routes = [{} for _ in targets]
     while process.poll() is None and time.monotonic() < deadline:
-        if system_routes() != defaults:
-            raise RuntimeError("A default route changed during the scoped test.")
+        for index, current in enumerate(system_routes()):
+            label = "IPv4" if index == 0 else "IPv6"
+            change = route_change(f"{label} default route", defaults[index], current)
+            if change:
+                raise RuntimeError(change)
         routes = [route(kind, address) for kind, _, address in targets]
         interfaces = [entry.get("interface", "") for entry in routes]
         if len(set(interfaces)) == 1 and interfaces[0].startswith("utun") and interfaces[0] not in previous:
-            return
+            return interfaces[0]
         time.sleep(0.15)
-    raise RuntimeError("Both test addresses did not route to a new utun interface.")
+    state = ", ".join(
+        f"{address} -> {entry.get('interface', 'no route')}"
+        + (" (already present)" if entry.get("interface") in previous else "")
+        for (_, _, address), entry in zip(targets, routes)
+    )
+    raise RuntimeError(f"No common new utun captured both addresses. Last observed: {state}.")
 
 
 def send_probes(targets):
@@ -233,6 +266,12 @@ def run_live(engine):
     targets, addresses = select_targets()
     print("Selected test addresses: " + " and ".join(address for _, _, address in targets), flush=True)
     dns = dns_state()
+    existing_tunnels = sorted({
+        entry["interface"] for entry in defaults if entry.get("interface", "").startswith("utun")
+    })
+    if existing_tunnels:
+        print("A pre-existing tunnel already serves a default route: " + ", ".join(existing_tunnels), flush=True)
+
     with tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
         command = [
             SUDO, "-n", "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "--worker",
@@ -241,35 +280,50 @@ def run_live(engine):
             "--targets", *(address for _, _, address in targets),
         ]
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
+        problems = []
         try:
-            wait_for_tunnel(process, previous, defaults, targets)
+            interface = wait_for_tunnel(process, previous, defaults, targets)
+            print(f"Both test routes selected new interface {interface}.", flush=True)
             if dns_state() != dns:
                 raise RuntimeError("System DNS changed during this test.")
             send_probes(targets)
             check_unlisted_process(log, targets[0][2])
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(f"Probe stopped: {error}")
+        except KeyboardInterrupt:
+            problems.append("Probe stopped by the user.")
         finally:
-            process.stdin.close()
             try:
-                process.wait(timeout=7)
-            except subprocess.TimeoutExpired:
-                stop(process)
-            for _ in range(10):
-                routes_restored = (
-                    system_routes() == defaults
-                    and [route(kind, ip) for kind, _, ip in targets] == addresses
-                    and dns_state() == dns
-                )
-                if routes_restored:
-                    break
-                time.sleep(0.2)
-            else:
-                raise RuntimeError("A route or DNS setting differs from the initial state. Review the test host.")
-            if process.returncode:
-                raise RuntimeError(f"The privileged worker exited with status {process.returncode}.")
-            evidence = log_evidence(log)
-            if "using Hide-TUN-Lab" in evidence:
-                print("Mihomo recorded the test relay in its route decisions.")
-            print("Test routes, default routes and DNS match their initial state.")
+                process.stdin.close()
+                try:
+                    process.wait(timeout=7)
+                except subprocess.TimeoutExpired:
+                    stop(process)
+                if process.returncode:
+                    problems.append(f"The privileged worker exited with status {process.returncode}.")
+                for _ in range(10):
+                    changes = cleanup_changes(
+                        defaults, addresses, dns, targets, system_routes(),
+                        [route(kind, ip) for kind, _, ip in targets], dns_state()
+                    )
+                    if not changes:
+                        break
+                    time.sleep(0.2)
+                problems.extend(f"After stop: {change}" for change in changes)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                problems.append(f"Cleanup could not be verified: {error}")
+
+        evidence = log_evidence(log)
+        if problems:
+            engine_messages = [
+                line for line in evidence.splitlines()
+                if line.startswith("Native TUN lab: ") or 'level=error' in line
+            ]
+            problems.extend(engine_messages[-4:])
+            raise RuntimeError("\n".join(problems))
+        if "using Hide-TUN-Lab" in evidence:
+            print("Mihomo recorded the test relay in its route decisions.")
+        print("Test routes, default routes and DNS match their initial state.")
 
 
 def main():

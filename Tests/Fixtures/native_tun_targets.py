@@ -32,6 +32,24 @@ class NativeTunTargets(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "reserved test addresses"):
             worker_targets(["192.168.1.1", "2001:db8:14::14"])
 
+    def test_external_host_route_is_reported_separately_from_default_and_dns(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        default_v4 = {"destination": "default", "interface": "utun6"}
+        external_host = {"destination": "192.0.2.23", "interface": "utun6", "mask": "255.255.255.255"}
+        changes = lab["cleanup_changes"](
+            [default_v4, {}], [default_v4, {}], b"same-dns", targets,
+            [default_v4, {}], [external_host, {}], b"same-dns"
+        )
+        self.assertEqual(len(changes), 1)
+        self.assertIn("IPv4 test route 192.0.2.23 changed", changes[0])
+        self.assertIn("default via utun6 -> 192.0.2.23 via utun6", changes[0])
+
+    def test_dns_change_does_not_report_any_route_change(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        routes = [{}, {}]
+        changes = lab["cleanup_changes"](routes, routes, b"before", targets, routes, routes, b"after")
+        self.assertEqual(changes, ["The system DNS snapshot changed. The lab did not configure a DNS server."])
+
 
 if __name__ == "__main__":
     unittest.main()
