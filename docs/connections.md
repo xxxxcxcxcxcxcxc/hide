@@ -34,6 +34,8 @@ The local configuration checks cover a generated Tor configuration with networki
 
 Automatic prepares up to four distinct candidates, with the active identity's saved bridges before bundled entries. It skips transports the runtime cannot launch. A future live attempt must complete Tor bootstrap on the selected entry path before it can promote a candidate. Use the [Tor Project bridge distribution channels](https://support.torproject.org/tor-browser/circumvention/getting-bridges/) for new entries. [Onionoo](https://metrics.torproject.org/onionoo.html) publishes public relay data and sanitizes bridge endpoints.
 
+The direct Tor process runner can try vanilla bridges one at a time, wait for the bootstrap notice, and stop and remove private state before the next attempt. Local tests start a real Tor process with networking disabled and exercise timeout, shutdown, and exhaustion. Live bootstrap, managed transport supervision and wiring the runner into the system tunnel are pending.
+
 ## Globe
 
 Use a local geography dataset. Draw a logical route for the selected flow or circuit, with separate TCP and UDP views. Label evidence as configured, observed or unknown. Never infer a live circuit from a preset. Prefer country or unknown when the city is uncertain. Suppress local and bridge locations. Never send endpoints to a third-party map service. Hide stale markers immediately on identity changes. Provide an equivalent text list for VoiceOver and reduced motion.

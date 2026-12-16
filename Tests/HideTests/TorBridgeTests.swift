@@ -103,3 +103,35 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
         try await candidates.firstBootstrapped { _ in false }
     }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil,
+               "Set HIDE_TEST_TOR to exercise the local Tor process lifecycle."))
+func startsAndStopsTorWithNetworkingDisabled() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"])
+    let runtime = TorDirectRuntime()
+    let config = TorClientConfiguration(
+        bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
+    )
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 0)
+    #expect(await runtime.isRunning)
+    await #expect(throws: TorRuntimeError.bootstrapUnavailable) {
+        try await runtime.waitForBootstrap(timeout: .milliseconds(100))
+    }
+    try await runtime.stop()
+    #expect(await !runtime.isRunning)
+    // DisableNetwork prevents Tor from opening sockets, including the configured local listener.
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 19052,
+                             networkEnabled: false)
+    await #expect(throws: TorRuntimeError.bootstrapTimedOut) {
+        try await runtime.waitForBootstrap(timeout: .milliseconds(500))
+    }
+    #expect(await !runtime.isRunning)
+
+    let bridges = try TorBridge.parseList("192.0.2.20:9001 \(fingerprint)\n192.0.2.21:9001 \(fingerprint)")
+    await #expect(throws: TorConfigurationError.bootstrapFailed) {
+        try await TorDirectRuntime.startBridgeSession(
+            binary: URL(fileURLWithPath: path), saved: bridges, bundled: [], socksPort: 19052,
+            attemptTimeout: .milliseconds(500), networkEnabled: false
+        )
+    }
+}
