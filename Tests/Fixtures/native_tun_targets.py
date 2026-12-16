@@ -2,7 +2,10 @@
 
 from pathlib import Path
 import runpy
+import socket
+import subprocess
 import unittest
+from unittest.mock import patch
 
 lab = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/native-tun-lab.py"))
 choose = lab["select_targets"]
@@ -103,6 +106,21 @@ class NativeTunTargets(unittest.TestCase):
             self.assertIn("(DST-PORT,48406)", rule)
             self.assertIn("PROCESS-PATH", rule)
         self.assertEqual(rules[-1], "MATCH,REJECT")
+
+    def test_timeout_preserves_tcp_udp_and_bound_control_results(self):
+        target = worker_targets(["192.0.2.23", "2001:db8:14::14"])[0]
+        send_probes = lab["send_probes"]
+        with patch.dict(send_probes.__globals__, {
+            "route": lambda *_: {"interface": "utun7"},
+            "bound_control": lambda *_: ["bound control was attempted"],
+        }), patch("subprocess.run", side_effect=subprocess.TimeoutExpired("curl", 3)), patch("socket.socket") as make_socket:
+            probe = make_socket.return_value.__enter__.return_value
+            probe.recv.side_effect = socket.timeout("timed out")
+            failures = send_probes([target], "utun7")
+        self.assertEqual(len(failures), 5)
+        self.assertIn("curl did not exit", failures[0])
+        self.assertIn("UDP via address rule: relay timed out", failures[1])
+        self.assertEqual(failures[-1], "bound control was attempted")
 
 
 if __name__ == "__main__":

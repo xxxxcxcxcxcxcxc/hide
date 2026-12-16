@@ -4,6 +4,7 @@
 import argparse
 import ctypes
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ CURL = "/usr/bin/curl"
 WORKER_LIFETIME = 35
 APPLICATION_PORT = 48406
 CONTROL_PORT = 48407
+DARWIN_BOUND_IF = {socket.AF_INET: (socket.IPPROTO_IP, 25), socket.AF_INET6: (socket.IPPROTO_IPV6, 125)}
 LAB_ADDRESSES = {"inet": "198.18.25.1", "inet6": "fd7d:25ca:3510:90::1"}
 
 
@@ -287,20 +289,54 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
     raise RuntimeError(f"The selected routes did not reach a single lab interface. Last observed: {state}. {status}")
 
 
+def bound_control(target, interface):
+    kind, family, address = target
+    if not lab_interfaces({interface}, (kind,)):
+        return [f"{family.name} bound control unavailable: {interface} lacks its lab address."]
+    index = socket.if_nametoindex(interface)
+    outcomes = []
+    for transport, socktype in (("TCP", socket.SOCK_STREAM), ("UDP", socket.SOCK_DGRAM)):
+        label = f"{family.name} {transport} bound to {interface}"
+        try:
+            with socket.socket(family, socktype) as probe:
+                probe.settimeout(2)
+                level, option = DARWIN_BOUND_IF[family]
+                probe.setsockopt(level, option, index)
+                probe.bind((LAB_ADDRESSES[kind], 0))
+                probe.connect((address, CONTROL_PORT))
+                if transport == "TCP":
+                    probe.sendall(b"GET / HTTP/1.1\r\nHost: hide-tun-lab\r\nConnection: close\r\n\r\n")
+                    with http.client.HTTPResponse(probe) as response:
+                        response.begin()
+                        reply = response.read(len(REPLY) + 1)
+                else:
+                    probe.sendall(b"Hide UDP probe")
+                    reply = probe.recv(1024)
+            outcomes.append(f"{label}: " + ("local relay replied." if reply == REPLY else "unexpected reply."))
+        except (socket.timeout, http.client.HTTPException, OSError) as error:
+            outcomes.append(f"{label}: {error}.")
+    return outcomes
+
+
 def send_probes(targets, interface):
     failures = []
-    for kind, family, address in targets:
+    for target in targets:
+        kind, family, address = target
+        initial_errors = len(failures)
         endpoint = f"[{address}]" if family == socket.AF_INET6 else address
         for port, mode in ((CONTROL_PORT, "address rule"), (APPLICATION_PORT, "application rule")):
             if route(kind, address).get("interface") != interface:
                 raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
-            reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
-                                    "--max-time", "2", f"http://{endpoint}:{port}/"],
-                                   capture_output=True, timeout=3)
-            if reply.returncode == 0 and reply.stdout == REPLY:
-                print(f"{family.name} TCP via {mode}: local relay replied.", flush=True)
-            else:
-                failures.append(f"{family.name} TCP via {mode}: missing relay response (curl {reply.returncode}).")
+            try:
+                reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
+                                        "--max-time", "2", f"http://{endpoint}:{port}/"],
+                                       capture_output=True, timeout=3)
+                if reply.returncode == 0 and reply.stdout == REPLY:
+                    print(f"{family.name} TCP via {mode}: local relay replied.", flush=True)
+                else:
+                    failures.append(f"{family.name} TCP via {mode}: missing relay response (curl {reply.returncode}).")
+            except subprocess.TimeoutExpired:
+                failures.append(f"{family.name} TCP via {mode}: curl did not exit before the deadline.")
             try:
                 if route(kind, address).get("interface") != interface:
                     raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
@@ -311,8 +347,12 @@ def send_probes(targets, interface):
                         failures.append(f"{family.name} UDP via {mode}: unexpected response.")
                     else:
                         print(f"{family.name} UDP via {mode}: local relay replied.", flush=True)
-            except TimeoutError:
+            except socket.timeout:
                 failures.append(f"{family.name} UDP via {mode}: relay timed out.")
+            except OSError as error:
+                failures.append(f"{family.name} UDP via {mode}: {error}.")
+        if len(failures) != initial_errors:
+            failures.extend(bound_control(target, interface))
     return failures
 
 

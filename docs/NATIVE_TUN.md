@@ -45,3 +45,5 @@ If interface setup succeeds, use `--run --probe-family ipv4` or `--run --probe-f
 A successful lab establishes only scoped interception, the selected process rules and route cleanup. Full-system coverage, DNS interception and kill-switch behavior still require separate tests.
 
 Each traffic run compares a destination-and-port control on `48407` with the executable rules on `48406`. Both ports target the same local relay and both policies are restricted to the two reserved test addresses. The report lists each TCP and UDP result and includes the engine decisions for those addresses. The launcher stops sending probes if the selected test route leaves the lab interface.
+
+If an ordinary probe times out, the launcher continues the other transport checks and repeats the control with sockets explicitly bound to the lab interface and its source address. This compares the normal path with an interface-specific diagnostic. A response only on the bound socket does not establish system-wide coverage.
