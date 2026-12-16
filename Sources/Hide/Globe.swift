@@ -61,7 +61,10 @@ struct Globe: View {
                     context.stroke(path, with: .color(tint), lineWidth: 2)
                 }
                 previous = point
+                context.fill(Path(ellipseIn: CGRect(x: point.x-9,y: point.y-9,width: 18,height: 18)),
+                             with: .color(tint.opacity(0.25)))
                 context.fill(Path(ellipseIn: CGRect(x: point.x-5,y: point.y-5,width: 10,height: 10)), with: .color(tint))
+                context.fill(Path(ellipseIn: CGRect(x: point.x-3,y: point.y-3,width: 6,height: 6)), with: .color(.white))
                 let left = city == "London" || city == "Paris"
                 context.draw(Text(city).font(.headline), at: CGPoint(x: point.x + (left ? -12 : 12), y: point.y),
                              anchor: left ? .trailing : .leading)
@@ -72,6 +75,6 @@ struct Globe: View {
             if cities.isEmpty { Text("Blocked by profile").padding().background(.regularMaterial, in: Capsule()) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel(cities.isEmpty ? "Blocked" : cities.joined(separator: " to "))
+        .accessibilityLabel(cities.isEmpty ? "Illustrative route, blocked by profile" : "Illustrative route, " + cities.joined(separator: " to "))
     }
 }

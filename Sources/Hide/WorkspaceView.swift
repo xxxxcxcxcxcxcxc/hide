@@ -136,7 +136,9 @@ struct WorkspaceView: View {
 private struct Overview: View {
     @Bindable var model: Workspace
     @Environment(\.colorScheme) private var colorScheme
+    @State private var compactRoute = false
     private var profile: ConnectionProfile { model.identity.profile }
+    private var cities: [String] { profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -157,8 +159,14 @@ private struct Overview: View {
                 .buttonStyle(.borderedProminent)
                 .tint(colorScheme == .dark ? .mint : .teal)
         }
-        Globe(cities: profile.policy.cities(forUDP: model.forUDP, server: profile.server))
-            .frame(height: 320)
+        Group {
+            if compactRoute {
+                compactRouteView
+            } else {
+                Globe(cities: cities)
+                    .frame(height: 430)
+            }
+        }
             .overlay(alignment: .topLeading) {
                 Picker("Transport", selection: $model.forUDP) {
                     Text("TCP").tag(false)
@@ -177,6 +185,10 @@ private struct Overview: View {
                     .background(.regularMaterial, in: Capsule())
                     .padding(12)
             }
+        Button(compactRoute ? "Show globe" : "Show compact route") {
+            compactRoute.toggle()
+        }
+        .buttonStyle(.link)
         VStack(spacing: 0) {
             detail("Profile", profile.policy.title) { model.sheet = .profile }
             Divider()
@@ -189,6 +201,22 @@ private struct Overview: View {
         Button("View checks") { model.destination = .inspector }
             .buttonStyle(.link)
             .tint(colorScheme == .dark ? .mint : .teal)
+    }
+
+    private var compactRouteView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: cities.isEmpty ? "hand.raised" : "point.3.connected.trianglepath.dotted")
+                .font(.largeTitle)
+                .foregroundStyle(colorScheme == .dark ? Color.mint : Color.teal)
+            Text(cities.isEmpty ? "Blocked by profile" : cities.joined(separator: "  →  "))
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 200)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
     }
 
     private func detail(_ name: String, _ value: String, action: @escaping () -> Void) -> some View {
