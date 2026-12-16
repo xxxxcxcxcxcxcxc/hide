@@ -1,0 +1,48 @@
+# Connection design
+
+Design requirements for Hide! on macOS. These controls are planned. No tunnel is running in the preview.
+
+## Start from a profile
+
+Open **Profiles → Add profile**. Choose **Use a preset**, **Build your own** or **Import**. All three paths open the same editable draft. A profile describes routing. An identity supplies its own subscription choices, credentials, DNS preferences and bridge policy. Switching identities must never overwrite a shared profile.
+
+| Preset | Application TCP | General UDP | When a required component fails |
+| --- | --- | --- | --- |
+| VPN | Selected VPN | VPN if supported | Block affected traffic |
+| Tor only | Tor with no upstream VPN | Block | Keep traffic blocked |
+| Tor over VPN | Tor reached through VPN | Block | Never retry Tor outside the VPN |
+| Hybrid | Tor | Selected VPN | Block each failed path, including dependent paths |
+
+For Hybrid, offer **Reach Tor through VPN** separately and explain its effect on the Tor entry connection. Warn that TCP and UDP can expose different public addresses. Handle name resolution independently. Keep Tor destination names within Tor, including onion names. Do not send all DNS to the UDP path. Explicitly block any unhandled traffic. Full tunnel applies to every preset.
+
+## Build and import
+
+1. Choose a subscription or server. Show capabilities as supported, unavailable or unverified.
+2. Select the TCP path and an independent UDP policy. Offer DNS and bridge choices valid for that combination. Explain unavailable options in place.
+3. Preview effective routes for TCP, UDP, DNS, IPv6 and unknown traffic. Show what happens on failure. Mark rules that cannot be represented safely. Offer GeoIP and domain rule sets under Advanced.
+4. Save a draft or choose **Apply**. Keep the existing protected session until a safe transition is ready. A failed transition must never enable direct access.
+
+Support pasted text, local files and HTTPS subscriptions. Prioritize Mihomo YAML, then compatible sing-box JSON and WireGuard or AmneziaWG profiles as validated. Report exactly what was imported, changed, rejected or unsupported. Never silently reinterpret arbitrary third-party configurations. Parse locally with bounded size, nesting and references. Never execute embedded scripts or fetch nested resources without review. Keep credentials and signed URLs out of previews and exports. Treat redirects, private addresses and policy-changing updates as trust boundaries. Preserve the last working version. Offer **Duplicate and edit** for presets and remote profiles.
+
+## Identity and bridges
+
+Keep the active identity selector and **New identity** visible on Overview and in the menu bar. The selector switches to an existing identity. The button opens a sheet to choose a name, allowed subscriptions, profile, DNS and bridge policy. Show the proposed changes before applying them. On activation, hold traffic, retire old sessions, isolate resolver and Tor state, verify the new policy and report the observed result. A new identity cannot clear browser cookies or guarantee a new exit IP.
+
+**Tor bridges** opens a sheet with Off, Automatic and Manual. In Automatic, try permitted saved or bundled options through the required entry path. Reuse a working bridge. If none works, offer **Request bridges** through an official Tor Project channel. Surface a CAPTCHA if required. Offer manual paste, cancellation, retry and an explanation of failure. If bridges are required, never silently connect without one. Keep bridge data out of screenshots, logs and geographic views.
+
+## Globe
+
+Use a local geography dataset. Draw a logical route for the selected flow or circuit, with separate TCP and UDP views. Label evidence as configured, observed or unknown. Never infer a live circuit from a preset. Prefer country or unknown when the city is uncertain. Suppress local and bridge locations. Never send endpoints to a third-party map service. Hide stale markers immediately on identity changes. Provide an equivalent text list for VoiceOver and reduced motion.
+
+## Security Audit Mode
+
+Inspector checks Hide! itself with synthetic traffic and controlled test endpoints. Keep full-tunnel protection active. Compare intended and observed DNS handling, address family, route and failure behavior. Distinguish synthetic DNS answers and local responses from verified remote results. Check for stale address mappings after identity changes, unexpected destination changes, resource growth and recovery under bounded load. Keep the report local and redact secrets.
+
+| Test | Expected outcome |
+| --- | --- |
+| Import with a direct catch-all or management listener | Explain the conflict and prevent unsafe activation |
+| Required bridge unavailable | Display recovery options and preserve the block |
+| UDP unavailable in Hybrid | Block UDP without direct fallback |
+| Multiple Tor circuits or missing city data | Select a flow or show uncertainty instead of inventing a route |
+| Switch identities while resolving a name | No old result or location appears in the new session |
+| Engine failure or incomplete evidence | Distinguish verified blocking from unverified protection |

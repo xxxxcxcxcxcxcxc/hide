@@ -37,3 +37,7 @@ Record OS and engine versions, test scope, exceptions and unverified cases. Do n
 ## Distribution
 
 Before packaging, verify Developer ID signing, provisioning, system extension approval and notarization on a clean Mac. Review the license and redistribution obligations for each pinned dependency. Keep the project license undecided until the maintainer selects it.
+
+## Connection workflow
+
+For profiles, identities, imports, bridges, map previews or Security Audit Mode, read the [connection requirements](../../../docs/connections.md). Keep the profile editor common to built-in, imported and custom drafts. Keep New identity visible on Overview. Check that the map never reveals bridge locations or implies a verified physical path. Use controlled checks of the client for diagnostics.

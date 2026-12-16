@@ -4,7 +4,7 @@
 
 Hide! aims to answer two questions at a glance. Where is my traffic going? What happens if that route fails?
 
-[Design brief](.design/brief.md) · [Contributor instructions](AGENTS.md)
+[Design brief](.design/brief.md) · [Connection design](docs/connections.md) · [Globe preview](.design/globe.png) · [Contributor instructions](AGENTS.md)
 
 > [!NOTE]
 > This repository contains design and development notes. There is no installable client yet.
