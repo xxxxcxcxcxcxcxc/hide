@@ -347,13 +347,7 @@ private struct Overview: View {
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.45)
                     .accessibilityAddTraits(.isHeader)
-                Picker("Active identity", selection: model.identityBinding) {
-                    ForEach(model.preferences.identities) { identity in
-                        Text(identity.name).tag(identity.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 170, alignment: .leading)
+                identityMenu
             }
             Spacer()
             Button { model.sheet = .identity } label: {
@@ -410,6 +404,30 @@ private struct Overview: View {
         Button("View checks") { model.destination = .inspector }
             .buttonStyle(.link)
             .foregroundStyle(model.preferences.appearance.accent)
+    }
+
+    private var identityMenu: some View {
+        let name = model.identity.name
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let nameWidth = ceil((name as NSString).size(withAttributes: [.font: font]).width)
+        return Menu {
+            Picker("Active identity", selection: model.identityBinding) {
+                ForEach(model.preferences.identities) { identity in
+                    Text(identity.name).tag(identity.id)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Text(name)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: min(nameWidth + 2, 210), alignment: .leading)
+        }
+        .fixedSize()
+        .accessibilityLabel("Active identity")
+        .accessibilityValue(name)
+        .help(name)
     }
 
     private func transportButton(_ title: String, udp: Bool) -> some View {

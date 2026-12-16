@@ -72,12 +72,13 @@ func mihomoParsesImportedEndpointTypes() throws {
     let sampleNodes = try MihomoImport.decode(Data(sample.utf8)).nodes
     let amneziaNodes = try MihomoImport.decode(Data(exampleAmnezia.utf8)).nodes
     for node in sampleNodes + amneziaNodes {
-        let config: [String: Any] = [
-            "mode": "rule", "proxies": [node.config(named: Route.vpn.rawValue)],
-            "rules": RoutePlan(policy: Preset.vpn.policy).rules
-        ]
+        let config = MihomoVPNConfiguration(
+            policy: Preset.vpn.policy,
+            candidates: VPNCandidates(nodes: [node]),
+            verified: .init(tcp: [node.id], udp: [node.id])
+        )
         let path = dir.appendingPathComponent("config.json")
-        try JSONSerialization.data(withJSONObject: config, options: [.withoutEscapingSlashes]).write(to: path)
+        try config.encode().write(to: path)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: engine)
         process.arguments = ["-t", "-d", dir.path, "-f", path.path]
@@ -173,4 +174,29 @@ proxies:
     #expect(throws: WireGuardImportError.invalid) {
         try WireGuardImport.decode(Data((source + "\nPostUp = ignored").utf8))
     }
+}
+
+@Test func compiledVPNConfigUsesOnlyVerifiedTransportRoutes() throws {
+    let imported = try MihomoImport.decode(Data(sample.utf8))
+    let first = imported.nodes[0]
+    let second = imported.nodes[1]
+    let candidates = VPNCandidates(nodes: imported.nodes)
+    let config = MihomoVPNConfiguration(
+        policy: Preset.vpn.policy, candidates: candidates, verified: .init(tcp: [first.id], udp: [second.id])
+    )
+    let data = try config.encode()
+    let document = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(Set(document.keys) == ["mode", "allow-lan", "proxies", "rules"])
+    #expect(document["allow-lan"] as? Bool == false)
+    #expect(document["rules"] as? [String] == [
+        "NETWORK,udp,Hide-node-" + second.id.uuidString,
+        "NETWORK,tcp,Hide-node-" + first.id.uuidString,
+        "MATCH,REJECT",
+    ])
+    let unverified = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: candidates, verified: .init())
+    let blocked = try #require(JSONSerialization.jsonObject(with: unverified.encode()) as? [String: Any])
+    #expect(blocked["rules"] as? [String] == ["NETWORK,udp,REJECT", "NETWORK,tcp,REJECT", "MATCH,REJECT"])
+    #expect((blocked["proxies"] as? [[String: Any]])?.isEmpty == true)
+    let chained = MihomoVPNConfiguration(policy: Preset.chained.policy, candidates: candidates, verified: config.verified)
+    #expect(throws: MihomoVPNConfigurationError.requiresTorRuntime) { try chained.encode() }
 }
