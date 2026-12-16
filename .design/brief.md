@@ -46,9 +46,9 @@ Provide both light and dark appearances. The [comparison](monochrome.png) propos
 
 The [light and dark comparison](minimal.png) revisits the first sidebar layout. Use a single thin line between route icons. Keep Profile, Kill switch and DNS visible. Put detailed checks in Inspector and surface failures directly on Overview. A map could be an optional detail in Servers. The preview uses illustrative data.
 
-## Identity and globe exploration
+## Selected direction · Identity and globe
 
-Keep the minimal sidebar in both appearances. Put **New identity** next to the active identity on Overview. Let users switch between the compact route and a globe with separate TCP and UDP views. Keep Automatic bridge selection reachable from Overview. See [connection flows and failure states](../docs/connections.md).
+The maintainer selected the globe overview for the primary screen. Keep the minimal sidebar in both appearances. Put **New identity** next to the active identity on Overview. Let users switch between the compact route and a globe with separate TCP and UDP views. Keep Automatic bridge selection reachable from Overview. See [connection flows and failure states](../docs/connections.md).
 
 ![Overview with a globe and New identity control](globe.png)
 

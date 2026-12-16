@@ -1,17 +1,25 @@
 # Hide!
 
-**A system-wide VPN client for macOS, in design.**
+**A system-wide VPN client for macOS.** See the route your apps use, switch network identities and check what happens if a connection fails.
 
-Hide! aims to answer two questions at a glance. Where is my traffic going? What happens if that route fails?
+> **Design preview** · Hide! is in development. The screens use sample data. No VPN build is available yet.
 
-[Design brief](.design/brief.md) · [Connection design](docs/connections.md) · [Globe preview](.design/globe.png) · [Contributor instructions](AGENTS.md)
+![Hide! overview with an illustrative route across Europe, a New identity button and automatic Tor bridge selection](.design/globe.png)
 
-> [!NOTE]
-> This repository contains design and development notes. There is no installable client yet.
+[Design brief](.design/brief.md) · [Connection profiles](docs/connections.md) · [Contributor guide](AGENTS.md)
 
-![Hide! in light and dark modes with a fictional route map](.design/monochrome.png)
+## One place to manage your connection
 
-*Interface concept with sample data. No live measurements.*
+- **Switch identities.** Choose an existing identity or create one with its own subscriptions, DNS preferences and bridge policy.
+- **Explore the route.** Toggle between TCP and UDP. The globe illustrates approximate server locations. The arcs do not trace the physical path of packets.
+- **Choose a profile.** Start with a preset, import a configuration or build your own. Review the routing policy before applying it.
+- **Manage Tor bridges.** Try saved bridges automatically, request more through Tor Project or enter one manually. Bridge locations stay hidden.
+
+## Light and dark appearances
+
+![Compact route concept in light and dark modes with a sidebar and a minimal connection diagram](.design/minimal.png)
+
+The compact view keeps the active profile, kill switch and DNS policy visible alongside the route.
 
 ## How routing should work
 
