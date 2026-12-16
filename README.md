@@ -1,5 +1,7 @@
 # Hide!
 
+<img src=".design/brand/hide-icon.png" alt="Hide! folded mint H app icon" width="104">
+
 **A system-wide VPN client for macOS.** See the route your apps use, switch network identities and check what happens if a connection fails.
 
 > **Local preview** · The app uses sample routes and runs offline. The system tunnel is in development.
@@ -41,7 +43,7 @@ On macOS 14 or later with Swift 6, run:
 swift test
 ```
 
-The script builds and opens the local preview. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships.
+The script builds and opens the local preview. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships. The separate [macOS packet lab](docs/PACKET_LAB.md) tests delivery to a signed Network Extension.
 
 ### Preview import formats
 

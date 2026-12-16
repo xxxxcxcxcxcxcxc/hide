@@ -13,7 +13,12 @@ struct Globe: View {
                        y: sin(center) * cos(lat) * cos(lon) - cos(center) * sin(lat))
     }
     static let land: Path = {
-        guard let url = Bundle.module.url(forResource: "coast", withExtension: "json"),
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle.main
+        #endif
+        guard let url = bundle.url(forResource: "coast", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let rings = try? JSONDecoder().decode([[[Double]]].self, from: data) else { return Path() }
         var result = Path()

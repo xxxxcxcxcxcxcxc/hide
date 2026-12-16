@@ -14,6 +14,7 @@ mkdir -p "$bundle/Contents/"{MacOS,Resources}
 
 cp "$products/Hide" "$bundle/Contents/MacOS/Hide"
 ditto "$products/Hide_Hide.bundle" "$bundle/Contents/Resources/Hide_Hide.bundle"
+./scripts/make-app-icon.sh "$bundle/Contents/Resources/HideAppIcon.icns"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -22,10 +23,11 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Hide Preview</string>
   <key>CFBundleDisplayName</key><string>Hide! Preview</string>
   <key>CFBundleIdentifier</key><string>org.hideclient.preview</string>
+  <key>CFBundleIconFile</key><string>HideAppIcon</string>
   <key>CFBundleExecutable</key><string>Hide</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleVersion</key><string>4</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict>
 </plist>

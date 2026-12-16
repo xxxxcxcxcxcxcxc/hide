@@ -3,6 +3,9 @@ import SwiftUI
 struct WorkspaceView: View {
     @Bindable var model: Workspace
 
+    private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) }
+
     var body: some View {
         NavigationSplitView {
             List(selection: $model.destination) {
@@ -11,10 +14,17 @@ struct WorkspaceView: View {
                 }
             }
             .safeAreaInset(edge: .top, alignment: .leading) {
-                Label("Hide!", systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.title2.bold())
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
+                Label {
+                    Text("Hide!").font(.title2.bold())
+                } icon: {
+                    if let image = Self.brandIcon {
+                        Image(nsImage: image).resizable().frame(width: 26, height: 26)
+                    } else {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
             }
             .navigationSplitViewColumnWidth(min: 155, ideal: 180, max: 225)
         } detail: {
@@ -100,6 +110,10 @@ struct WorkspaceView: View {
         case .bridges:
             TorBridgeSettings(model: model).id(model.identity.id)
         case .inspector:
+            #if HIDE_PACKET_LAB
+            PacketLabView()
+            Divider()
+            #endif
             Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
             Text("Configured policy").font(.headline)
             PolicyRows(policy: model.identity.profile.policy)
