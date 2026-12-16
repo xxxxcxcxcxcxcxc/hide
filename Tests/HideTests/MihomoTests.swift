@@ -208,3 +208,19 @@ func nativeTunLabConfigValidatesWithoutAdministratorAccess() throws {
     try verifyProcess(executable: "/usr/bin/python3",
                       arguments: ["-B", launcher.path, "--check", "--interface-only", "--engine", engine])
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
+               "Set HIDE_TEST_PINNED_MIHOMO to validate native TUN with the pinned arm64 binary."))
+func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let configuration = try #require(JSONSerialization.jsonObject(with: MihomoNativeTUNPreflight.configuration()) as? [String: Any])
+    let tun = try #require(configuration["tun"] as? [String: Any])
+    #expect(configuration["rules"] as? [String] == ["MATCH,REJECT"])
+    #expect(tun["route-address"] as? [String] == ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"])
+    #expect(configuration["external-controller"] == nil)
+    #expect(configuration["mixed-port"] == nil)
+    await #expect(throws: MihomoPreflightError.unverifiedBinary) {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: "/usr/bin/true"))
+    }
+    try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
+}

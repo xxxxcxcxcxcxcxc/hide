@@ -108,6 +108,7 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
                "Set HIDE_TEST_TOR to exercise the local Tor process lifecycle."))
 func startsAndStopsTorWithNetworkingDisabled() async throws {
     let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"])
+    try await TorDirectRuntime.runOfflineCheck(binary: URL(fileURLWithPath: path))
     let runtime = TorDirectRuntime()
     let config = TorClientConfiguration(
         bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil

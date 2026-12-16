@@ -18,6 +18,26 @@ actor TorDirectRuntime {
 
     var isRunning: Bool { session?.process.isRunning == true }
 
+    static func runOfflineCheck(binary: URL) async throws {
+        let runtime = TorDirectRuntime()
+        let configuration = TorClientConfiguration(
+            bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
+        )
+        try Task.checkCancellation()
+        try await runtime.launch(binary: binary, configuration: configuration, socksPort: 0, networkEnabled: false)
+        do {
+            try await runtime.waitForNotice(
+                "[notice] DisableNetwork is set. Tor will not make or accept non-control network connections.",
+                timeout: .seconds(3),
+                timeoutError: .offlineStartupTimedOut
+            )
+        } catch {
+            try await runtime.stop()
+            throw error
+        }
+        try await runtime.stop()
+    }
+
     static func startBridgeSession(binary: URL, saved: [TorBridge], bundled: [TorBridge],
                                    socksPort: UInt16, attemptTimeout: Duration,
                                    networkEnabled: Bool = true) async throws
@@ -66,7 +86,8 @@ actor TorDirectRuntime {
             guard !config.split(separator: "\n").contains(where: { $0.hasPrefix("ClientTransportPlugin ") }) else {
                 throw TorRuntimeError.managedTransportRequiresSupervisor
             }
-            try (config + "SafeLogging 1\nLog notice stdout\n").write(to: torrc, atomically: true, encoding: .utf8)
+            try (config + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
+                .write(to: torrc, atomically: true, encoding: .utf8)
             let log = directory.appendingPathComponent("tor.log")
             try Data().write(to: log)
             let output = try FileHandle(forWritingTo: log)
@@ -91,29 +112,38 @@ actor TorDirectRuntime {
     /// Bootstrap is a circuit readiness signal. The tunnel owner still has to verify actual egress.
     func waitForBootstrap(timeout: Duration) async throws {
         guard let session, session.socksPort != 0 else { throw TorRuntimeError.bootstrapUnavailable }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
         do {
-            while clock.now < deadline {
-                try Task.checkCancellation()
-                guard self.session?.process === session.process, session.process.isRunning else {
-                    throw TorRuntimeError.processExited
-                }
-                let output = try FileHandle(forReadingFrom: session.log)
-                defer { try? output.close() }
-                let end = try output.seekToEnd()
-                try output.seek(toOffset: end > 65_536 ? end - 65_536 : 0)
-                let tail = try output.read(upToCount: 65_536) ?? Data()
-                if String(decoding: tail, as: UTF8.self).contains("[notice] Bootstrapped 100% (done): Done") {
-                    return
-                }
-                try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(100))))
-            }
-            throw TorRuntimeError.bootstrapTimedOut
+            try await waitForNotice("[notice] Bootstrapped 100% (done): Done", timeout: timeout,
+                                    timeoutError: .bootstrapTimedOut)
         } catch {
             if self.session?.process === session.process { try stop() }
             throw error
         }
+    }
+
+    private func waitForNotice(_ notice: String, timeout: Duration, timeoutError: TorRuntimeError) async throws {
+        guard let session else { throw TorRuntimeError.processExited }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            guard self.session?.process === session.process, session.process.isRunning else {
+                throw TorRuntimeError.processExited
+            }
+            let output = try FileHandle(forReadingFrom: session.log)
+            let tail: Data
+            do {
+                defer { try? output.close() }
+                let end = try output.seekToEnd()
+                try output.seek(toOffset: end > 65_536 ? end - 65_536 : 0)
+                tail = try output.read(upToCount: 65_536) ?? Data()
+            }
+            if String(decoding: tail, as: UTF8.self).contains(notice) {
+                return
+            }
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(100))))
+        }
+        throw timeoutError
     }
 
     func stop() throws {
@@ -147,5 +177,6 @@ enum TorRuntimeError: Error, Equatable {
     case bootstrapUnavailable
     case processExited
     case bootstrapTimedOut
+    case offlineStartupTimedOut
     case cleanupFailed
 }
