@@ -15,7 +15,8 @@ struct WorkspaceView: View {
         NavigationSplitView {
             List(selection: $model.destination) {
                 ForEach(Destination.allCases) { page in
-                    Label(page.rawValue, systemImage: page.icon)
+                    Label { Text(page.rawValue) } icon: { NavigationIcon(destination: page) }
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.primary)
                         .tag(page)
                 }

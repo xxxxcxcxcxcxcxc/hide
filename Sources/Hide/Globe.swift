@@ -41,12 +41,16 @@ struct Globe: View {
             var geography = context
             geography.clip(to: sphere)
             geography.fill(sphere, with: .linearGradient(
-                Gradient(colors: [.primary.opacity(0.13), .primary.opacity(0.035)]),
+                Gradient(colors: [.primary.opacity(0.16), .primary.opacity(0.045), .primary.opacity(0.09)]),
                 startPoint: CGPoint(x: center.x, y: 24),
                 endPoint: CGPoint(x: center.x, y: size.height)
             ))
-            geography.fill(area, with: .color(.primary.opacity(0.12)))
-            geography.stroke(area, with: .color(.primary.opacity(0.20)), lineWidth: 0.7)
+            geography.fill(area, with: .linearGradient(
+                Gradient(colors: [.primary.opacity(0.18), .primary.opacity(0.07)]),
+                startPoint: CGPoint(x: center.x, y: 24),
+                endPoint: CGPoint(x: center.x, y: size.height)
+            ))
+            geography.stroke(area, with: .color(.primary.opacity(0.32)), lineWidth: 0.65)
             context.stroke(sphere, with: .color(.primary.opacity(0.18)), lineWidth: 0.8)
             let tint = accent
             var previous: CGPoint?
@@ -66,7 +70,12 @@ struct Globe: View {
                 context.fill(Path(ellipseIn: CGRect(x: point.x-5,y: point.y-5,width: 10,height: 10)), with: .color(tint))
                 context.fill(Path(ellipseIn: CGRect(x: point.x-3,y: point.y-3,width: 6,height: 6)), with: .color(.white))
                 let left = city == "London" || city == "Paris"
-                context.draw(Text(city).font(.headline), at: CGPoint(x: point.x + (left ? -12 : 12), y: point.y),
+                let offset: CGFloat = left ? -17 : 17
+                var leader = Path()
+                leader.move(to: CGPoint(x: point.x + (left ? -5 : 5), y: point.y - 4))
+                leader.addLine(to: CGPoint(x: point.x + offset, y: point.y - 15))
+                context.stroke(leader, with: .color(.primary.opacity(0.7)), lineWidth: 1)
+                context.draw(Text(city).font(.system(size: 12, weight: .medium)), at: CGPoint(x: point.x + offset, y: point.y - 18),
                              anchor: left ? .trailing : .leading)
             }
         }
