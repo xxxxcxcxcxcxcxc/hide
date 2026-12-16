@@ -32,4 +32,14 @@ The launcher starts a loopback test relay and a temporary root worker. The launc
 
 If the Mac already routes its default traffic through another `utun`, the lab reports that interface before startup. An existing VPN may claim a test address. Use a host or VM without a competing VPN for an independent test. A failed run prints the first probe error and individual differences for the default routes, test routes and DNS seen after stop. It leaves routes owned by other services alone.
 
+## Diagnose interface setup separately
+
+Use the interface-only mode if the combined test cannot find the correct route. In this mode Mihomo creates the temporary interface and assigns only its lab addresses. The configuration disables automatic routing, interface detection and DNS, and the launcher sends no packets. It verifies the new interface's addresses before stopping the worker.
+
+```sh
+sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run --interface-only
+```
+
+If interface setup succeeds, use `--run --probe-family ipv4` or `--run --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
+
 A successful lab establishes only scoped interception, the selected process rules and route cleanup. Full-system coverage, DNS interception and kill-switch behavior still require separate tests.

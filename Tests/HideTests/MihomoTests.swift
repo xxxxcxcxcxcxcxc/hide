@@ -199,4 +199,6 @@ func nativeTunLabConfigValidatesWithoutAdministratorAccess() throws {
     let launcher = project.appendingPathComponent("scripts/native-tun-lab.py")
     try verifyProcess(executable: "/usr/bin/python3",
                       arguments: ["-B", launcher.path, "--check", "--engine", engine])
+    try verifyProcess(executable: "/usr/bin/python3",
+                      arguments: ["-B", launcher.path, "--check", "--interface-only", "--engine", engine])
 }

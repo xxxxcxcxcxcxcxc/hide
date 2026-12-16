@@ -50,6 +50,32 @@ class NativeTunTargets(unittest.TestCase):
         changes = lab["cleanup_changes"](routes, routes, b"before", targets, routes, routes, b"after")
         self.assertEqual(changes, ["The system DNS snapshot changed. The lab did not configure a DNS server."])
 
+    def test_interface_only_does_not_change_routing_or_require_unused_addresses(self):
+        def occupied(_kind, address):
+            return {"destination": address, "interface": "utun6"}
+
+        targets, baselines = choose(occupied, interface_only=True)
+        self.assertEqual(len(baselines), 2)
+        config = lab["config"](18080, "/usr/bin/python3", targets, interface_only=True)
+        self.assertFalse(config["tun"]["auto-route"])
+        self.assertFalse(config["tun"]["auto-detect-interface"])
+        self.assertNotIn("route-address", config["tun"])
+        self.assertNotIn("proxies", config)
+        self.assertEqual(config["rules"], ["MATCH,REJECT"])
+        self.assertFalse(config["dns"]["enable"])
+
+    def test_routing_fixture_never_omits_an_enabled_familys_route(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        with self.assertRaises(RuntimeError):
+            lab["config"](18080, "/usr/bin/python3", targets[:1])
+
+    def test_only_confirmed_lab_interface_can_receive_probes(self):
+        confirm = lab["confirmed_interface"]
+        self.assertIsNone(confirm([{"interface": "utun6"}], {"utun7"}))
+        self.assertIsNone(confirm([{"interface": "utun7"}, {}], {"utun7"}))
+        self.assertEqual(confirm([{"interface": "utun7"}], {"utun7"}), "utun7")
+        self.assertEqual(confirm([{"interface": "utun7"}, {"interface": "utun7"}], {"utun7"}), "utun7")
+
 
 if __name__ == "__main__":
     unittest.main()

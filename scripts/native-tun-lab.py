@@ -28,24 +28,33 @@ REPLY = b"Hide native TUN fixture"
 SUDO = "/usr/bin/sudo"
 CURL = "/usr/bin/curl"
 WORKER_LIFETIME = 20
+LAB_ADDRESSES = {"inet": "198.18.25.1", "inet6": "fd7d:25ca:3510:90::1"}
 
 
-def config(port, python_path, targets):
+def config(port, python_path, targets, interface_only=False):
     if not 1024 <= port <= 65535:
         raise ValueError("Invalid local relay port.")
     if not Path(python_path).is_absolute() or re.search(r"[,()\x00-\x1f\x7f]", python_path):
         raise ValueError("The fixture requires an absolute Python path without rule delimiters.")
-    return {
-        "mode": "rule", "ipv6": True, "allow-lan": False, "find-process-mode": "always",
-        "dns": {"enable": False},
-        "tun": {
-            "enable": True, "stack": "gvisor", "auto-route": True,
-            "auto-detect-interface": False, "dns-mode": "disabled", "mtu": 1380,
-            "inet4-address": ["198.18.25.1/30"],
-            "inet6-address": ["fd7d:25ca:3510:90::1/126"],
-            "route-address": [f"{address}/{32 if family == socket.AF_INET else 128}"
-                              for _, family, address in targets],
-        },
+    tun = {
+        "enable": True, "stack": "gvisor", "auto-route": not interface_only,
+        "auto-detect-interface": False, "dns-mode": "disabled", "mtu": 1380,
+        "inet4-address": [LAB_ADDRESSES["inet"] + "/30"],
+        "inet6-address": [LAB_ADDRESSES["inet6"] + "/126"],
+    }
+    value = {
+        "mode": "rule", "ipv6": True, "allow-lan": False,
+        "dns": {"enable": False}, "tun": tun, "rules": ["MATCH,REJECT"],
+    }
+    if interface_only:
+        return value
+
+    # sing-tun adds broad fallback ranges if an enabled family's route list is absent.
+    routes = worker_targets([address for _, _, address in targets])
+    tun["route-address"] = [f"{address}/{32 if family == socket.AF_INET else 128}"
+                            for _, family, address in routes]
+    value.update({
+        "find-process-mode": "always",
         "proxies": [{
             "name": "Hide-TUN-Lab", "type": "socks5", "server": "127.0.0.1",
             "port": port, "udp": True, "interface-name": "lo0",
@@ -55,7 +64,8 @@ def config(port, python_path, targets):
             f"AND,((PROCESS-PATH,{python_path}),(NETWORK,udp)),Hide-TUN-Lab",
             "MATCH,REJECT",
         ],
-    }
+    })
+    return value
 
 
 def stop(process):
@@ -69,9 +79,9 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def engine_command(engine, directory, relay_port, python_path, targets):
+def engine_command(engine, directory, relay_port, python_path, targets, interface_only=False):
     path = directory / "config.json"
-    path.write_text(json.dumps(config(relay_port, python_path, targets), ensure_ascii=False))
+    path.write_text(json.dumps(config(relay_port, python_path, targets, interface_only), ensure_ascii=False))
     return [str(engine), "-d", str(directory), "-f", str(path)]
 
 
@@ -85,7 +95,7 @@ def executable_path():
     return os.fsdecode(buffer.value)
 
 
-def worker(engine, relay_port, python_path, addresses):
+def worker(engine, relay_port, python_path, addresses, interface_only):
     if os.geteuid() != 0:
         raise RuntimeError("The native TUN worker needs administrator privileges.")
     targets = worker_targets(addresses)
@@ -98,9 +108,9 @@ def worker(engine, relay_port, python_path, addresses):
         staged = directory / "mihomo"
         staged.write_bytes(binary)
         staged.chmod(0o700)
-        command = engine_command(staged, directory, relay_port, python_path, targets)
+        command = engine_command(staged, directory, relay_port, python_path, targets, interface_only)
 
-        if any(route(kind, address).get("destination") == address for kind, _, address in targets):
+        if not interface_only and any(route(kind, address).get("destination") == address for kind, _, address in targets):
             raise RuntimeError("A selected host route was acquired before startup. Run the lab again.")
 
         def finish(_signal, _frame):
@@ -111,6 +121,7 @@ def worker(engine, relay_port, python_path, addresses):
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                    env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
         try:
+            print("Worker: started the verified Mihomo binary.", flush=True)
             deadline = time.monotonic() + WORKER_LIFETIME
             while process.poll() is None and time.monotonic() < deadline:
                 readable, _, _ = select.select([sys.stdin.fileno()], [], [], 0.2)
@@ -136,12 +147,12 @@ def route(family, address):
     return fields
 
 
-def select_targets(lookup=route):
+def select_targets(lookup=route, interface_only=False):
     result = []
     for kind, family, choices in TARGET_CHOICES:
         for address in choices:
             baseline = lookup(kind, address)
-            if baseline.get("destination") != address:
+            if interface_only or baseline.get("destination") != address:
                 result.append(((kind, family, address), baseline))
                 break
         else:
@@ -197,26 +208,64 @@ def cleanup_changes(defaults, addresses, dns, targets, current_defaults, current
     return [change for change in changes if change]
 
 
-def wait_for_tunnel(process, previous, defaults, targets):
+def interfaces():
+    return set(subprocess.check_output(["/sbin/ifconfig", "-l"], text=True, timeout=3).split())
+
+
+def lab_interfaces(candidates):
+    result = set()
+    for name in sorted(candidates):
+        if not re.fullmatch(r"utun[0-9]+", name):
+            continue
+        info = subprocess.run(["/sbin/ifconfig", name], capture_output=True, text=True, timeout=3)
+        if info.returncode:
+            continue
+        addresses = set(re.findall(r"^\s+(inet6?) (\S+)", info.stdout, re.MULTILINE))
+        if LAB_ADDRESSES.items() <= addresses:
+            result.add(name)
+    return result
+
+
+def confirmed_interface(routes, owned_interfaces):
+    candidates = {entry.get("interface") for entry in routes}
+    if len(candidates) == 1 and candidates <= owned_interfaces:
+        return next(iter(candidates))
+    return None
+
+
+def wait_for_tunnel(process, previous, defaults, targets, interface_only):
     deadline = time.monotonic() + 6
     routes = [{} for _ in targets]
+    added = set()
+    owned = set()
     while process.poll() is None and time.monotonic() < deadline:
         for index, current in enumerate(system_routes()):
             label = "IPv4" if index == 0 else "IPv6"
             change = route_change(f"{label} default route", defaults[index], current)
             if change:
                 raise RuntimeError(change)
-        routes = [route(kind, address) for kind, _, address in targets]
-        interfaces = [entry.get("interface", "") for entry in routes]
-        if len(set(interfaces)) == 1 and interfaces[0].startswith("utun") and interfaces[0] not in previous:
-            return interfaces[0]
+        added = interfaces() - previous
+        owned = lab_interfaces(added)
+        if interface_only:
+            if len(owned) == 1:
+                return next(iter(owned))
+        else:
+            routes = [route(kind, address) for kind, _, address in targets]
+            interface = confirmed_interface(routes, owned)
+            if interface:
+                return interface
         time.sleep(0.15)
+
+    status = "New interfaces: " + (", ".join(sorted(added)) or "none")
+    status += ". Matching lab addresses: " + (", ".join(sorted(owned)) or "none") + "."
+    if interface_only:
+        raise RuntimeError(f"No new utun carried both lab interface addresses. {status}")
     state = ", ".join(
         f"{address} -> {entry.get('interface', 'no route')}"
         + (" (already present)" if entry.get("interface") in previous else "")
         for (_, _, address), entry in zip(targets, routes)
     )
-    raise RuntimeError(f"No common new utun captured both addresses. Last observed: {state}.")
+    raise RuntimeError(f"The selected routes did not reach a single lab interface. Last observed: {state}. {status}")
 
 
 def send_probes(targets):
@@ -235,14 +284,16 @@ def send_probes(targets):
         print(f"{family.name}: TCP and UDP reached the local relay through the application rules.")
 
 
-def check_unlisted_process(log, address):
+def check_unlisted_process(log, target):
     def rejections():
         return log_evidence(log).count("match Match using REJECT")
 
     previous = rejections()
+    _, family, address = target
+    flag = "-6" if family == socket.AF_INET6 else "-4"
     result = subprocess.run(
-        ["/usr/bin/nc", "-w", "2", address, "48406"],
-        input=b"GET / HTTP/1.1\r\nHost: 192.0.2.14\r\nConnection: close\r\n\r\n",
+        ["/usr/bin/nc", flag, "-w", "2", address, "48406"],
+        input=f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n".encode(),
         capture_output=True, timeout=3
     )
     if b"200 OK" in result.stdout or rejections() <= previous:
@@ -250,7 +301,7 @@ def check_unlisted_process(log, address):
     print("An unlisted process reached Mihomo and was rejected.")
 
 
-def run_live(engine):
+def run_live(engine, probe_family, interface_only):
     if os.geteuid() == 0:
         raise RuntimeError("Run the launcher as your normal user. It requests privileges for the temporary worker.")
     auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
@@ -261,10 +312,14 @@ def run_live(engine):
     sys.path.insert(0, str(ROOT / "Tests/Fixtures"))
     from mihomo_loopback import Relay, serve
 
-    previous = set(subprocess.check_output(["/sbin/ifconfig", "-l"], text=True, timeout=3).split())
+    previous = interfaces()
     defaults = system_routes()
-    targets, addresses = select_targets()
-    print("Selected test addresses: " + " and ".join(address for _, _, address in targets), flush=True)
+    targets, addresses = select_targets(interface_only=interface_only)
+    probes = [target for target in targets if probe_family in ("both", target[0])]
+    if interface_only:
+        print("Interface-only mode. No test routes or traffic probes.", flush=True)
+    else:
+        print("Selected test addresses: " + " and ".join(address for _, _, address in probes), flush=True)
     dns = dns_state()
     existing_tunnels = sorted({
         entry["interface"] for entry in defaults if entry.get("interface", "").startswith("utun")
@@ -279,15 +334,20 @@ def run_live(engine):
             "--python-path", executable_path(),
             "--targets", *(address for _, _, address in targets),
         ]
+        if interface_only:
+            command.append("--interface-only")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         problems = []
         try:
-            interface = wait_for_tunnel(process, previous, defaults, targets)
-            print(f"Both test routes selected new interface {interface}.", flush=True)
+            interface = wait_for_tunnel(process, previous, defaults, probes, interface_only)
+            print(f"Verified the lab interface {interface}.", flush=True)
+            if interface_only and [route(kind, ip) for kind, _, ip in targets] != addresses:
+                raise RuntimeError("An existing test route changed in interface-only mode.")
             if dns_state() != dns:
                 raise RuntimeError("System DNS changed during this test.")
-            send_probes(targets)
-            check_unlisted_process(log, targets[0][2])
+            if not interface_only:
+                send_probes(probes)
+                check_unlisted_process(log, probes[0])
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             problems.append(f"Probe stopped: {error}")
         except KeyboardInterrupt:
@@ -306,6 +366,9 @@ def run_live(engine):
                         defaults, addresses, dns, targets, system_routes(),
                         [route(kind, ip) for kind, _, ip in targets], dns_state()
                     )
+                    remaining = lab_interfaces(interfaces() - previous)
+                    if remaining:
+                        changes.append("Lab interface still present: " + ", ".join(sorted(remaining)) + ".")
                     if not changes:
                         break
                     time.sleep(0.2)
@@ -317,7 +380,7 @@ def run_live(engine):
         if problems:
             engine_messages = [
                 line for line in evidence.splitlines()
-                if line.startswith("Native TUN lab: ") or 'level=error' in line
+                if line.startswith(("Native TUN lab: ", "Worker: ")) or 'level=error' in line
             ]
             problems.extend(engine_messages[-4:])
             raise RuntimeError("\n".join(problems))
@@ -332,6 +395,9 @@ def main():
     mode.add_argument("--check", action="store_true", help="Validate the config without changing routes.")
     mode.add_argument("--run", action="store_true", help="Run the time-limited, privileged two-address lab.")
     mode.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--interface-only", action="store_true", help="Create the test interface without installing routes.")
+    parser.add_argument("--probe-family", choices=("both", "ipv4", "ipv6"), default="both",
+                        help="Check traffic for both families or only the selected family.")
     parser.add_argument("--engine", type=Path, default=ENGINE)
     parser.add_argument("--relay-port", type=int, default=18080, help=argparse.SUPPRESS)
     parser.add_argument("--python-path", help=argparse.SUPPRESS)
@@ -341,16 +407,19 @@ def main():
     if args.worker:
         if args.python_path is None:
             raise RuntimeError("Missing the test process identity.")
-        return worker(engine, args.relay_port, args.python_path, args.targets)
+        return worker(engine, args.relay_port, args.python_path, args.targets, args.interface_only)
     if args.run:
-        run_live(engine)
+        probe_family = {"both": "both", "ipv4": "inet", "ipv6": "inet6"}[args.probe_family]
+        run_live(engine, probe_family, args.interface_only)
     else:
-        targets, _ = select_targets()
+        targets, _ = select_targets(interface_only=args.interface_only)
         with tempfile.TemporaryDirectory(prefix="hide-tun-config-") as directory:
-            command = engine_command(engine, Path(directory), args.relay_port, executable_path(), targets)
+            command = engine_command(engine, Path(directory), args.relay_port, executable_path(), targets, args.interface_only)
             subprocess.run([command[0], "-t", *command[1:]], check=True, timeout=10)
-        print("Validated the scoped configuration for " + " and ".join(address for _, _, address in targets)
-              + ". No system routes were changed.")
+        description = "interface-only configuration" if args.interface_only else (
+            "scoped configuration for " + " and ".join(address for _, _, address in targets)
+        )
+        print(f"Validated the {description}. No system routes were changed.")
     return 0
 
 
