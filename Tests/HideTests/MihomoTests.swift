@@ -67,13 +67,19 @@ func mihomoHybridSelectsTCPAndUDPRelaysAndDoesNotFallBackToDirect() throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    let plan = RoutePlan(policy: Preset.hybrid.policy)
-    let fixture = EngineFixture(proxies: [
-        Relay(name: .vpn, port: 18080, udp: true),
-        Relay(name: .tor, port: 18081, udp: false)
-    ], rules: plan.rules)
+    let node = ImportedNode(name: "Synthetic UDP relay", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
+    let generated = MihomoVPNConfiguration(
+        policy: Preset.hybrid.policy, candidates: VPNCandidates(nodes: [node]),
+        verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081
+    )
+    var fixture = try #require(JSONSerialization.jsonObject(with: generated.encode()) as? [String: Any])
+    var proxies = try #require(fixture["proxies"] as? [[String: Any]])
+    let udpRelay = try #require(proxies.firstIndex { $0["name"] as? String == VPNSelection.server(node).outbound })
+    proxies[udpRelay]["type"] = "socks5"
+    proxies[udpRelay]["udp"] = true
+    fixture["proxies"] = proxies
     let config = dir.appendingPathComponent("config.json")
-    try JSONEncoder().encode(fixture).write(to: config)
+    try JSONSerialization.data(withJSONObject: fixture).write(to: config)
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/mihomo_loopback.py")
     let process = Process()

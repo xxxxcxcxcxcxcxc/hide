@@ -30,6 +30,8 @@ Keep the active identity selector and **New identity** visible on Overview and i
 
 **Tor bridges** opens a sheet with Off, Automatic and Manual. In Automatic, try permitted saved or bundled options through the required entry path. Reuse a working bridge. If none works, offer **Request bridges** through an official Tor Project channel. Surface a CAPTCHA if required. Offer manual paste, cancellation, retry and an explanation of failure. If bridges are required, never silently connect without one. Keep bridge data out of screenshots, logs and geographic views.
 
+The local configuration checks cover a generated Tor configuration with networking disabled. Manual and Automatic require a valid bridge list, and managed transports require a runtime-supplied executable. Mihomo's Hybrid rules use a verified local Tor SOCKS port for TCP and a separately verified VPN server for UDP. The loopback integration substitutes synthetic relays to check both decisions and observes a local witness when the TCP relay is stopped. Tor bootstrap, bridge discovery and Tor-over-VPN egress remain pending.
+
 ## Globe
 
 Use a local geography dataset. Draw a logical route for the selected flow or circuit, with separate TCP and UDP views. Label evidence as configured, observed or unknown. Never infer a live circuit from a preset. Prefer country or unknown when the city is uncertain. Suppress local and bridge locations. Never send endpoints to a third-party map service. Hide stale markers immediately on identity changes. Provide an equivalent text list for VoiceOver and reduced motion.

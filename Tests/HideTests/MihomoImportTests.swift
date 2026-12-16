@@ -197,6 +197,11 @@ proxies:
     let blocked = try #require(JSONSerialization.jsonObject(with: unverified.encode()) as? [String: Any])
     #expect(blocked["rules"] as? [String] == ["NETWORK,udp,REJECT", "NETWORK,tcp,REJECT", "MATCH,REJECT"])
     #expect((blocked["proxies"] as? [[String: Any]])?.isEmpty == true)
+    let hybrid = MihomoVPNConfiguration(policy: Preset.hybrid.policy, candidates: candidates, verified: config.verified)
+    let withoutTor = try #require(JSONSerialization.jsonObject(with: hybrid.encode()) as? [String: Any])
+    #expect(withoutTor["rules"] as? [String] == [
+        "NETWORK,udp,Hide-node-" + second.id.uuidString, "NETWORK,tcp,REJECT", "MATCH,REJECT",
+    ])
     let chained = MihomoVPNConfiguration(policy: Preset.chained.policy, candidates: candidates, verified: config.verified)
     #expect(throws: MihomoVPNConfigurationError.requiresTorRuntime) { try chained.encode() }
 }

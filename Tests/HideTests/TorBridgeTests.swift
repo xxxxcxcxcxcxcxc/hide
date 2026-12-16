@@ -39,13 +39,11 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
 
     let bridge = try #require(TorBridge.parseList("192.0.2.20:9001 \(fingerprint)").first)
     let configuration = directory.appendingPathComponent("torrc")
-    try """
-    DataDirectory "\(directory.path)/data"
-    DisableNetwork 1
-    SocksPort 0
-    UseBridges 1
-    Bridge \(bridge.line)
-    """.write(to: configuration, atomically: true, encoding: .utf8)
+    let torrc = TorClientConfiguration(
+        bridgePolicy: .manual, savedBridges: [bridge], bundledBridges: [], transportExecutable: nil
+    )
+    try torrc.render(dataDirectory: directory.appendingPathComponent("private tor data"), socksPort: 0)
+        .write(to: configuration, atomically: true, encoding: .utf8)
 
     let tor = Process()
     tor.executableURL = URL(fileURLWithPath: engine)
@@ -54,7 +52,33 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
     tor.standardOutput = output
     tor.standardError = output
     try tor.run()
-    let messages = output.fileHandleForReading.readDataToEndOfFile()
+    _ = output.fileHandleForReading.readDataToEndOfFile()
     tor.waitUntilExit()
-    #expect(tor.terminationStatus == 0, "\(String(decoding: messages, as: UTF8.self))")
+    #expect(tor.terminationStatus == 0, "Tor rejected the generated configuration.")
+}
+
+@Test func bridgePolicyRequiresAnEligibleBridgeAndTransport() throws {
+    let directory = URL(fileURLWithPath: "/tmp/hide-test-tor")
+    let bridge = try #require(TorBridge.parseList("192.0.2.20:9001 \(fingerprint)").first)
+    let manual = TorClientConfiguration(
+        bridgePolicy: .manual, savedBridges: [], bundledBridges: [bridge], transportExecutable: nil
+    )
+    #expect(throws: TorConfigurationError.bridgesUnavailable) {
+        try manual.render(dataDirectory: directory, socksPort: 9050)
+    }
+
+    let automatic = TorClientConfiguration(
+        bridgePolicy: .automatic, savedBridges: [], bundledBridges: [bridge], transportExecutable: nil
+    )
+    let config = try automatic.render(dataDirectory: directory, socksPort: 9050)
+    #expect(config.contains("SocksPort 127.0.0.1:9050"))
+    #expect(config.contains("UseBridges 1\nBridge "))
+
+    let web = try TorBridge.parseList("webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/")
+    let missingTransport = TorClientConfiguration(
+        bridgePolicy: .manual, savedBridges: web, bundledBridges: [], transportExecutable: nil
+    )
+    #expect(throws: TorConfigurationError.transportUnavailable) {
+        try missingTransport.render(dataDirectory: directory, socksPort: 9050)
+    }
 }

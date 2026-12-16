@@ -92,7 +92,7 @@ def udp_address(address, reply=False):
     return prefix + socket.inet_aton(host) + struct.pack("!H", port)
 
 
-def check_udp(port, target):
+def check_udp(port, target, expected):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.bind(("127.0.0.1", 0))
         udp.settimeout(2)
@@ -107,7 +107,7 @@ def check_udp(port, target):
                 relay_port = struct.unpack("!H", response[8:])[0]
                 udp.sendto(udp_address(target) + b"preview", (relay_host, relay_port))
                 packet = udp.recv(1024)
-                assert packet[10:] == b"Hide-VPN", packet
+                assert packet[10:] == expected, packet
 
 
 def wait_for_port(process, port):
@@ -171,7 +171,8 @@ def check(engine, config_file, application_rules=False):
                     rule = next(rule for rule in config["rules"] if rule.startswith("NETWORK,tcp,"))
                     assert tunneled.stdout == bodies[rule.rsplit(",", 1)[1]], tunneled.stdout
                     with serve(UDPWitness, transport=socketserver.ThreadingUDPServer) as udp_witness:
-                        check_udp(port, udp_witness.server_address)
+                        rule = next(rule for rule in config["rules"] if rule.startswith("NETWORK,udp,"))
+                        check_udp(port, udp_witness.server_address, bodies[rule.rsplit(",", 1)[1]])
                         assert udp_witness.arrivals == 0, "A datagram reached the direct witness"
 
                 relays.close()
