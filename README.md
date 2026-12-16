@@ -6,6 +6,14 @@
 
 > **Local preview** · The app uses sample routes and runs offline. The system tunnel is in development.
 
+## Project status
+
+The macOS preview provides the interface, local identities and profile editing. It can import supported configuration fields and save server credentials and bridge entries in Keychain. Its globe and connection status use illustrative data.
+
+The native TUN research has passed a scoped IPv4 test using TCP and UDP and a local relay on one Mac with another VPN disconnected. The IPv6 live test stopped before traffic probes because the test interface had no IPv6 address. This result does not verify system-wide protection.
+
+Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, system-wide routing and DNS enforcement, a verified kill switch, real server connections, Tor integration and bridge discovery, and failure and recovery testing. Distribution also requires a licensing decision and a verified installer.
+
 ![Hide! overview with an illustrative route across Europe, a New identity button and automatic Tor bridge selection](.design/globe.png)
 
 [Design brief](.design/brief.md) · [Connection profiles](docs/connections.md) · [Contributor guide](AGENTS.md)
