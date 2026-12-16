@@ -1,13 +1,5 @@
 import Foundation
 
-struct TorOverVPNBootstrap: Sendable {
-    let socksPort: UInt16
-
-    fileprivate init(socksPort: UInt16) {
-        self.socksPort = socksPort
-    }
-}
-
 /// Couples Tor to its owned VPN entry listener. Bootstrap does not verify system tunnel coverage.
 final class TorOverVPNSession: Sendable {
     private let mihomo: MihomoTorUpstreamRuntime
@@ -40,7 +32,15 @@ final class TorOverVPNSession: Sendable {
         }
     }
 
-    deinit { monitor.cancel() }
+    deinit {
+        monitor.cancel()
+        let tor = tor
+        let mihomo = mihomo
+        Task {
+            try? await tor.stop()
+            try? await mihomo.stop()
+        }
+    }
 
     static func start(mihomoBinary: URL, torBinary: URL, mihomo: MihomoTorUpstreamRuntime,
                       torConfiguration: TorClientConfiguration, socksPort: UInt16,
@@ -81,10 +81,4 @@ final class TorOverVPNSession: Sendable {
         try await mihomo.stop()
     }
 
-    func bootstrapEvidence() async throws -> TorOverVPNBootstrap {
-        let upstreamRunning = await mihomo.isRunning
-        let torRunning = await tor.isRunning
-        guard upstreamRunning, torRunning else { throw MihomoTorUpstreamError.processExited }
-        return TorOverVPNBootstrap(socksPort: socksPort)
-    }
 }

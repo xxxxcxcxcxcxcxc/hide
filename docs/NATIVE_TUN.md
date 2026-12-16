@@ -49,3 +49,7 @@ A successful lab establishes only scoped interception, the selected process rule
 Each traffic run compares a destination-and-port control on `48407` with the executable rules on `48406`. Both ports target the same local relay and both policies are restricted to the two reserved test addresses. The report lists each TCP and UDP result and includes the engine decisions for those addresses. The launcher stops sending probes if the selected test route leaves the lab interface.
 
 If an ordinary probe times out, the launcher continues the other transport checks and repeats the control with sockets explicitly bound to the lab interface and its source address. This compares the normal path with an interface-specific diagnostic. A response only on the bound socket does not establish system-wide coverage.
+
+## Packet filter research
+
+The [PF fixture](../Tests/Fixtures/pf_scoped_lab.conf) contains only reserved test destinations. Validate its syntax with `pfctl -n -f Tests/Fixtures/pf_scoped_lab.conf`. This check does not install rules or establish a kill switch. A live guard needs an anchor connected to the active ruleset, ownership of the PF enable reference, and verified recovery that preserves other software's rules. Existing states, bootstrap exceptions, DNS, IPv6 and engine termination need separate observation on an isolated host.

@@ -36,7 +36,7 @@ Automatic prepares up to four distinct candidates, with the active identity's sa
 
 The direct Tor process runner can try vanilla bridges one at a time, wait for the bootstrap notice, and stop and remove private state before the next attempt. Local tests start a real Tor process with networking disabled and exercise timeout, shutdown, and exhaustion. Live bootstrap, managed transport supervision and wiring the runner into the system tunnel are pending.
 
-The Tor-over-VPN process pair uses a dedicated authenticated SOCKS listener on loopback. Mihomo requires a verified TCP candidate for the VPN exit. Tor receives an explicit SOCKS upstream and its application route requires bootstrap evidence from the chained session. Either process exiting triggers shutdown of the other. The local witness test checks for direct TCP fallback when the selected VPN is down. Live bootstrap, DNS behavior, process-exit timing and system enforcement still require the combined test.
+The Tor-over-VPN process pair uses a dedicated authenticated SOCKS listener on loopback. Mihomo requires a verified TCP candidate for the VPN exit. Tor receives an explicit SOCKS upstream. The application route remains unavailable until its owner can maintain the process lifecycle and prevent stale endpoint reuse. Either process exiting triggers shutdown of the other. The local witness test checks for direct TCP fallback when the selected VPN is down. Live bootstrap, DNS behavior, process-exit timing and system enforcement still require the combined test.
 
 ## Globe
 
