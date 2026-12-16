@@ -36,4 +36,8 @@ Use native keyboard navigation, VoiceOver labels, visible focus, text with statu
 
 ## Visual direction · Industrial
 
-The maintainer requested a bolder, harder-edged look. The [current concept](industrial.png) keeps the route-first layout and replaces the [original mint treatment](overview.png) with an italic HIDE! wordmark, condensed status type, orange circuit traces and a black drafting grid. Orange marks the active selection and route. Use explicit labels for connection and failure states. Reserve heavy type for the wordmark and status so longer navigation labels remain readable. The palette and logo are proposals.
+The maintainer requested a bolder, harder-edged look. The [industrial concept](industrial.png) keeps the route-first layout and replaces the [original mint treatment](overview.png) with an italic HIDE! wordmark, condensed status type, orange circuit traces and a black drafting grid. Orange marks the active selection and route. Use explicit labels for connection and failure states. Reserve heavy type for the wordmark and status so longer navigation labels remain readable. The palette and logo are proposals.
+
+## Current direction · Monochrome
+
+Provide both light and dark appearances. The [comparison](monochrome.png) proposes a horizontal tab bar, inverted selection, condensed headings and a grayscale map. The street plan and path are illustrative. Do not present them as measured geography or a real packet trace. Keep the route readable without the map and use regular type for detailed diagnostic text.
