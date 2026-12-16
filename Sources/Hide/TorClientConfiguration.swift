@@ -17,7 +17,10 @@ struct TorClientConfiguration {
         case .manual:
             bridges = try validated(savedBridges)
         case .automatic:
-            bridges = try validated(savedBridges + bundledBridges)
+            bridges = try TorBridgeCandidates(
+                saved: savedBridges, bundled: bundledBridges,
+                managedTransportsAvailable: usableTransportExecutable != nil
+            ).bridges
         }
 
         var lines = [
@@ -30,10 +33,7 @@ struct TorClientConfiguration {
 
         let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {
-            guard let executable = transportExecutable, executable.isFileURL,
-                  executable.path.hasPrefix("/"),
-                  !executable.path.contains(where: { $0.isWhitespace || $0 == "#" || $0 == "\"" || $0 == "\\" }),
-                  !executable.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            guard let executable = usableTransportExecutable else {
                 throw TorConfigurationError.transportUnavailable
             }
             let names = transports.map(\.rawValue).sorted().joined(separator: ",")
@@ -41,6 +41,16 @@ struct TorClientConfiguration {
         }
         lines.append(contentsOf: bridges.map { "Bridge \($0.line)" })
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    private var usableTransportExecutable: URL? {
+        guard let executable = transportExecutable, executable.isFileURL,
+              executable.path.hasPrefix("/"),
+              !executable.path.contains(where: { $0.isWhitespace || $0 == "#" || $0 == "\"" || $0 == "\\" }),
+              !executable.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            return nil
+        }
+        return executable
     }
 
     private func validated(_ bridges: [TorBridge]) throws -> [TorBridge] {
@@ -63,4 +73,5 @@ enum TorConfigurationError: Error, Equatable {
     case invalidPath
     case bridgesUnavailable
     case transportUnavailable
+    case bootstrapFailed
 }

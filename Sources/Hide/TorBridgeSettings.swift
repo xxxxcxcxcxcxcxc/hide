@@ -7,6 +7,7 @@ struct TorBridgeSettings: View {
     @State private var error: String?
     @State private var editing = false
     @State private var removing = false
+    @State private var replaceSaved = false
 
     private var mode: Binding<Bridges> {
         Binding(get: { model.identity.profile.bridges }, set: { choice in
@@ -30,8 +31,11 @@ struct TorBridgeSettings: View {
                 Text(savedTransports).font(.callout).foregroundStyle(.secondary)
             }
             if editing {
-                Text("Paste one bridge per line. Saving replaces this identity’s previous list.")
+                Text("Paste one bridge per line.")
                     .foregroundStyle(.secondary)
+                if !saved.isEmpty {
+                    Toggle("Replace saved bridges", isOn: $replaceSaved)
+                }
                 TextEditor(text: $paste)
                     .font(.system(.body, design: .monospaced))
                     .frame(height: 130)
@@ -44,7 +48,7 @@ struct TorBridgeSettings: View {
                 }
             } else {
                 HStack {
-                    Button(saved.isEmpty ? "Add bridges…" : "Replace bridges…") { editing = true }
+                    Button("Add bridges…") { editing = true }
                     if !saved.isEmpty { Button("Remove saved bridges…") { removing = true } }
                     Link("Request from Tor Project", destination: URL(string: "https://bridges.torproject.org/")!)
                 }
@@ -85,6 +89,7 @@ struct TorBridgeSettings: View {
 
     private func resetEditor() {
         editing = false
+        replaceSaved = false
         paste = ""
         error = nil
     }
@@ -100,7 +105,10 @@ struct TorBridgeSettings: View {
 
     private func save() {
         do {
-            let parsed = try TorBridge.parseList(paste)
+            let incoming = try TorBridge.parseList(paste)
+            var seen = Set<String>()
+            let merged = ((replaceSaved ? [] : saved) + incoming).filter { seen.insert($0.line).inserted }
+            let parsed = try TorBridge.parseList(merged.map(\.line).joined(separator: "\n"))
             try IdentityVault.save(parsed, secret: .bridges, identity: model.identity.id)
             saved = parsed
             resetEditor()

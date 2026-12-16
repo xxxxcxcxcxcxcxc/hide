@@ -82,3 +82,24 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
         try missingTransport.render(dataDirectory: directory, socksPort: 9050)
     }
 }
+
+@Test func automaticCandidatesTrySavedBeforeBundledAndStopAfterBootstrap() async throws {
+    let saved = try TorBridge.parseList("""
+    webtunnel 192.0.2.10:443 \(fingerprint) url=https://bridge.example/
+    192.0.2.11:9001 \(fingerprint)
+    """)
+    let bundled = try TorBridge.parseList((11...16).map { "192.0.2.\($0):9001 \(fingerprint)" }.joined(separator: "\n"))
+    let candidates = try TorBridgeCandidates(saved: saved, bundled: bundled, managedTransportsAvailable: false)
+    #expect(candidates.bridges == Array(bundled.prefix(4)))
+
+    var attempted: [TorBridge] = []
+    let selected = try await candidates.firstBootstrapped { bridge in
+        attempted.append(bridge)
+        return bridge == bundled[1]
+    }
+    #expect(selected == bundled[1])
+    #expect(attempted == Array(bundled.prefix(2)))
+    await #expect(throws: TorConfigurationError.bootstrapFailed) {
+        try await candidates.firstBootstrapped { _ in false }
+    }
+}
