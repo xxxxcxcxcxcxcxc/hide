@@ -47,8 +47,9 @@ struct WorkspaceView: View {
                 .padding(28)
                 .frame(maxWidth: .infinity)
             }
+            .background(model.preferences.appearance.surface)
         }
-        .tint(colorScheme == .dark ? .mint : .teal)
+        .tint(model.preferences.appearance.accent)
         .frame(minWidth: 720, minHeight: 535)
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
@@ -241,7 +242,7 @@ struct WorkspaceView: View {
                 Label("App theme", systemImage: "circle.lefthalf.filled").font(.headline)
                 Picker("Appearance", selection: $model.preferences.appearance) {
                     ForEach(Appearance.allCases, id: \.self) { choice in
-                        Text(choice.rawValue).tag(choice)
+                        Text(choice.title).tag(choice)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -330,18 +331,18 @@ private struct Overview: View {
                     }
                 }
                 .labelsHidden()
-                .frame(minWidth: 150, alignment: .leading)
+                .frame(width: 170, alignment: .leading)
             }
             Spacer()
             Button("New identity") { model.sheet = .identity }
                 .buttonStyle(.borderedProminent)
-                .tint(colorScheme == .dark ? .mint : .teal)
+                .tint(model.preferences.appearance.accent)
         }
         Group {
             if compactRoute {
                 compactRouteView
             } else {
-                Globe(cities: cities)
+                Globe(cities: cities, accent: model.preferences.appearance.accent)
                     .frame(height: 300)
             }
         }
@@ -378,14 +379,14 @@ private struct Overview: View {
         }
         Button("View checks") { model.destination = .inspector }
             .buttonStyle(.link)
-            .tint(colorScheme == .dark ? .mint : .teal)
+            .tint(model.preferences.appearance.accent)
     }
 
     private var compactRouteView: some View {
         VStack(spacing: 16) {
             Image(systemName: cities.isEmpty ? "hand.raised" : "point.3.connected.trianglepath.dotted")
                 .font(.largeTitle)
-                .foregroundStyle(colorScheme == .dark ? Color.mint : Color.teal)
+                .foregroundStyle(model.preferences.appearance.accent)
             Text(cities.isEmpty ? "Blocked by profile" : cities.joined(separator: "  →  "))
                 .font(.headline)
                 .multilineTextAlignment(.center)

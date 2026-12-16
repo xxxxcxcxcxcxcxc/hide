@@ -107,4 +107,12 @@ struct Preferences: Codable {
 
 enum Appearance: String, Codable, CaseIterable {
     case system = "System", light = "Light", dark = "Dark"
+
+    var title: String {
+        switch self {
+        case .system: "Monochrome"
+        case .light: "White"
+        case .dark: "Black"
+        }
+    }
 }

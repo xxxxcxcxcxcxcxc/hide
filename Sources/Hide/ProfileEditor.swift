@@ -15,7 +15,10 @@ struct ProfileEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(creatingIdentity ? "New identity" : "Edit profile").font(.title2.bold())
+            Label(creatingIdentity ? "New identity" : "Edit profile", systemImage: "slider.horizontal.3")
+                .font(.title2.bold())
+            Text("Choose how this identity routes each type of traffic.")
+                .font(.callout).foregroundStyle(.secondary)
             Form {
                 if creatingIdentity { TextField("Identity name", text: $name) }
                 Menu("Start from preset") {
@@ -41,8 +44,13 @@ struct ProfileEditor: View {
                     }
                 }
             }
+            .padding(14)
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
             if duplicateName && creatingIdentity { Text("An identity with that name already exists.").foregroundStyle(.secondary) }
+            Text("Policy preview").font(.headline)
             PolicyRows(policy: draft.policy)
+                .padding(14)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
@@ -65,18 +73,27 @@ struct PolicyRows: View {
     let policy: Policy
 
     var body: some View {
-        VStack(spacing: 8) {
-            LabeledContent("TCP", value: policy.tcp.rawValue)
+        VStack(alignment: .leading, spacing: 10) {
+            row("TCP", policy.tcp.rawValue)
             Divider()
-            LabeledContent("UDP", value: policy.udp ? "VPN or blocked" : "Blocked")
+            row("UDP", policy.udp ? "VPN or blocked" : "Blocked")
             Divider()
-            LabeledContent("On route failure", value: "Block affected traffic")
+            row("On route failure", "Block affected traffic")
         }
         if policy.tcp.usesTor && policy.udp {
             Text("TCP and UDP may reach destinations from different public IP addresses.")
                 .foregroundStyle(.secondary)
                 .font(.callout)
         }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(title).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(value).multilineTextAlignment(.trailing)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

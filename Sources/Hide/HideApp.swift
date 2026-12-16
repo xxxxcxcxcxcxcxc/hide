@@ -51,9 +51,25 @@ private struct MenuControls: View {
 extension Appearance {
     var scheme: ColorScheme? {
         switch self {
-        case .system: nil
+        case .system: .dark
         case .light: .light
         case .dark: .dark
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .system: .gray
+        case .light: .teal
+        case .dark: .mint
+        }
+    }
+
+    var surface: Color {
+        switch self {
+        case .system: Color(white: 0.16)
+        case .light: Color(white: 0.98)
+        case .dark: Color(white: 0.045)
         }
     }
 }

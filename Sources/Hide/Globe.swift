@@ -2,7 +2,7 @@ import SwiftUI
 
 struct Globe: View {
     let cities: [String]
-    @Environment(\.colorScheme) var scheme
+    let accent: Color
     private static let pins = ["London": (-0.12,51.5), "Frankfurt": (8.68,50.11),
                                "Stockholm": (18.07,59.33), "Paris": (2.35,48.86)]
     // Orthographic projection showing the Atlantic and Europe, using Natural Earth 1:50m land.
@@ -48,7 +48,7 @@ struct Globe: View {
             geography.fill(area, with: .color(.primary.opacity(0.12)))
             geography.stroke(area, with: .color(.primary.opacity(0.20)), lineWidth: 0.7)
             context.stroke(sphere, with: .color(.primary.opacity(0.18)), lineWidth: 0.8)
-            let tint = scheme == .dark ? Color.mint : Color.teal
+            let tint = accent
             var previous: CGPoint?
             for city in cities {
                 guard let (lon, lat) = Self.pins[city] else { continue }
