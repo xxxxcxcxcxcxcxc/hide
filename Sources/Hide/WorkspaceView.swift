@@ -10,7 +10,9 @@ struct WorkspaceView: View {
         NavigationSplitView {
             List(selection: $model.destination) {
                 ForEach(Destination.allCases) { page in
-                    Label(page.rawValue, systemImage: page.icon).tag(page)
+                    Label(page.rawValue, systemImage: page.icon)
+                        .foregroundStyle(.primary)
+                        .tag(page)
                 }
             }
             .safeAreaInset(edge: .top, alignment: .leading) {
@@ -164,7 +166,7 @@ private struct Overview: View {
                 compactRouteView
             } else {
                 Globe(cities: cities)
-                    .frame(height: 430)
+                    .frame(height: 300)
             }
         }
             .overlay(alignment: .topLeading) {
