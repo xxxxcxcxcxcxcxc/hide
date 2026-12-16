@@ -41,3 +41,7 @@ Set `HIDE_TEST_MIHOMO` to an absolute path to a trusted local Mihomo binary, the
 ## Local Tor and Keychain checks
 
 Set `HIDE_TEST_TOR` to an absolute path to a trusted local Tor binary to check a synthetic bridge configuration with networking disabled. Set `HIDE_TEST_KEYCHAIN=1` to verify temporary Keychain items and their isolation by identity and secret type. The test removes the items it creates.
+
+## Local IP packet checks
+
+Set `HIDE_TEST_TUN2SOCKS` to an absolute path to a trusted local tun2socks binary alongside `HIDE_TEST_MIHOMO`, then run `swift test`. The test passes synthetic IPv4 and IPv6 UDP datagrams through a local datagram socket pair, tun2socks and a loopback Mihomo listener. It verifies the returned payload, address family, addresses and ports. No system interface or route is created. The test establishes that the local adapter can pass these packets and leaves macOS interception and live endpoint verification to the signed tunnel tests.

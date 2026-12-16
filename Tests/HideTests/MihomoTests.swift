@@ -87,3 +87,31 @@ func mihomoHybridSelectsTCPAndUDPRelaysAndDoesNotFallBackToDirect() throws {
     process.waitUntilExit()
     #expect(process.terminationStatus == 0, "\(String(decoding: messages, as: UTF8.self))")
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil &&
+               ProcessInfo.processInfo.environment["HIDE_TEST_TUN2SOCKS"] != nil,
+               "Set HIDE_TEST_MIHOMO and HIDE_TEST_TUN2SOCKS for the local IP packet test."))
+func sendsAndReceivesPacketsThroughMihomoWithoutAnOSTunnel() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let engine = environment["HIDE_TEST_MIHOMO"], let adapter = environment["HIDE_TEST_TUN2SOCKS"] else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let fixture = EngineFixture(proxies: [Relay(name: .vpn, port: 18080, udp: true)],
+                                rules: RoutePlan(policy: Preset.vpn.policy).rules)
+    let config = dir.appendingPathComponent("config.json")
+    try JSONEncoder().encode(fixture).write(to: config)
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/packet_loopback.py")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["python3", "-B", script.path, engine, adapter, config.path]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let messages = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0, "\(String(decoding: messages, as: UTF8.self))")
+}

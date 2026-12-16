@@ -34,7 +34,10 @@ class Relay(socketserver.StreamRequestHandler):
                 incoming.settimeout(4)
                 self.wfile.write(udp_address(incoming.getsockname(), reply=True))
                 packet, sender = incoming.recvfrom(1024)
-                incoming.sendto(packet[:10] + self.server.response, sender)
+                header_length = {1: 10, 4: 22}.get(packet[3])
+                if header_length is None:
+                    return
+                incoming.sendto(packet[:header_length] + self.server.response, sender)
                 # The SOCKS control connection owns the UDP association.
                 self.connection.settimeout(8)
                 try:
