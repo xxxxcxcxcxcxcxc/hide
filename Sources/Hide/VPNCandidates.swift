@@ -4,6 +4,18 @@ enum Transport {
     case tcp, udp
 }
 
+struct VerifiedVPNTransports {
+    var tcp: Set<UUID> = []
+    var udp: Set<UUID> = []
+
+    func servers(for transport: Transport) -> Set<UUID> {
+        switch transport {
+        case .tcp: tcp
+        case .udp: udp
+        }
+    }
+}
+
 struct VPNCandidates {
     var nodes: [ImportedNode]
 
@@ -14,9 +26,10 @@ struct VPNCandidates {
         }
     }
 
-    /// The caller supplies results from end-to-end checks for the requested transport.
-    func route(for transport: Transport, verified: Set<UUID>) -> VPNSelection {
-        eligible(for: transport).first { verified.contains($0.id) }
+    /// The caller supplies results from end-to-end checks for each transport.
+    func route(for transport: Transport, verified: VerifiedVPNTransports) -> VPNSelection {
+        let verifiedServers = verified.servers(for: transport)
+        return eligible(for: transport).first { verifiedServers.contains($0.id) }
             .map(VPNSelection.server) ?? .block
     }
 }

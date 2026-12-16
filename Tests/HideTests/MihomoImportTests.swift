@@ -97,11 +97,14 @@ func mihomoParsesImportedEndpointTypes() throws {
     let first = importResult.nodes[0]
     let second = importResult.nodes[1]
     let pool = VPNCandidates(nodes: importResult.nodes)
-    #expect(pool.route(for: .tcp, verified: [first.id, second.id]) == .server(first))
-    #expect(pool.route(for: .tcp, verified: [second.id]) == .server(second))
-    #expect(pool.route(for: .udp, verified: [first.id, second.id]) == .server(second))
-    #expect(pool.route(for: .udp, verified: [first.id]).outbound == "REJECT")
-    #expect(pool.route(for: .tcp, verified: []).outbound == "REJECT")
+    let bothVerified = VerifiedVPNTransports(tcp: [first.id, second.id], udp: [first.id, second.id])
+    #expect(pool.route(for: .tcp, verified: bothVerified) == .server(first))
+    #expect(pool.route(for: .tcp, verified: VerifiedVPNTransports(tcp: [second.id])) == .server(second))
+    #expect(pool.route(for: .udp, verified: bothVerified) == .server(second))
+    #expect(pool.route(for: .udp, verified: VerifiedVPNTransports(udp: [first.id])).outbound == "REJECT")
+    #expect(pool.route(for: .udp, verified: VerifiedVPNTransports(tcp: [second.id])).outbound == "REJECT")
+    #expect(pool.route(for: .tcp, verified: VerifiedVPNTransports(udp: [second.id])).outbound == "REJECT")
+    #expect(pool.route(for: .tcp, verified: VerifiedVPNTransports()).outbound == "REJECT")
 }
 
 private let exampleAmnezia = """
