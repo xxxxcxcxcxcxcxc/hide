@@ -2,7 +2,7 @@ import Foundation
 import Yams
 internal import CYaml
 
-struct ImportedNode: Codable, Equatable, Identifiable {
+struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     let name: String
     let kind: Kind
@@ -10,11 +10,11 @@ struct ImportedNode: Codable, Equatable, Identifiable {
     let port: Int
     let options: [String: Value]
 
-    enum Kind: String, Codable {
+    enum Kind: String, Codable, Sendable {
         case vless, hysteria2, wireguard
     }
 
-    enum Value: Codable, Equatable {
+    enum Value: Codable, Equatable, Sendable {
         case text(String), flag(Bool), integer(Int), list([String]), group([String: Value])
 
         var configValue: Any {

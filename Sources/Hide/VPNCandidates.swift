@@ -4,7 +4,7 @@ enum Transport {
     case tcp, udp
 }
 
-struct VerifiedVPNTransports {
+struct VerifiedVPNTransports: Sendable {
     var tcp: Set<UUID> = []
     var udp: Set<UUID> = []
 
@@ -16,7 +16,7 @@ struct VerifiedVPNTransports {
     }
 }
 
-struct VPNCandidates {
+struct VPNCandidates: Sendable {
     var nodes: [ImportedNode]
 
     func eligible(for transport: Transport) -> [ImportedNode] {

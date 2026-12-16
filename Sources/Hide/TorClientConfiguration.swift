@@ -6,10 +6,12 @@ struct TorClientConfiguration {
     let bundledBridges: [TorBridge]
     let transportExecutable: URL?
 
-    func render(dataDirectory: URL, socksPort: UInt16) throws -> String {
+    func render(dataDirectory: URL, socksPort: UInt16, upstream: TorSOCKSUpstream? = nil) throws -> String {
         guard dataDirectory.isFileURL, dataDirectory.path.hasPrefix("/") else {
             throw TorConfigurationError.invalidPath
         }
+        if let upstream, upstream.port == socksPort { throw TorConfigurationError.proxyLoop }
+
         let bridges: [TorBridge]
         switch bridgePolicy {
         case .off:
@@ -19,7 +21,7 @@ struct TorClientConfiguration {
         case .automatic:
             bridges = try TorBridgeCandidates(
                 saved: savedBridges, bundled: bundledBridges,
-                managedTransportsAvailable: usableTransportExecutable != nil
+                managedTransportsAvailable: upstream == nil && usableTransportExecutable != nil
             ).bridges
         }
 
@@ -33,12 +35,14 @@ struct TorClientConfiguration {
 
         let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {
+            guard upstream == nil else { throw TorConfigurationError.upstreamRequiresNativeTor }
             guard let executable = usableTransportExecutable else {
                 throw TorConfigurationError.transportUnavailable
             }
             let names = transports.map(\.rawValue).sorted().joined(separator: ",")
             lines.append("ClientTransportPlugin \(names) exec \(executable.path)")
         }
+        if let upstream { lines.append(contentsOf: upstream.directives) }
         lines.append(contentsOf: bridges.map { "Bridge \($0.line)" })
         return lines.joined(separator: "\n") + "\n"
     }
@@ -69,9 +73,42 @@ struct TorClientConfiguration {
     }
 }
 
+struct TorSOCKSUpstream: Sendable {
+    let port: UInt16
+    private let username: String
+    private let password: String
+
+    init(port: UInt16, username: String, password: String) throws {
+        guard port != 0, Self.isCredential(username), Self.isCredential(password) else {
+            throw TorConfigurationError.invalidUpstream
+        }
+        self.port = port
+        self.username = username
+        self.password = password
+    }
+
+    fileprivate var directives: [String] {
+        [
+            "Socks5Proxy 127.0.0.1:\(port)",
+            "Socks5ProxyUsername \(username)",
+            "Socks5ProxyPassword \(password)"
+        ]
+    }
+
+    private static func isCredential(_ value: String) -> Bool {
+        (1...255).contains(value.utf8.count) && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
+                $0 == 45 || $0 == 95
+        }
+    }
+}
+
 enum TorConfigurationError: Error, Equatable {
     case invalidPath
     case bridgesUnavailable
     case transportUnavailable
     case bootstrapFailed
+    case invalidUpstream
+    case proxyLoop
+    case upstreamRequiresNativeTor
 }

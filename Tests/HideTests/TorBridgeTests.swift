@@ -29,6 +29,34 @@ private let fingerprint = String(repeating: "A", count: 40)
     }
 }
 
+@Test func chainedTorRequiresAuthenticatedLoopbackAndRejectsAnUpstreamLoop() throws {
+    for invalid in ["", "user pass", "user\nUseBridges 0", String(repeating: "x", count: 256)] {
+        #expect(throws: TorConfigurationError.invalidUpstream) {
+            try TorSOCKSUpstream(port: 19051, username: "hide-test", password: invalid)
+        }
+    }
+
+    let directory = URL(fileURLWithPath: "/tmp/hide-test-tor")
+    let upstream = try TorSOCKSUpstream(port: 19051, username: "hide-test", password: "synthetic_password")
+    let config = TorClientConfiguration(
+        bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
+    )
+    let chained = try config.render(dataDirectory: directory, socksPort: 19052, upstream: upstream)
+    #expect(chained.contains("Socks5Proxy 127.0.0.1:19051\nSocks5ProxyUsername hide-test\nSocks5ProxyPassword synthetic_password\n"))
+    #expect(try !config.render(dataDirectory: directory, socksPort: 19052).contains("Socks5Proxy"))
+    #expect(throws: TorConfigurationError.proxyLoop) {
+        try config.render(dataDirectory: directory, socksPort: upstream.port, upstream: upstream)
+    }
+
+    let web = try TorBridge.parseList("webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/")
+    let bridged = TorClientConfiguration(
+        bridgePolicy: .manual, savedBridges: web, bundledBridges: [], transportExecutable: nil
+    )
+    #expect(throws: TorConfigurationError.upstreamRequiresNativeTor) {
+        try bridged.render(dataDirectory: directory, socksPort: 19052, upstream: upstream)
+    }
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil,
                "Set HIDE_TEST_TOR to verify configuration with a local Tor binary."))
 func torAcceptsTheNormalizedBridgeConfiguration() throws {
@@ -42,12 +70,13 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
     let torrc = TorClientConfiguration(
         bridgePolicy: .manual, savedBridges: [bridge], bundledBridges: [], transportExecutable: nil
     )
-    try torrc.render(dataDirectory: directory.appendingPathComponent("private tor data"), socksPort: 0)
+    let upstream = try TorSOCKSUpstream(port: 19051, username: "hide-test", password: "synthetic_password")
+    try torrc.render(dataDirectory: directory.appendingPathComponent("private tor data"), socksPort: 0, upstream: upstream)
         .write(to: configuration, atomically: true, encoding: .utf8)
 
     let tor = Process()
     tor.executableURL = URL(fileURLWithPath: engine)
-    tor.arguments = ["--verify-config", "-f", configuration.path]
+    tor.arguments = ["--verify-config", "--defaults-torrc", "/dev/null", "-f", configuration.path]
     let output = Pipe()
     tor.standardOutput = output
     tor.standardError = output
@@ -109,6 +138,8 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
 func startsAndStopsTorWithNetworkingDisabled() async throws {
     let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"])
     try await TorDirectRuntime.runOfflineCheck(binary: URL(fileURLWithPath: path))
+    let upstream = try TorSOCKSUpstream(port: 19051, username: "hide-test", password: "synthetic_password")
+    try await TorDirectRuntime.runOfflineCheck(binary: URL(fileURLWithPath: path), upstream: upstream)
     let runtime = TorDirectRuntime()
     let config = TorClientConfiguration(
         bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil

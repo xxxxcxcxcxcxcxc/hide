@@ -6,9 +6,12 @@ struct MihomoVPNConfiguration {
     let candidates: VPNCandidates
     let verified: VerifiedVPNTransports
     var verifiedTorSOCKSPort: UInt16? = nil
+    var chainedTorBootstrap: TorOverVPNBootstrap? = nil
 
     func encode() throws -> Data {
-        guard policy.tcp != .chained else { throw MihomoVPNConfigurationError.requiresTorRuntime }
+        if policy.tcp == .chained && chainedTorBootstrap == nil {
+            throw MihomoVPNConfigurationError.requiresTorRuntime
+        }
 
         let tcp = policy.tcp == .vpn ? candidates.route(for: .tcp, verified: verified) : .block
         let udp = policy.udp ? candidates.route(for: .udp, verified: verified) : .block
@@ -20,8 +23,9 @@ struct MihomoVPNConfiguration {
             }
         }
         var tcpOutbound = tcp.outbound
-        if policy.tcp == .tor, let port = verifiedTorSOCKSPort, port != 0 {
-            tcpOutbound = Route.tor.rawValue
+        let torPort = policy.tcp == .chained ? chainedTorBootstrap?.socksPort : verifiedTorSOCKSPort
+        if policy.tcp.usesTor, let port = torPort, port != 0 {
+            tcpOutbound = (policy.tcp == .chained ? Route.torOverVPN : Route.tor).rawValue
             proxies.append([
                 "name": tcpOutbound, "type": "socks5", "server": "127.0.0.1",
                 "port": Int(port), "udp": false

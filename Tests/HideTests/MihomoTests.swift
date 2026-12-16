@@ -224,3 +224,65 @@ func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
     }
     try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
+               "Set HIDE_TEST_PINNED_MIHOMO to start the pinned Tor upstream against local fixtures."))
+func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/tor_upstream_loopback.py")
+
+    func runFixture(arguments: [String] = [], input: Data? = nil) throws -> String {
+        let process = Process()
+        let output = Pipe()
+        let stdin = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-B", script.path] + arguments
+        process.standardOutput = output
+        process.standardError = output
+        process.standardInput = stdin
+        try process.run()
+        if let input { try stdin.fileHandleForWriting.write(contentsOf: input) }
+        try stdin.fileHandleForWriting.close()
+        let message = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0, "\(message)")
+        return message
+    }
+
+    let ports = try runFixture(arguments: ["reserve"]).split(whereSeparator: \.isWhitespace).compactMap { UInt16($0) }
+    try #require(ports.count == 2)
+    let node = ImportedNode(name: "Offline VPN", kind: .vless, server: "127.0.0.1", port: Int(ports[1]),
+                            options: ["uuid": .text("8fa00acf-56a2-42d2-8e90-27720be0f052"), "tls": .flag(true)])
+    let candidates = VPNCandidates(nodes: [node])
+    #expect(throws: MihomoTorUpstreamError.noVerifiedVPN) {
+        try MihomoTorUpstreamRuntime(port: ports[0], candidates: candidates, verified: .init())
+    }
+    let runtime = try MihomoTorUpstreamRuntime(port: ports[0], candidates: candidates, verified: .init(tcp: [node.id]))
+    try await runtime.launch(binary: URL(fileURLWithPath: path))
+    do {
+        let connection = try JSONSerialization.data(withJSONObject: [
+            "port": runtime.port, "username": runtime.username, "password": runtime.password
+        ])
+        _ = try runFixture(input: connection)
+    } catch {
+        try await runtime.stop()
+        throw error
+    }
+    try await runtime.stop()
+    #expect(await !runtime.isRunning)
+
+    if let torPath = ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] {
+        let configuration = TorClientConfiguration(
+            bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
+        )
+        await #expect(throws: TorRuntimeError.bootstrapTimedOut) {
+            try await TorOverVPNSession.start(
+                mihomoBinary: URL(fileURLWithPath: path), torBinary: URL(fileURLWithPath: torPath),
+                mihomo: runtime, torConfiguration: configuration, socksPort: ports[1],
+                bootstrapTimeout: .milliseconds(500), networkEnabled: false
+            )
+        }
+        #expect(await !runtime.isRunning)
+    }
+}

@@ -18,13 +18,14 @@ actor TorDirectRuntime {
 
     var isRunning: Bool { session?.process.isRunning == true }
 
-    static func runOfflineCheck(binary: URL) async throws {
+    static func runOfflineCheck(binary: URL, upstream: TorSOCKSUpstream? = nil) async throws {
         let runtime = TorDirectRuntime()
         let configuration = TorClientConfiguration(
             bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
         )
         try Task.checkCancellation()
-        try await runtime.launch(binary: binary, configuration: configuration, socksPort: 0, networkEnabled: false)
+        try await runtime.launch(binary: binary, configuration: configuration, upstream: upstream,
+                                 socksPort: 0, networkEnabled: false)
         do {
             try await runtime.waitForNotice(
                 "[notice] DisableNetwork is set. Tor will not make or accept non-control network connections.",
@@ -42,6 +43,22 @@ actor TorDirectRuntime {
                                    socksPort: UInt16, attemptTimeout: Duration,
                                    networkEnabled: Bool = true) async throws
         -> (runtime: TorDirectRuntime, bridge: TorBridge) {
+        try await startBridgeSession(binary: binary, saved: saved, bundled: bundled, upstream: nil,
+                                     socksPort: socksPort, attemptTimeout: attemptTimeout, networkEnabled: networkEnabled)
+    }
+
+    static func startBridgeSessionThroughVPN(binary: URL, saved: [TorBridge], bundled: [TorBridge],
+                                             upstream: TorSOCKSUpstream, socksPort: UInt16,
+                                             attemptTimeout: Duration, networkEnabled: Bool = true) async throws
+        -> (runtime: TorDirectRuntime, bridge: TorBridge) {
+        try await startBridgeSession(binary: binary, saved: saved, bundled: bundled, upstream: upstream,
+                                     socksPort: socksPort, attemptTimeout: attemptTimeout, networkEnabled: networkEnabled)
+    }
+
+    private static func startBridgeSession(binary: URL, saved: [TorBridge], bundled: [TorBridge],
+                                           upstream: TorSOCKSUpstream?, socksPort: UInt16,
+                                           attemptTimeout: Duration, networkEnabled: Bool) async throws
+        -> (runtime: TorDirectRuntime, bridge: TorBridge) {
         guard socksPort != 0 else { throw TorRuntimeError.bootstrapUnavailable }
         let candidates = try TorBridgeCandidates(saved: saved, bundled: bundled, managedTransportsAvailable: false)
         let runtime = TorDirectRuntime()
@@ -49,7 +66,7 @@ actor TorDirectRuntime {
             let bridge = try await candidates.firstBootstrapped { bridge in
                 let config = TorClientConfiguration(bridgePolicy: .manual, savedBridges: [bridge],
                                                     bundledBridges: [], transportExecutable: nil)
-                try await runtime.launch(binary: binary, configuration: config, socksPort: socksPort,
+                try await runtime.launch(binary: binary, configuration: config, upstream: upstream, socksPort: socksPort,
                                          networkEnabled: networkEnabled)
                 do {
                     try await runtime.waitForBootstrap(timeout: attemptTimeout)
@@ -69,6 +86,19 @@ actor TorDirectRuntime {
 
     func launch(binary: URL, configuration: TorClientConfiguration, socksPort: UInt16,
                 networkEnabled: Bool = true) throws {
+        try launch(binary: binary, configuration: configuration, upstream: nil, socksPort: socksPort,
+                   networkEnabled: networkEnabled)
+    }
+
+    func launchThroughVPN(binary: URL, configuration: TorClientConfiguration, upstream: TorSOCKSUpstream,
+                          socksPort: UInt16, networkEnabled: Bool = true) throws {
+        try launch(binary: binary, configuration: configuration, upstream: upstream, socksPort: socksPort,
+                   networkEnabled: networkEnabled)
+    }
+
+    private func launch(binary: URL, configuration: TorClientConfiguration, upstream: TorSOCKSUpstream?,
+                        socksPort: UInt16, networkEnabled: Bool) throws {
+        try Task.checkCancellation()
         guard session == nil else { throw TorRuntimeError.alreadyRunning }
         guard binary.isFileURL, FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw TorRuntimeError.invalidBinary
@@ -80,7 +110,7 @@ actor TorDirectRuntime {
         do {
             let torrc = directory.appendingPathComponent("torrc")
             let config = try configuration.render(dataDirectory: directory.appendingPathComponent("data"),
-                                                  socksPort: socksPort)
+                                                  socksPort: socksPort, upstream: upstream)
             // This process owner can guarantee cleanup of Tor itself. Managed transports have
             // child processes and need a launcher that can own their entire process group.
             guard !config.split(separator: "\n").contains(where: { $0.hasPrefix("ClientTransportPlugin ") }) else {
