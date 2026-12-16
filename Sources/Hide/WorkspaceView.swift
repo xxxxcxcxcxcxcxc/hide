@@ -34,7 +34,7 @@ struct WorkspaceView: View {
         .frame(minWidth: 720, minHeight: 535)
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
-                ImportProfile(model: model)
+                ImportProfile(model: model, identity: model.identity)
             } else {
                 ProfileEditor(model: model, creatingIdentity: sheet == .identity, draft: model.identity.profile)
             }
@@ -79,6 +79,7 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
+            ImportedServers(identity: model.identity)
             Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
             ForEach(Server.allCases, id: \.self) { server in
                 HStack {

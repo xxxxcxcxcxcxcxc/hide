@@ -41,13 +41,18 @@ On macOS 14 or later with Swift 6, run:
 swift test
 ```
 
-The script builds and opens the local preview. It does not configure a VPN. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. To test import, paste this sample into **Profiles → Import profile**, then review it before applying.
+The script builds and opens the local preview. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships.
+
+### Preview import formats
+
+- **Mihomo YAML.** Paste or open a local file with a top-level `proxies` list. Import supports a subset of TLS-enabled VLESS and Hysteria2 nodes, including VLESS Reality and basic WebSocket and gRPC transport settings. It skips nodes that have unknown options or disable certificate checks. Routing, external listeners, remote providers and all other top-level sections are ignored.
+- **Hide! JSON.** Select this format to apply an existing preview routing profile. Example:
 
 ```json
 {"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}
 ```
 
-The preview accepts Hide! JSON with sample server locations. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships.
+Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. **Servers** lets you change their order for fallback. The preview does not contact imported servers or verify reachability.
 
 ## Contributing
 

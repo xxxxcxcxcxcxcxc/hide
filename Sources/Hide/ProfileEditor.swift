@@ -81,32 +81,63 @@ struct PolicyRows: View {
 }
 
 struct ImportProfile: View {
+    enum Format: String, CaseIterable {
+        case mihomo = "Mihomo YAML", profile = "Hide! JSON"
+    }
+
     let model: Workspace
+    @State private var identity: Identity
     @Environment(\.dismiss) private var dismiss
+    @State private var format = Format.mihomo
     @State private var text = ""
     @State private var error: String?
-    @State private var draft: ConnectionProfile?
+    @State private var profile: ConnectionProfile?
+    @State private var nodes: MihomoImport?
     @State private var choosing = false
+    @State private var replacing = false
+
+    init(model: Workspace, identity: Identity) {
+        self.model = model
+        _identity = State(initialValue: identity)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Import profile").font(.title2.bold())
-            Text("Paste a Hide! preview JSON profile or choose a local file.")
-                .foregroundStyle(.secondary)
-            TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 145)
-                .border(.secondary.opacity(0.25))
-                .accessibilityLabel("Profile JSON")
-                .onChange(of: text) { _, _ in draft = nil; error = nil }
+            Picker("Format", selection: $format) {
+                ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: format) { _, _ in resetReview() }
+            if profile == nil && nodes == nil {
+                TextEditor(text: $text)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(height: 145)
+                    .border(.secondary.opacity(0.25))
+                    .accessibilityLabel("Configuration text")
+            }
             if let error { Text(error).foregroundStyle(.red) }
-            if let draft { PolicyRows(policy: draft.policy) }
+            if let profile { PolicyRows(policy: profile.policy) }
+            if let nodes {
+                Text("\(nodes.nodes.count) supported servers · \(nodes.rejected) skipped")
+                    .font(.headline)
+                Text("\(nodes.omittedSections) other sections ignored. Hide! keeps its own routing and DNS policy.")
+                    .foregroundStyle(.secondary)
+            }
             HStack {
-                Button("Choose file…") { choosing = true }
+                if profile != nil || nodes != nil { Button("Edit input") { resetReview() } }
+                else { Button("Choose file…") { choosing = true } }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                if let draft {
-                    Button("Apply to \(model.identity.name)") { model.apply(draft); dismiss() }.buttonStyle(.borderedProminent)
+                if let profile {
+                    Button("Apply to \(identity.name)") {
+                        model.apply(profile, to: identity.id)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else if let nodes {
+                    Button("Save to \(identity.name)") { prepareSave(nodes) }
+                        .buttonStyle(.borderedProminent)
                 } else {
                     Button("Review") { review() }.disabled(text.isEmpty)
                 }
@@ -114,31 +145,69 @@ struct ImportProfile: View {
         }
         .padding(24)
         .frame(width: 510)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json, .yaml]) { result in
             do {
                 let url = try result.get()
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
-                let data = try handle.read(upToCount: 16_385) ?? Data()
-                guard data.count <= 16_384 else { throw ProfileImportError.tooLarge }
-                guard let contents = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+                let data = try handle.read(upToCount: MihomoImport.maxBytes + 1) ?? Data()
+                guard data.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+                guard let contents = String(data: data, encoding: .utf8) else { throw MihomoImportError.invalidYAML }
+                resetReview()
+                if ["yaml", "yml"].contains(url.pathExtension.lowercased()) { format = .mihomo }
+                if url.pathExtension.lowercased() == "json",
+                   (try? ConnectionProfile.decodeImport(data)) != nil { format = .profile }
                 text = contents
             } catch {
-                draft = nil
-                self.error = "Unable to open profile. \(error.localizedDescription)"
+                resetReview()
+                self.error = "Unable to open the configuration."
             }
+        }
+        .confirmationDialog("Replace saved servers for \(identity.name)?", isPresented: $replacing) {
+            Button("Replace servers") { if let nodes { save(nodes) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This import replaces the previously saved server list. The identity’s routing profile stays unchanged.")
         }
     }
 
+    private func resetReview() {
+        profile = nil
+        nodes = nil
+        error = nil
+    }
+
     private func review() {
+        resetReview()
         do {
-            draft = try ConnectionProfile.decodeImport(Data(text.utf8))
-            error = nil
+            let source = Data(text.utf8)
+            switch format {
+            case .mihomo: nodes = try MihomoImport.decode(source)
+            case .profile: profile = try ConnectionProfile.decodeImport(source)
+            }
         } catch {
-            draft = nil
-            self.error = (error as? ProfileImportError)?.errorDescription ?? "Invalid Hide! profile JSON."
+            self.error = (error as? LocalizedError)?.errorDescription ?? "The configuration could not be read."
+        }
+    }
+
+    private func prepareSave(_ importResult: MihomoImport) {
+        do {
+            if try NodeVault.load(identity: identity.id).isEmpty { save(importResult) }
+            else { replacing = true }
+        } catch {
+            self.error = VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func save(_ importResult: MihomoImport) {
+        do {
+            try NodeVault.save(importResult.nodes, identity: identity.id)
+            if model.identity.id == identity.id { model.destination = .servers }
+            dismiss()
+        } catch {
+            self.error = VaultError.unavailable.errorDescription
         }
     }
 }

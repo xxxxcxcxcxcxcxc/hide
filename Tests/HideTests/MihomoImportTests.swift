@@ -1,0 +1,104 @@
+import Foundation
+import Testing
+@testable import Hide
+
+private let sample = """
+mixed-port: 7890
+external-controller: 0.0.0.0:9090
+rules: [MATCH,DIRECT]
+proxy-providers:
+  external:
+    type: http
+    url: https://unreachable.example/secret
+proxies:
+  - name: Example VLESS
+    type: vless
+    server: relay.example
+    port: 443
+    uuid: 8fa00acf-56a2-42d2-8e90-27720be0f052
+    tls: true
+    udp: true
+  - name: Example Hysteria2
+    type: hysteria2
+    server: 2001:db8::1
+    port: 443
+    password: sample-password
+    sni: relay.example
+  - name: Unsupported
+    type: socks5
+    server: 127.0.0.1
+    port: 10080
+"""
+
+@Test func importProjectsOnlyAllowedEndpointFields() throws {
+    let result = try MihomoImport.decode(Data(sample.utf8))
+    #expect(result.nodes.map(\.kind) == [.vless, .hysteria2])
+    #expect(result.rejected == 1)
+    #expect(result.omittedSections == 4)
+    let config = result.nodes[0].config(named: Route.vpn.rawValue)
+    #expect(Set(config.keys) == ["name", "type", "server", "port", "uuid", "tls", "udp", "network"])
+    #expect(config["name"] as? String == Route.vpn.rawValue)
+}
+
+@Test func importRejectsAnchorsDuplicateKeysAndDeepNesting() throws {
+    let anchored = sample.replacingOccurrences(of: "Example VLESS", with: "&name Example VLESS")
+    #expect(throws: MihomoImportError.unsupportedStructure) {
+        try MihomoImport.decode(Data(anchored.utf8))
+    }
+    let duplicate = sample + "\nproxies: []"
+    #expect(throws: MihomoImportError.self) { try MihomoImport.decode(Data(duplicate.utf8)) }
+    let deep = sample + "\nother: " + String(repeating: "[", count: 3000) + "0" + String(repeating: "]", count: 3000)
+    #expect(throws: MihomoImportError.self) { try MihomoImport.decode(Data(deep.utf8)) }
+    #expect(throws: MihomoImportError.tooLarge) {
+        try MihomoImport.decode(Data(count: MihomoImport.maxBytes + 1))
+    }
+}
+
+@Test func importSkipsNodesWithRoutingOverridesOrDisabledTLSValidation() throws {
+    let unsafe = sample
+        .replacingOccurrences(of: "udp: true", with: "udp: true\n    dialer-proxy: DIRECT")
+        .replacingOccurrences(of: "sni: relay.example", with: "sni: relay.example\n    skip-cert-verify: true")
+    #expect(throws: MihomoImportError.noSupportedNodes) { try MihomoImport.decode(Data(unsafe.utf8)) }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
+               "Set HIDE_TEST_MIHOMO to validate imported nodes against a local engine binary."))
+func mihomoParsesBothImportedEndpointTypes() throws {
+    guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let importResult = try MihomoImport.decode(Data(sample.utf8))
+    for node in importResult.nodes {
+        let config: [String: Any] = [
+            "mode": "rule", "proxies": [node.config(named: Route.vpn.rawValue)],
+            "rules": RoutePlan(policy: Preset.vpn.policy).rules
+        ]
+        let path = dir.appendingPathComponent("config.json")
+        try JSONSerialization.data(withJSONObject: config).write(to: path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: engine)
+        process.arguments = ["-t", "-d", dir.path, "-f", path.path]
+        let messages = Pipe()
+        process.standardOutput = messages
+        process.standardError = messages
+        try process.run()
+        let output = messages.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0, "\(String(decoding: output, as: UTF8.self))")
+    }
+}
+
+@Test func fallbackPreservesPriorityAndRejectsUnsupportedUDP() throws {
+    let tcpOnlySample = sample.replacingOccurrences(of: "udp: true", with: "udp: false")
+    let importResult = try MihomoImport.decode(Data(tcpOnlySample.utf8))
+    let first = importResult.nodes[0]
+    let second = importResult.nodes[1]
+    let pool = VPNCandidates(nodes: importResult.nodes)
+    #expect(pool.route(for: .tcp, verified: [first.id, second.id]) == .server(first))
+    #expect(pool.route(for: .tcp, verified: [second.id]) == .server(second))
+    #expect(pool.route(for: .udp, verified: [first.id, second.id]) == .server(second))
+    #expect(pool.route(for: .udp, verified: [first.id]).outbound == "REJECT")
+    #expect(pool.route(for: .tcp, verified: []).outbound == "REJECT")
+}

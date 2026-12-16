@@ -71,10 +71,11 @@ final class Workspace {
         selectIdentity(identity.id)
     }
 
-    func apply(_ profile: ConnectionProfile) {
-        guard let index = preferences.activeIndex else { return }
+    func apply(_ profile: ConnectionProfile, to id: UUID? = nil) {
+        let target = id ?? identity.id
+        guard let index = preferences.identities.firstIndex(where: { $0.id == target }) else { return }
         preferences.identities[index].profile = profile
-        forUDP = false
+        if target == identity.id { forUDP = false }
     }
 }
 
