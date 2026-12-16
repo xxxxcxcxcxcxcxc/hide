@@ -76,6 +76,21 @@ class NativeTunTargets(unittest.TestCase):
         self.assertEqual(confirm([{"interface": "utun7"}], {"utun7"}), "utun7")
         self.assertEqual(confirm([{"interface": "utun7"}, {"interface": "utun7"}], {"utun7"}), "utun7")
 
+    def test_pinned_engine_derives_lab_ipv4_from_disabled_dns_config(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        for interface_only in (True, False):
+            config = lab["config"](18080, "/usr/bin/python3", targets, interface_only)
+            self.assertNotIn("inet4-address", config["tun"])
+            self.assertEqual(config["dns"]["fake-ip-range"], "198.18.25.1/16")
+            self.assertFalse(config["dns"]["enable"])
+
+    def test_ipv4_is_reported_when_mihomo_omits_its_ipv6_address(self):
+        output = "utun7: flags=8051\n\tinet 198.18.25.1 --> 198.18.25.1 netmask 0xfffffffc\n"
+        self.assertTrue(lab["matching_lab_addresses"](output, ("inet",)))
+        self.assertFalse(lab["matching_lab_addresses"](output, ("inet", "inet6")))
+        output += "\tinet6 fd7d:25ca:3510:90::1 prefixlen 126\n"
+        self.assertTrue(lab["matching_lab_addresses"](output, ("inet", "inet6")))
+
 
 if __name__ == "__main__":
     unittest.main()

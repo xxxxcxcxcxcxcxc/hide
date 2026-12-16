@@ -39,12 +39,13 @@ def config(port, python_path, targets, interface_only=False):
     tun = {
         "enable": True, "stack": "gvisor", "auto-route": not interface_only,
         "auto-detect-interface": False, "dns-mode": "disabled", "mtu": 1380,
-        "inet4-address": [LAB_ADDRESSES["inet"] + "/30"],
         "inet6-address": [LAB_ADDRESSES["inet6"] + "/126"],
     }
     value = {
         "mode": "rule", "ipv6": True, "allow-lan": False,
-        "dns": {"enable": False}, "tun": tun, "rules": ["MATCH,REJECT"],
+        # Mihomo derives the TUN IPv4 address from this field even when DNS is disabled.
+        "dns": {"enable": False, "fake-ip-range": LAB_ADDRESSES["inet"] + "/16"},
+        "tun": tun, "rules": ["MATCH,REJECT"],
     }
     if interface_only:
         return value
@@ -212,7 +213,12 @@ def interfaces():
     return set(subprocess.check_output(["/sbin/ifconfig", "-l"], text=True, timeout=3).split())
 
 
-def lab_interfaces(candidates):
+def matching_lab_addresses(output, families):
+    addresses = set(re.findall(r"^\s+(inet6?) (\S+)", output, re.MULTILINE))
+    return {(family, LAB_ADDRESSES[family]) for family in families} <= addresses
+
+
+def lab_interfaces(candidates, families=("inet", "inet6")):
     result = set()
     for name in sorted(candidates):
         if not re.fullmatch(r"utun[0-9]+", name):
@@ -220,8 +226,7 @@ def lab_interfaces(candidates):
         info = subprocess.run(["/sbin/ifconfig", name], capture_output=True, text=True, timeout=3)
         if info.returncode:
             continue
-        addresses = set(re.findall(r"^\s+(inet6?) (\S+)", info.stdout, re.MULTILINE))
-        if LAB_ADDRESSES.items() <= addresses:
+        if matching_lab_addresses(info.stdout, families):
             result.add(name)
     return result
 
@@ -238,6 +243,8 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
     routes = [{} for _ in targets]
     added = set()
     owned = set()
+    ipv4_owned = set()
+    required = {"inet", *(kind for kind, _, _ in targets)} if not interface_only else {"inet", "inet6"}
     while process.poll() is None and time.monotonic() < deadline:
         for index, current in enumerate(system_routes()):
             label = "IPv4" if index == 0 else "IPv6"
@@ -245,8 +252,9 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
             if change:
                 raise RuntimeError(change)
         added = interfaces() - previous
-        owned = lab_interfaces(added)
+        owned = lab_interfaces(added, required)
         if interface_only:
+            ipv4_owned = lab_interfaces(added, ("inet",))
             if len(owned) == 1:
                 return next(iter(owned))
         else:
@@ -259,7 +267,9 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
     status = "New interfaces: " + (", ".join(sorted(added)) or "none")
     status += ". Matching lab addresses: " + (", ".join(sorted(owned)) or "none") + "."
     if interface_only:
-        raise RuntimeError(f"No new utun carried both lab interface addresses. {status}")
+        if len(ipv4_owned) == 1 and process.poll() is None:
+            return next(iter(ipv4_owned))
+        raise RuntimeError(f"No new utun carried the expected lab IPv4 address. {status}")
     state = ", ".join(
         f"{address} -> {entry.get('interface', 'no route')}"
         + (" (already present)" if entry.get("interface") in previous else "")
@@ -341,6 +351,9 @@ def run_live(engine, probe_family, interface_only):
         try:
             interface = wait_for_tunnel(process, previous, defaults, probes, interface_only)
             print(f"Verified the lab interface {interface}.", flush=True)
+            if interface_only:
+                ipv6_status = "present" if lab_interfaces({interface}) else "not assigned"
+                print(f"Lab IPv4 address present. Lab IPv6 address {ipv6_status}.", flush=True)
             if interface_only and [route(kind, ip) for kind, _, ip in targets] != addresses:
                 raise RuntimeError("An existing test route changed in interface-only mode.")
             if dns_state() != dns:
@@ -366,7 +379,7 @@ def run_live(engine, probe_family, interface_only):
                         defaults, addresses, dns, targets, system_routes(),
                         [route(kind, ip) for kind, _, ip in targets], dns_state()
                     )
-                    remaining = lab_interfaces(interfaces() - previous)
+                    remaining = lab_interfaces(interfaces() - previous, ("inet",))
                     if remaining:
                         changes.append("Lab interface still present: " + ", ".join(sorted(remaining)) + ".")
                     if not changes:
@@ -381,6 +394,7 @@ def run_live(engine, probe_family, interface_only):
             engine_messages = [
                 line for line in evidence.splitlines()
                 if line.startswith(("Native TUN lab: ", "Worker: ")) or 'level=error' in line
+                or "[TUN] Tun adapter listening at:" in line
             ]
             problems.extend(engine_messages[-4:])
             raise RuntimeError("\n".join(problems))

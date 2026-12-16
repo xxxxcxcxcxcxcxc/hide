@@ -34,7 +34,7 @@ If the Mac already routes its default traffic through another `utun`, the lab re
 
 ## Diagnose interface setup separately
 
-Use the interface-only mode if the combined test cannot find the correct route. In this mode Mihomo creates the temporary interface and assigns only its lab addresses. The configuration disables automatic routing, interface detection and DNS, and the launcher sends no packets. It verifies the new interface's addresses before stopping the worker.
+Use the interface-only mode if the combined test cannot find the correct route. In this mode Mihomo creates the temporary interface and assigns only its lab addresses. The configuration disables automatic routing, interface detection and DNS, and the launcher sends no packets. It verifies the new interface’s lab IPv4 address and reports whether Mihomo also assigned the lab IPv6 address. Mihomo v1.19.35 derives its TUN IPv4 address from `dns.fake-ip-range` even with DNS disabled, and can clear the TUN IPv6 address when IPv6 verification fails.
 
 ```sh
 sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run --interface-only
