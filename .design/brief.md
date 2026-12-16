@@ -33,3 +33,7 @@ Keep disconnect and unlock separate. Explain any return to direct access before 
 Use native keyboard navigation, VoiceOver labels, visible focus, text with status icons and reduced motion. Check long server names, larger text, light and dark appearances and an empty profile list. No usability tests have run.
 
 **Open decisions** — primary surface, visual direction and behavior after a deliberate disconnect.
+
+## Visual direction · Industrial
+
+The maintainer requested a bolder, harder-edged look. The [current concept](industrial.png) keeps the route-first layout and replaces the [original mint treatment](overview.png) with an italic HIDE! wordmark, condensed status type, orange circuit traces and a black drafting grid. Orange marks the active selection and route. Use explicit labels for connection and failure states. Reserve heavy type for the wordmark and status so longer navigation labels remain readable. The palette and logo are proposals.

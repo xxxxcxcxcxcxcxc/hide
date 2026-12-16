@@ -9,7 +9,7 @@ Hide! aims to answer two questions at a glance. Where is my traffic going? What 
 > [!NOTE]
 > This repository contains design and development notes. There is no installable client yet.
 
-![Hide! design concept showing a route from this Mac through Zurich 02 to the Internet](.design/overview.png)
+![Hide! design concept showing a route from this Mac through Zurich 02 to the Internet](.design/industrial.png)
 
 *Interface concept with sample data. No live measurements.*
 
