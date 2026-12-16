@@ -71,6 +71,28 @@ final class Workspace {
         selectIdentity(identity.id)
     }
 
+    func renameIdentity(_ id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 64,
+              !preferences.identities.contains(where: {
+                  $0.id != id && $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame
+              }),
+              let index = preferences.identities.firstIndex(where: { $0.id == id }) else { return false }
+        preferences.identities[index].name = trimmed
+        return true
+    }
+
+    func removeIdentity(_ id: UUID) throws {
+        guard preferences.identities.count > 1,
+              preferences.identities.contains(where: { $0.id == id }) else { return }
+        for secret in IdentitySecret.allCases {
+            try IdentityVault.remove(secret, identity: id)
+        }
+        preferences.identities.removeAll { $0.id == id }
+        if preferences.activeID == id { preferences.activeID = preferences.identities.first?.id }
+        forUDP = false
+    }
+
     func apply(_ profile: ConnectionProfile, to id: UUID? = nil) {
         let target = id ?? identity.id
         guard let index = preferences.identities.firstIndex(where: { $0.id == target }) else { return }

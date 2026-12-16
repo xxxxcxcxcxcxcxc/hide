@@ -3,6 +3,10 @@ import SwiftUI
 struct WorkspaceView: View {
     @Bindable var model: Workspace
     @Environment(\.colorScheme) private var colorScheme
+    @State private var identityToEdit: Identity?
+    @State private var identityToDelete: Identity?
+    @State private var identityName = ""
+    @State private var identityError: String?
 
     private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
@@ -53,6 +57,38 @@ struct WorkspaceView: View {
                 ProfileEditor(model: model, creatingIdentity: sheet == .identity, draft: model.identity.profile)
             }
         }
+        .alert("Rename identity", isPresented: Binding(
+            get: { identityToEdit != nil },
+            set: { if !$0 { identityToEdit = nil } }
+        )) {
+            TextField("Identity name", text: $identityName)
+            Button("Cancel", role: .cancel) { identityToEdit = nil }
+            Button("Save") {
+                if let identityToEdit, !model.renameIdentity(identityToEdit.id, to: identityName) {
+                    identityError = "Choose a unique name between 1 and 64 characters."
+                }
+                identityToEdit = nil
+            }
+        }
+        .confirmationDialog("Delete identity and its saved servers, bridges and subscription?",
+                            isPresented: Binding(
+                                get: { identityToDelete != nil },
+                                set: { if !$0 { identityToDelete = nil } }
+                            )) {
+            Button("Delete identity", role: .destructive) {
+                if let identityToDelete {
+                    do { try model.removeIdentity(identityToDelete.id) }
+                    catch { identityError = "Unable to remove all Keychain items. Some saved items may already have been removed. Retry to finish." }
+                }
+                identityToDelete = nil
+            }
+        }
+        .alert("Identity", isPresented: Binding(
+            get: { identityError != nil },
+            set: { if !$0 { identityError = nil } }
+        )) {
+            Button("OK") { identityError = nil }
+        } message: { Text(identityError ?? "") }
     }
 
     @ViewBuilder private func pageContent(_ page: Destination) -> some View {
@@ -74,6 +110,7 @@ struct WorkspaceView: View {
             Text("Each identity keeps its own preview profile.").foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(model.preferences.identities) { identity in
+                    HStack(spacing: 0) {
                     Button {
                         model.selectIdentity(identity.id)
                     } label: {
@@ -98,11 +135,25 @@ struct WorkspaceView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    Menu {
+                        Button("Rename…") { identityName = identity.name; identityToEdit = identity }
+                        Button("Edit profile…") { model.selectIdentity(identity.id); model.sheet = .profile }
+                        Button("Delete…", role: .destructive) { identityToDelete = identity }
+                            .disabled(model.preferences.identities.count == 1)
+                    } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityLabel("Manage \(identity.name)")
+                        .padding(.trailing, 16)
+                    }
                     if identity.id != model.preferences.identities.last?.id { Divider().padding(.leading, 50) }
                 }
             }
             .hidePanel()
             Button("New identity") { model.sheet = .identity }.buttonStyle(.borderedProminent)
+            if model.preferences.identities.count == 1 {
+                Text("Keep at least one identity.").font(.callout).foregroundStyle(.secondary)
+            }
         case .profiles:
             VStack(spacing: 0) {
                 ForEach(Preset.allCases, id: \.self) { preset in
@@ -197,14 +248,44 @@ struct WorkspaceView: View {
             }
             .padding(18)
             .hidePanel()
-            Text("Connection").font(.headline)
-            VStack(spacing: 0) {
-                settingsLink("Profiles", "Configure TCP, UDP and bridge policy", "square.3.layers.3d", .profiles)
-                Divider().padding(.leading, 50)
-                settingsLink("VPN subscriptions", "Manage the current identity’s subscription", "server.rack", .servers)
-                Divider().padding(.leading, 50)
-                settingsLink("Tor bridges", "Choose a bridge policy and manage saved bridges", "network", .bridges)
-            }.hidePanel()
+            Text("Connection · \(model.identity.name)").font(.headline)
+            Text("These settings update the preview profile. A system tunnel is not active.")
+                .font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 16) {
+                Picker("TCP route", selection: Binding(
+                    get: { model.identity.profile.policy.tcp },
+                    set: { value in
+                        var profile = model.identity.profile
+                        profile.policy.tcp = value
+                        model.apply(profile)
+                    }
+                )) {
+                    ForEach(TCP.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("UDP route", selection: Binding(
+                    get: { model.identity.profile.policy.udp },
+                    set: { value in
+                        var profile = model.identity.profile
+                        profile.policy.udp = value
+                        model.apply(profile)
+                    }
+                )) {
+                    Text("Block").tag(false)
+                    Text("VPN").tag(true)
+                }
+                Picker("Tor bridges", selection: Binding(
+                    get: { model.identity.profile.bridges },
+                    set: { value in
+                        var profile = model.identity.profile
+                        profile.bridges = value
+                        model.apply(profile)
+                    }
+                )) {
+                    ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .disabled(!model.identity.profile.policy.tcp.usesTor)
+            }.padding(18).hidePanel()
+            SubscriptionSettings(identity: model.identity).id(model.identity.id)
         }
     }
 
@@ -216,19 +297,6 @@ struct WorkspaceView: View {
         .padding(16).hidePanel()
     }
 
-    private func settingsLink(_ title: String, _ subtitle: String, _ icon: String, _ destination: Destination) -> some View {
-        Button { model.destination = destination } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon).frame(width: 24).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline)
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.padding(16).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
 }
 
 private extension View {
@@ -262,7 +330,7 @@ private struct Overview: View {
                     }
                 }
                 .labelsHidden()
-                .fixedSize()
+                .frame(minWidth: 150, alignment: .leading)
             }
             Spacer()
             Button("New identity") { model.sheet = .identity }

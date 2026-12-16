@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum IdentitySecret: String {
+enum IdentitySecret: String, CaseIterable {
     case nodes = "imported-nodes"
     case bridges = "tor-bridges"
     case subscription = "subscription-url"
