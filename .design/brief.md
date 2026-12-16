@@ -1,0 +1,35 @@
+# Hide! · macOS design brief
+
+Design discussion · 16 December 2026
+
+**Confirmed** — macOS first, English interface and GitHub content, open-source intent, direct distribution, system-wide routing while protection is active. No existing UI or approved brand assets.
+
+**Working assumption** — people want to check the route quickly from the menu bar, then open a detailed inspector when something looks wrong. The following directions are proposals.
+
+## A · Route first
+
+Open with a native sidebar and a prominent connection state. A single line connects This Mac, the selected server and the destination. Label it as the configured route when observations are incomplete. Keep the diagram still unless the route changes. For hybrid mode, separate TCP and UDP paths. A single shared line would misrepresent them.
+
+Use a folded H, graphite surfaces, restrained mint accents, system typography and SF Symbols. Match macOS appearance. Keep the brand accent separate from status meaning. The GitHub README can reuse the same route illustration and a clearly marked preview.
+
+## B · Menu bar first
+
+Keep the everyday surface small. Show state, current profile, selected route and one action. Open a separate window for profiles, rules and diagnostics. Favor this direction if quick switching matters more than a persistent overview.
+
+## Interaction and language
+
+| Situation | Message | Action |
+| --- | --- | --- |
+| First launch | Add a profile to get started | Import profile |
+| Extension approval pending | Allow the network extension in System Settings | Open System Settings |
+| Connecting | Checking the route… | Cancel |
+| Connected | Connected · Full tunnel | View checks |
+| Verified lock after a failure | Traffic blocked · Server unavailable | Retry |
+| Missing enforcement evidence | Protection unverified | Run checks |
+| Direct traffic allowed after an explicit choice | Disconnected · Direct access allowed | Connect |
+
+Keep disconnect and unlock separate. Explain any return to direct access before it happens. Reuse state text in the menu bar. Inspector should show the last check time, known system exceptions and untested protocols. Hide addresses by default in shared previews.
+
+Use native keyboard navigation, VoiceOver labels, visible focus, text with status icons and reduced motion. Check long server names, larger text, light and dark appearances and an empty profile list. No usability tests have run.
+
+**Open decisions** — primary surface, visual direction and behavior after a deliberate disconnect.

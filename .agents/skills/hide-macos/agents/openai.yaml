@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hide! for macOS"
+  short_description: "Design and verify the Hide! macOS VPN client"
+  default_prompt: "Use $hide-macos to review the current Hide! macOS task against the project requirements."

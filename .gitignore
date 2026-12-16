@@ -1,0 +1,17 @@
+.DS_Store
+graphify-out/
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.key
+*.mobileprovision
+*.provisionprofile
+*.pcap
+*.pcapng
+*.log
