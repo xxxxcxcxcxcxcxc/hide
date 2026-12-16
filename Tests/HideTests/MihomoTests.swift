@@ -187,3 +187,14 @@ private func verifyProcess(executable: String, arguments: [String]) throws {
         print(line)
     }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
+               "Set HIDE_TEST_MIHOMO to validate the privileged native TUN lab configuration."))
+func nativeTunLabConfigValidatesWithoutAdministratorAccess() throws {
+    guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
+    let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let launcher = project.appendingPathComponent("scripts/native-tun-lab.py")
+    try verifyProcess(executable: "/usr/bin/python3",
+                      arguments: ["-B", launcher.path, "--check", "--engine", engine])
+}

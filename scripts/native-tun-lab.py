@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Verify the scoped Hide! TUN lab. Live mode needs a local sudo session."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = ROOT / ".build/mihomo-check/mihomo"
+# Uncompressed arm64 binary from the checksum-verified Mihomo v1.19.35 release.
+ENGINE_SHA256 = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
+TARGETS = [("inet", socket.AF_INET, "192.0.2.14"), ("inet6", socket.AF_INET6, "2001:db8:14::14")]
+REPLY = b"Hide native TUN fixture"
+SUDO = "/usr/bin/sudo"
+CURL = "/usr/bin/curl"
+WORKER_LIFETIME = 20
+
+
+def config(port, python_path):
+    if not 1024 <= port <= 65535:
+        raise ValueError("Invalid local relay port.")
+    if not Path(python_path).is_absolute() or re.search(r"[,()\x00-\x1f\x7f]", python_path):
+        raise ValueError("The fixture requires an absolute Python path without rule delimiters.")
+    return {
+        "mode": "rule", "ipv6": True, "allow-lan": False, "find-process-mode": "always",
+        "dns": {"enable": False},
+        "tun": {
+            "enable": True, "stack": "gvisor", "auto-route": True,
+            "auto-detect-interface": False, "dns-mode": "disabled", "mtu": 1380,
+            "inet4-address": ["198.18.25.1/30"],
+            "inet6-address": ["fd7d:25ca:3510:90::1/126"],
+            "route-address": ["192.0.2.14/32", "2001:db8:14::14/128"],
+        },
+        "proxies": [{
+            "name": "Hide-TUN-Lab", "type": "socks5", "server": "127.0.0.1",
+            "port": port, "udp": True, "interface-name": "lo0",
+        }],
+        "rules": [
+            f"AND,((PROCESS-PATH,{CURL}),(NETWORK,tcp)),Hide-TUN-Lab",
+            f"AND,((PROCESS-PATH,{python_path}),(NETWORK,udp)),Hide-TUN-Lab",
+            "MATCH,REJECT",
+        ],
+    }
+
+
+def stop(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def engine_command(engine, directory, relay_port, python_path):
+    path = directory / "config.json"
+    path.write_text(json.dumps(config(relay_port, python_path), ensure_ascii=False))
+    return [str(engine), "-d", str(directory), "-f", str(path)]
+
+
+def executable_path():
+    buffer = ctypes.create_string_buffer(4096)
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    libproc.proc_pidpath.restype = ctypes.c_int
+    if libproc.proc_pidpath(os.getpid(), buffer, ctypes.sizeof(buffer)) <= 0:
+        raise RuntimeError("The lab could not identify its UDP test process.")
+    return os.fsdecode(buffer.value)
+
+
+def worker(engine, relay_port, python_path):
+    if os.geteuid() != 0:
+        raise RuntimeError("The native TUN worker needs administrator privileges.")
+    with engine.open("rb") as source:
+        binary = source.read(64 * 1024 * 1024 + 1)
+    if hashlib.sha256(binary).hexdigest() != ENGINE_SHA256:
+        raise RuntimeError("The TUN lab requires the pinned Mihomo v1.19.35 arm64 binary.")
+    with tempfile.TemporaryDirectory(prefix="hide-tun-worker-") as directory:
+        directory = Path(directory)
+        staged = directory / "mihomo"
+        staged.write_bytes(binary)
+        staged.chmod(0o700)
+        command = engine_command(staged, directory, relay_port, python_path)
+
+        def finish(_signal, _frame):
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, finish)
+        signal.signal(signal.SIGINT, finish)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                   env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+        try:
+            deadline = time.monotonic() + WORKER_LIFETIME
+            while process.poll() is None and time.monotonic() < deadline:
+                readable, _, _ = select.select([sys.stdin.fileno()], [], [], 0.2)
+                if readable:
+                    break
+            if process.returncode not in (None, 0):
+                return process.returncode
+            return 0
+        finally:
+            stop(process)
+
+
+def route(family, address):
+    result = subprocess.run(["/sbin/route", "-n", "get", f"-{family}", address],
+                            capture_output=True, text=True, timeout=3)
+    if result.returncode:
+        return {}
+    fields = {}
+    for line in result.stdout.splitlines():
+        key, _, value = line.strip().partition(":")
+        if key in {"destination", "mask", "gateway", "interface"}:
+            fields[key] = value.strip()
+    return fields
+
+
+def system_routes():
+    return [route(family, "default") for family, _, _ in TARGETS]
+
+
+def dns_state():
+    result = subprocess.run(["/usr/sbin/scutil", "--dns"], capture_output=True, check=True, timeout=3)
+    return hashlib.sha256(result.stdout).digest()
+
+
+def log_evidence(log):
+    return os.pread(log.fileno(), 262_144, 0).decode(errors="replace")
+
+
+def wait_for_tunnel(process, previous, defaults):
+    deadline = time.monotonic() + 6
+    while process.poll() is None and time.monotonic() < deadline:
+        if system_routes() != defaults:
+            raise RuntimeError("A default route changed during the scoped test.")
+        routes = [route(family, address) for family, _, address in TARGETS]
+        interfaces = [entry.get("interface", "") for entry in routes]
+        if len(set(interfaces)) == 1 and interfaces[0].startswith("utun") and interfaces[0] not in previous:
+            return
+        time.sleep(0.15)
+    raise RuntimeError("Both test addresses did not route to a new utun interface.")
+
+
+def send_probes():
+    for _, family, address in TARGETS:
+        endpoint = f"[{address}]" if family == socket.AF_INET6 else address
+        reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
+                                "--max-time", "2", f"http://{endpoint}:48406/"],
+                               capture_output=True, timeout=3)
+        if reply.returncode or reply.stdout != REPLY:
+            raise RuntimeError(f"TCP probe through {family.name} failed.")
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.settimeout(2)
+            probe.sendto(b"Hide UDP probe", (address, 48406))
+            if probe.recv(1024) != REPLY:
+                raise RuntimeError(f"UDP probe through {family.name} returned an unexpected response.")
+        print(f"{family.name}: TCP and UDP reached the local relay through the application rules.")
+
+
+def check_unlisted_process(log):
+    def rejections():
+        return log_evidence(log).count("match Match using REJECT")
+
+    previous = rejections()
+    result = subprocess.run(
+        ["/usr/bin/nc", "-w", "2", "192.0.2.14", "48406"],
+        input=b"GET / HTTP/1.1\r\nHost: 192.0.2.14\r\nConnection: close\r\n\r\n",
+        capture_output=True, timeout=3
+    )
+    if b"200 OK" in result.stdout or rejections() <= previous:
+        raise RuntimeError("The unlisted application rejection could not be verified.")
+    print("An unlisted process reached Mihomo and was rejected.")
+
+
+def run_live(engine):
+    if os.geteuid() == 0:
+        raise RuntimeError("Run the launcher as your normal user. It requests privileges for the temporary worker.")
+    auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
+    if auth.returncode:
+        raise RuntimeError("Administrator authorization is pending. Run sudo -v in your Terminal first.")
+
+    # Use the same nonprivileged local relay as the packet integration tests.
+    sys.path.insert(0, str(ROOT / "Tests/Fixtures"))
+    from mihomo_loopback import Relay, serve
+
+    previous = set(subprocess.check_output(["/sbin/ifconfig", "-l"], text=True, timeout=3).split())
+    defaults = system_routes()
+    addresses = [route(family, ip) for family, _, ip in TARGETS]
+    if any(entry.get("destination") == ip for entry, (_, _, ip) in zip(addresses, TARGETS)):
+        raise RuntimeError("A test address already has a host route. The lab did not start.")
+    dns = dns_state()
+    with tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
+        command = [
+            SUDO, "-n", "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "--worker",
+            "--engine", str(engine), "--relay-port", str(relay.server_address[1]),
+            "--python-path", executable_path(),
+        ]
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
+        try:
+            wait_for_tunnel(process, previous, defaults)
+            if dns_state() != dns:
+                raise RuntimeError("System DNS changed during this test.")
+            send_probes()
+            check_unlisted_process(log)
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=7)
+            except subprocess.TimeoutExpired:
+                stop(process)
+            for _ in range(10):
+                routes_restored = (
+                    system_routes() == defaults
+                    and [route(family, ip) for family, _, ip in TARGETS] == addresses
+                    and dns_state() == dns
+                )
+                if routes_restored:
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("A route or DNS setting differs from the initial state. Review the test host.")
+            if process.returncode:
+                raise RuntimeError(f"The privileged worker exited with status {process.returncode}.")
+            evidence = log_evidence(log)
+            if "using Hide-TUN-Lab" in evidence:
+                print("Mihomo recorded the test relay in its route decisions.")
+            print("Test routes, default routes and DNS match their initial state.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Validate the config without changing routes.")
+    mode.add_argument("--run", action="store_true", help="Run the time-limited, privileged two-address lab.")
+    mode.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--engine", type=Path, default=ENGINE)
+    parser.add_argument("--relay-port", type=int, default=18080, help=argparse.SUPPRESS)
+    parser.add_argument("--python-path", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    engine = args.engine.resolve(strict=True)
+    if args.worker:
+        if args.python_path is None:
+            raise RuntimeError("Missing the test process identity.")
+        return worker(engine, args.relay_port, args.python_path)
+    if args.run:
+        run_live(engine)
+    else:
+        with tempfile.TemporaryDirectory(prefix="hide-tun-config-") as directory:
+            command = engine_command(engine, Path(directory), args.relay_port, executable_path())
+            subprocess.run([command[0], "-t", *command[1:]], check=True, timeout=10)
+        print("Validated the scoped configuration. No system routes were changed.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Native TUN lab: {error}", file=sys.stderr)
+        raise SystemExit(1)

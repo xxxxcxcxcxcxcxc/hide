@@ -11,3 +11,23 @@ The strict app rules give each recognized executable its own TCP and UDP policy.
 On macOS 27.2.1, the unprivileged loopback check observed `process not found` and verified that the engine rejected the connection. An upstream report notes successful process lookup when the engine runs as root. The privileged native TUN test must establish that result on Hide!'s supported systems before this feature appears as available. An application proxy profile can route compatible applications explicitly while the system test remains pending.
 
 [Mihomo TUN settings](https://wiki.metacubex.one/en/config/inbound/tun/) · [Process routing rules](https://wiki.metacubex.one/en/config/rules/) · [Upstream macOS process lookup investigation](https://github.com/MetaCubeX/mihomo/issues/3355)
+
+## Run the two-address administrator lab
+
+Use a local Mac or VM with a recovery path. The lab uses the pinned [Mihomo v1.19.35 Apple Silicon binary](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) at `.build/mihomo-check/mihomo`. Pass `--engine /absolute/path/to/mihomo` if stored elsewhere. The privileged worker checks the binary digest, copies it to a private temporary directory and generates a fixed test configuration there.
+
+Start with the unprivileged configuration check:
+
+```sh
+/usr/bin/python3 -B scripts/native-tun-lab.py --check
+```
+
+In a local Terminal, authenticate and launch the live test as your normal user. The password prompt belongs to macOS.
+
+```sh
+sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run
+```
+
+The launcher starts a loopback test relay and a temporary root worker. It verifies both documentation-address routes resolve to a newly created `utun`, checks that the default routes and DNS match their initial state, and sends TCP and UDP probes from selected executables. It also checks that a connection from an unlisted process reached Mihomo and was rejected. The lab has no default route, external test target or persistent privileged service. The worker stops after the launcher disconnects or after 20 seconds, whichever comes first. The launcher checks cleanup before reporting success.
+
+A successful lab establishes only scoped interception, the selected process rules and route cleanup. Full-system coverage, DNS interception and kill-switch behavior still require separate tests.
