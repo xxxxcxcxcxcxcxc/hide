@@ -194,6 +194,8 @@ func nativeTunLabConfigValidatesWithoutAdministratorAccess() throws {
     guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
     let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
+    let targetTests = project.appendingPathComponent("Tests/Fixtures/native_tun_targets.py")
+    try verifyProcess(executable: "/usr/bin/python3", arguments: ["-B", targetTests.path])
     let launcher = project.appendingPathComponent("scripts/native-tun-lab.py")
     try verifyProcess(executable: "/usr/bin/python3",
                       arguments: ["-B", launcher.path, "--check", "--engine", engine])
