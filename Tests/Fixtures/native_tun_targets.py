@@ -91,6 +91,19 @@ class NativeTunTargets(unittest.TestCase):
         output += "\tinet6 fd7d:25ca:3510:90::1 prefixlen 126\n"
         self.assertTrue(lab["matching_lab_addresses"](output, ("inet", "inet6")))
 
+    def test_control_bypasses_process_matching_only_on_reserved_address_and_port(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        rules = lab["config"](18080, "/usr/bin/python3", targets)["rules"]
+        self.assertIn("(DST-PORT,48407)", rules[0])
+        self.assertNotIn("PROCESS-PATH", rules[0])
+        for rule in rules[:-1]:
+            self.assertIn("(IP-CIDR,192.0.2.23/32)", rule)
+            self.assertIn("(IP-CIDR6,2001:db8:14::14/128)", rule)
+        for rule in rules[1:-1]:
+            self.assertIn("(DST-PORT,48406)", rule)
+            self.assertIn("PROCESS-PATH", rule)
+        self.assertEqual(rules[-1], "MATCH,REJECT")
+
 
 if __name__ == "__main__":
     unittest.main()

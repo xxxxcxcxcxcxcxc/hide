@@ -27,7 +27,9 @@ TARGET_CHOICES = [
 REPLY = b"Hide native TUN fixture"
 SUDO = "/usr/bin/sudo"
 CURL = "/usr/bin/curl"
-WORKER_LIFETIME = 20
+WORKER_LIFETIME = 35
+APPLICATION_PORT = 48406
+CONTROL_PORT = 48407
 LAB_ADDRESSES = {"inet": "198.18.25.1", "inet6": "fd7d:25ca:3510:90::1"}
 
 
@@ -54,15 +56,22 @@ def config(port, python_path, targets, interface_only=False):
     routes = worker_targets([address for _, _, address in targets])
     tun["route-address"] = [f"{address}/{32 if family == socket.AF_INET else 128}"
                             for _, family, address in routes]
+    target_rules = ",".join(
+        f"(IP-CIDR{'6' if family == socket.AF_INET6 else ''},{address}/{128 if family == socket.AF_INET6 else 32})"
+        for _, family, address in routes
+    )
+    scope = f"(OR,({target_rules}))"
     value.update({
         "find-process-mode": "always",
+        "log-level": "debug",
         "proxies": [{
             "name": "Hide-TUN-Lab", "type": "socks5", "server": "127.0.0.1",
             "port": port, "udp": True, "interface-name": "lo0",
         }],
         "rules": [
-            f"AND,((PROCESS-PATH,{CURL}),(NETWORK,tcp)),Hide-TUN-Lab",
-            f"AND,((PROCESS-PATH,{python_path}),(NETWORK,udp)),Hide-TUN-Lab",
+            f"AND,({scope},(DST-PORT,{CONTROL_PORT})),Hide-TUN-Lab",
+            f"AND,({scope},(DST-PORT,{APPLICATION_PORT}),(PROCESS-PATH,{CURL}),(NETWORK,tcp)),Hide-TUN-Lab",
+            f"AND,({scope},(DST-PORT,{APPLICATION_PORT}),(PROCESS-PATH,{python_path}),(NETWORK,udp)),Hide-TUN-Lab",
             "MATCH,REJECT",
         ],
     })
@@ -278,20 +287,33 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
     raise RuntimeError(f"The selected routes did not reach a single lab interface. Last observed: {state}. {status}")
 
 
-def send_probes(targets):
-    for _, family, address in targets:
+def send_probes(targets, interface):
+    failures = []
+    for kind, family, address in targets:
         endpoint = f"[{address}]" if family == socket.AF_INET6 else address
-        reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
-                                "--max-time", "2", f"http://{endpoint}:48406/"],
-                               capture_output=True, timeout=3)
-        if reply.returncode or reply.stdout != REPLY:
-            raise RuntimeError(f"TCP probe through {family.name} failed.")
-        with socket.socket(family, socket.SOCK_DGRAM) as probe:
-            probe.settimeout(2)
-            probe.sendto(b"Hide UDP probe", (address, 48406))
-            if probe.recv(1024) != REPLY:
-                raise RuntimeError(f"UDP probe through {family.name} returned an unexpected response.")
-        print(f"{family.name}: TCP and UDP reached the local relay through the application rules.")
+        for port, mode in ((CONTROL_PORT, "address rule"), (APPLICATION_PORT, "application rule")):
+            if route(kind, address).get("interface") != interface:
+                raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
+            reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
+                                    "--max-time", "2", f"http://{endpoint}:{port}/"],
+                                   capture_output=True, timeout=3)
+            if reply.returncode == 0 and reply.stdout == REPLY:
+                print(f"{family.name} TCP via {mode}: local relay replied.", flush=True)
+            else:
+                failures.append(f"{family.name} TCP via {mode}: missing relay response (curl {reply.returncode}).")
+            try:
+                if route(kind, address).get("interface") != interface:
+                    raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
+                with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                    probe.settimeout(2)
+                    probe.sendto(b"Hide UDP probe", (address, port))
+                    if probe.recv(1024) != REPLY:
+                        failures.append(f"{family.name} UDP via {mode}: unexpected response.")
+                    else:
+                        print(f"{family.name} UDP via {mode}: local relay replied.", flush=True)
+            except TimeoutError:
+                failures.append(f"{family.name} UDP via {mode}: relay timed out.")
+    return failures
 
 
 def check_unlisted_process(log, target):
@@ -302,7 +324,7 @@ def check_unlisted_process(log, target):
     _, family, address = target
     flag = "-6" if family == socket.AF_INET6 else "-4"
     result = subprocess.run(
-        ["/usr/bin/nc", flag, "-w", "2", address, "48406"],
+        ["/usr/bin/nc", flag, "-w", "2", address, str(APPLICATION_PORT)],
         input=f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n".encode(),
         capture_output=True, timeout=3
     )
@@ -359,8 +381,9 @@ def run_live(engine, probe_family, interface_only):
             if dns_state() != dns:
                 raise RuntimeError("System DNS changed during this test.")
             if not interface_only:
-                send_probes(probes)
-                check_unlisted_process(log, probes[0])
+                problems.extend(send_probes(probes, interface))
+                if not problems and route(probes[0][0], probes[0][2]).get("interface") == interface:
+                    check_unlisted_process(log, probes[0])
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             problems.append(f"Probe stopped: {error}")
         except KeyboardInterrupt:
@@ -396,6 +419,14 @@ def run_live(engine, probe_family, interface_only):
                 if line.startswith(("Native TUN lab: ", "Worker: ")) or 'level=error' in line
                 or "[TUN] Tun adapter listening at:" in line
             ]
+            decisions = [
+                line for line in evidence.splitlines()
+                if any(address in line for _, _, address in probes)
+                and any(marker in line for marker in ("[TCP]", "[UDP]", "[Process]"))
+            ]
+            if not interface_only:
+                problems.append(f"Mihomo recorded {len(decisions)} test packet or process decisions.")
+                problems.extend(decisions[-12:])
             problems.extend(engine_messages[-4:])
             raise RuntimeError("\n".join(problems))
         if "using Hide-TUN-Lab" in evidence:
