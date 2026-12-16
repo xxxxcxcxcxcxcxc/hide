@@ -121,7 +121,7 @@ def wait_for_port(process, port):
     raise RuntimeError("Mihomo did not open its local listener")
 
 
-def check(engine, config_file):
+def check(engine, config_file, application_rules=False):
     directory = config_file.parent
     config = json.loads(config_file.read_text())
     with serve(DirectWitness) as witness, contextlib.ExitStack() as relays:
@@ -149,13 +149,30 @@ def check(engine, config_file):
                     f"http://127.0.0.1:{witness.server_address[1]}/",
                 ]
                 tunneled = subprocess.run(command, capture_output=True, timeout=5)
-                rule = next(rule for rule in config["rules"] if rule.startswith("NETWORK,tcp,"))
-                assert tunneled.returncode == 0, tunneled.stderr
-                assert tunneled.stdout == bodies[rule.rsplit(",", 1)[1]], tunneled.stdout
-
-                with serve(UDPWitness, transport=socketserver.ThreadingUDPServer) as udp_witness:
-                    check_udp(port, udp_witness.server_address)
-                    assert udp_witness.arrivals == 0, "A datagram reached the direct witness"
+                if application_rules:
+                    if tunneled.returncode == 0:
+                        assert tunneled.stdout == bodies["Hide-Tor"], tunneled.stdout
+                        print("Application routing: the local engine matched curl's executable path.")
+                    else:
+                        evidence = (directory / "engine.log").read_text()
+                        assert "find process error for 127.0.0.1: process not found" in evidence, tunneled.stderr
+                        assert "match Match using REJECT" in evidence, evidence
+                        print("Application routing: process attribution unavailable. The engine blocked the connection.")
+                    reject_count = (directory / "engine.log").read_text().count("match Match using REJECT")
+                    blocked = subprocess.run([
+                        "/usr/bin/nc", "-w", "2", "-X", "5", "-x", f"127.0.0.1:{port}",
+                        "127.0.0.1", str(witness.server_address[1]),
+                    ], input=b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                        capture_output=True, timeout=5)
+                    assert b"200 OK" not in blocked.stdout, blocked.stdout
+                    assert (directory / "engine.log").read_text().count("match Match using REJECT") > reject_count, blocked.stderr
+                else:
+                    assert tunneled.returncode == 0, tunneled.stderr
+                    rule = next(rule for rule in config["rules"] if rule.startswith("NETWORK,tcp,"))
+                    assert tunneled.stdout == bodies[rule.rsplit(",", 1)[1]], tunneled.stdout
+                    with serve(UDPWitness, transport=socketserver.ThreadingUDPServer) as udp_witness:
+                        check_udp(port, udp_witness.server_address)
+                        assert udp_witness.arrivals == 0, "A datagram reached the direct witness"
 
                 relays.close()
                 disconnected = subprocess.run(command, capture_output=True, timeout=5)
@@ -175,4 +192,4 @@ def check(engine, config_file):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], pathlib.Path(sys.argv[2]))
+    check(sys.argv[1], pathlib.Path(sys.argv[2]), "--process-rules" in sys.argv[3:])

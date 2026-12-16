@@ -115,3 +115,75 @@ func sendsAndReceivesPacketsThroughMihomoWithoutAnOSTunnel() throws {
     process.waitUntilExit()
     #expect(process.terminationStatus == 0, "\(String(decoding: messages, as: UTF8.self))")
 }
+
+@Test func applicationRoutesBlockUnknownProcessesAndUnsupportedTransports() throws {
+    let safari = try ApplicationRoute(
+        executablePath: "/Applications/Safari.app/Contents/MacOS/Safari", policy: Preset.chained.policy
+    )
+    let rules = try ApplicationRoutes([safari])
+    #expect(rules.rules == [
+        "AND,((PROCESS-PATH,/Applications/Safari.app/Contents/MacOS/Safari),(NETWORK,udp)),REJECT",
+        "AND,((PROCESS-PATH,/Applications/Safari.app/Contents/MacOS/Safari),(NETWORK,tcp)),Hide-Tor-Over-VPN",
+        "PROCESS-PATH,/Applications/Safari.app/Contents/MacOS/Safari,REJECT",
+        "MATCH,REJECT"
+    ])
+    #expect(rules.requiredOutbounds == [.torOverVPN])
+    #expect(try ApplicationRoutes([]).rules == ["MATCH,REJECT"])
+}
+
+@Test func applicationRulesRejectMalformedOrDuplicatePaths() throws {
+    for unsafe in ["Safari", "/tmp/bad,element", "/tmp/bad)path", "/tmp/bad\npath"] {
+        #expect(throws: ApplicationRouteError.invalidExecutablePath) {
+            try ApplicationRoute(executablePath: unsafe, policy: Preset.vpn.policy)
+        }
+    }
+    let first = try ApplicationRoute(executablePath: "/Applications/Example App", policy: Preset.vpn.policy)
+    let duplicate = try ApplicationRoute(executablePath: "/Applications/example app", policy: Preset.tor.policy)
+    #expect(throws: ApplicationRouteError.duplicateExecutablePath) {
+        try ApplicationRoutes([first, duplicate])
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
+               "Set HIDE_TEST_MIHOMO to validate native TUN and process rule fixtures."))
+func mihomoValidatesNativeTunAndRejectsUnresolvedApplications() throws {
+    guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures")
+    try verifyProcess(
+        executable: engine,
+        arguments: ["-t", "-d", dir.path, "-f", fixtures.appendingPathComponent("native_tun_lab.yaml").path]
+    )
+
+    let rule = try ApplicationRoute(executablePath: "/usr/bin/curl", policy: Preset.tor.policy)
+    let plan = try ApplicationRoutes([rule])
+    let fixture = EngineFixture(proxies: [Relay(name: .tor, port: 18080, udp: false)], rules: plan.rules)
+    var config = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(fixture)) as? [String: Any])
+    config["find-process-mode"] = "always"
+    config["log-level"] = "debug"
+    let path = dir.appendingPathComponent("config.json")
+    try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: path)
+    let script = fixtures.appendingPathComponent("mihomo_loopback.py")
+    try verifyProcess(executable: "/usr/bin/env",
+                      arguments: ["python3", "-B", script.path, engine, path.path, "--process-rules"])
+}
+
+private func verifyProcess(executable: String, arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let messages = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let text = String(decoding: messages, as: UTF8.self)
+    #expect(process.terminationStatus == 0, "\(text)")
+    for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("Application routing: ") {
+        print(line)
+    }
+}

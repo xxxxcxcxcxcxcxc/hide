@@ -43,7 +43,7 @@ On macOS 14 or later with Swift 6, run:
 swift test
 ```
 
-The script builds and opens the local preview. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships. The separate [macOS packet lab](docs/PACKET_LAB.md) tests delivery to a signed Network Extension.
+The script builds and opens the local preview. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships. See [native TUN and application routing](docs/NATIVE_TUN.md) for the current macOS backend and its verification status. The [Network Extension lab](docs/PACKET_LAB.md) remains available for signed deployment research.
 
 ### Preview import formats
 

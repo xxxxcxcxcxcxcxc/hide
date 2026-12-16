@@ -13,7 +13,7 @@ Trace the affected traffic from its origin through rule selection, DNS, engine, 
 
 - Assess both IPv4 and IPv6, TCP, UDP including QUIC, and DNS. Block unsupported paths explicitly. Check that a skipped UDP rule cannot reach a permissive catch-all.
 - In strict mode GeoIP and GeoSite may choose protected routes or deny traffic. Do not configure direct bypass for apps, LAN or a failed node. Document the minimal tunnel transport and bootstrap traffic separately. Avoid routing the tunnel into itself.
-- Evaluate includeAllNetworks and unavoidable platform exceptions on target macOS versions. Distinguish OS exclusions from app policy. Check [Apple routing guidance](https://developer.apple.com/documentation/networkextension/routing-your-vpn-network-traffic) and [deployment options](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment).
+- For the selected Mihomo native TUN backend, follow the [native TUN and application routing checks](../../../docs/NATIVE_TUN.md). Measure process attribution, route coverage and failure behavior independently. For the earlier Network Extension lab, use [Apple routing guidance](https://developer.apple.com/documentation/networkextension/routing-your-vpn-network-traffic) and [deployment options](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment).
 - For Tor, distinguish direct access to the Tor entry from reaching it through VPN. Resolve destination names through Tor. Block arbitrary UDP in Tor-only mode. Allow VPN-carried UDP only in an explicitly selected hybrid policy. Never downgrade Tor traffic on failure.
 - On profile change, hold traffic, retire old flows and resolver state, apply the new configuration, then verify before releasing traffic. Report uncertainty. A new circuit does not guarantee a different IP or a fresh browser identity.
 - Limit subscription imports to allowed fields. Keep credentials in Keychain. Reject attempts to change protection policy or expose a control listener.
@@ -36,7 +36,7 @@ Record OS and engine versions, test scope, exceptions and unverified cases. Do n
 
 ## Distribution
 
-Before packaging, verify Developer ID signing, provisioning, system extension approval and notarization on a clean Mac. Review the license and redistribution obligations for each pinned dependency. Keep the project license undecided until the maintainer selects it.
+Before packaging, verify the installer, privilege boundary and cleanup on a clean Mac. For a signed Network Extension build, also verify Developer ID provisioning, system extension approval and notarization. Review the license and redistribution obligations for each pinned dependency. Keep the project license undecided until the maintainer selects it.
 
 ## Connection workflow
 

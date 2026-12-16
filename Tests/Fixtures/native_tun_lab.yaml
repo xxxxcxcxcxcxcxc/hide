@@ -1,0 +1,15 @@
+# Configuration validation fixture. Starting it requires a controlled host with admin access.
+# This fixture deliberately denies both test destinations and creates no general outbound.
+mode: rule
+ipv6: true
+tun:
+  enable: true
+  stack: gvisor
+  auto-route: true
+  auto-detect-interface: true
+  dns-mode: disabled
+  route-address:
+    - 192.0.2.14/32
+    - "2001:db8:14::14/128"
+rules:
+  - MATCH,REJECT
