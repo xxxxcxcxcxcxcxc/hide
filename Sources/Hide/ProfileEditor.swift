@@ -82,7 +82,7 @@ struct PolicyRows: View {
 
 struct ImportProfile: View {
     enum Format: String, CaseIterable {
-        case mihomo = "Mihomo YAML", profile = "Hide! JSON"
+        case mihomo = "Mihomo YAML", wireguard = "WireGuard / AmneziaWG", profile = "Hide! JSON"
     }
 
     let model: Workspace
@@ -121,7 +121,7 @@ struct ImportProfile: View {
             if let nodes {
                 Text("\(nodes.nodes.count) supported servers · \(nodes.rejected) skipped")
                     .font(.headline)
-                Text("\(nodes.omittedSections) other sections ignored. Hide! keeps its own routing and DNS policy.")
+                Text("\(nodes.omittedSections) config items ignored. Hide! keeps its own routing and DNS policy.")
                     .foregroundStyle(.secondary)
             }
             HStack {
@@ -145,7 +145,7 @@ struct ImportProfile: View {
         }
         .padding(24)
         .frame(width: 510)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json, .yaml]) { result in
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json, .yaml, UTType(filenameExtension: "conf") ?? .plainText]) { result in
             do {
                 let url = try result.get()
                 let accessed = url.startAccessingSecurityScopedResource()
@@ -157,6 +157,7 @@ struct ImportProfile: View {
                 guard let contents = String(data: data, encoding: .utf8) else { throw MihomoImportError.invalidYAML }
                 resetReview()
                 if ["yaml", "yml"].contains(url.pathExtension.lowercased()) { format = .mihomo }
+                if url.pathExtension.lowercased() == "conf" { format = .wireguard }
                 if url.pathExtension.lowercased() == "json",
                    (try? ConnectionProfile.decodeImport(data)) != nil { format = .profile }
                 text = contents
@@ -185,6 +186,7 @@ struct ImportProfile: View {
             let source = Data(text.utf8)
             switch format {
             case .mihomo: nodes = try MihomoImport.decode(source)
+            case .wireguard: nodes = try WireGuardImport.decode(source)
             case .profile: profile = try ConnectionProfile.decodeImport(source)
             }
         } catch {
@@ -194,7 +196,7 @@ struct ImportProfile: View {
 
     private func prepareSave(_ importResult: MihomoImport) {
         do {
-            if try NodeVault.load(identity: identity.id).isEmpty { save(importResult) }
+            if try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id)?.isEmpty ?? true { save(importResult) }
             else { replacing = true }
         } catch {
             self.error = VaultError.unavailable.errorDescription
@@ -203,7 +205,7 @@ struct ImportProfile: View {
 
     private func save(_ importResult: MihomoImport) {
         do {
-            try NodeVault.save(importResult.nodes, identity: identity.id)
+            try IdentityVault.save(importResult.nodes, secret: .nodes, identity: identity.id)
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()
         } catch {

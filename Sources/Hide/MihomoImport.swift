@@ -11,18 +11,28 @@ struct ImportedNode: Codable, Equatable, Identifiable {
     let options: [String: Value]
 
     enum Kind: String, Codable {
-        case vless, hysteria2
+        case vless, hysteria2, wireguard
     }
 
     enum Value: Codable, Equatable {
-        case text(String), flag(Bool), group([String: Value])
+        case text(String), flag(Bool), integer(Int), list([String]), group([String: Value])
 
         var configValue: Any {
             switch self {
             case .text(let value): value
             case .flag(let value): value
+            case .integer(let value): value
+            case .list(let value): value
             case .group(let value): value.mapValues(\.configValue)
             }
+        }
+    }
+
+    var protocolName: String {
+        switch kind {
+        case .vless: "VLESS"
+        case .hysteria2: "Hysteria2"
+        case .wireguard: options["amnezia-wg-option"] == nil ? "WireGuard" : "AmneziaWG"
         }
     }
 
@@ -112,7 +122,7 @@ struct MihomoImport {
         return values
     }
 
-    private static func makeEndpoint(_ node: Node) throws -> ImportedNode {
+    static func makeEndpoint(_ node: Node) throws -> ImportedNode {
         let fields = try mapping(node)
         guard let kind = fields["type"]?.string.flatMap(ImportedNode.Kind.init(rawValue:)),
               let name = fields["name"]?.string, isPlain(name, max: 80),
@@ -124,6 +134,7 @@ struct MihomoImport {
         switch kind {
         case .vless: options = try vless(fields)
         case .hysteria2: options = try hysteria2(fields)
+        case .wireguard: options = try wireguard(fields)
         }
         return ImportedNode(name: name, kind: kind, server: server, port: port, options: options)
     }
@@ -170,6 +181,90 @@ struct MihomoImport {
         var options: [String: ImportedNode.Value] = ["password": .text(password)]
         try copyText(["sni", "obfs", "obfs-password"], from: fields, to: &options)
         return options
+    }
+
+    private static func wireguard(_ fields: [String: Node]) throws -> [String: ImportedNode.Value] {
+        let allowed: Set<String> = ["name", "type", "server", "port", "ip", "ipv6", "private-key", "public-key",
+                                    "pre-shared-key", "allowed-ips", "udp", "mtu",
+                                    "persistent-keepalive", "amnezia-wg-option"]
+        try checkKeys(fields, allowed: allowed)
+        guard fields["ip"] != nil || fields["ipv6"] != nil else { throw MihomoImportError.unsupportedNode }
+        var options: [String: ImportedNode.Value] = [:]
+        for (field, family) in [("ip", AF_INET), ("ipv6", AF_INET6)] {
+            if let node = fields[field] {
+                guard let address = node.string, isIPPrefix(address, family: family) else {
+                    throw MihomoImportError.unsupportedNode
+                }
+                options[field] = .text(address)
+            }
+        }
+        for field in ["private-key", "public-key", "pre-shared-key"] {
+            if field == "pre-shared-key" && fields[field] == nil { continue }
+            guard let key = fields[field]?.string, Data(base64Encoded: key)?.count == 32 else {
+                throw MihomoImportError.unsupportedNode
+            }
+            options[field] = .text(key)
+        }
+        if let node = fields["allowed-ips"] {
+            guard case .sequence(let prefixes) = node, !prefixes.isEmpty, prefixes.count <= 64 else {
+                throw MihomoImportError.unsupportedNode
+            }
+            let values = try prefixes.map {
+                guard let value = $0.string, value.contains("/"),
+                      isIPPrefix(value, family: value.contains(":") ? AF_INET6 : AF_INET) else {
+                    throw MihomoImportError.unsupportedNode
+                }
+                return value
+            }
+            options["allowed-ips"] = .list(values)
+        }
+        if let node = fields["udp"] {
+            guard let enabled = node.bool else { throw MihomoImportError.unsupportedNode }
+            options["udp"] = .flag(enabled)
+        }
+        try copyInteger("mtu", range: 576...9000, from: fields, to: &options)
+        try copyInteger("persistent-keepalive", range: 0...65535, from: fields, to: &options)
+        if let node = fields["amnezia-wg-option"] {
+            let amnezia = try mapping(node)
+            let integers: Set<String> = ["version", "jc", "jmin", "jmax", "s1", "s2", "s3", "s4"]
+            let strings: Set<String> = ["h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"]
+            guard !amnezia.isEmpty, Set(amnezia.keys).isSubset(of: integers.union(strings)) else {
+                throw MihomoImportError.unsupportedNode
+            }
+            var projected: [String: ImportedNode.Value] = [:]
+            try copyInteger("version", range: 1...2, from: amnezia, to: &projected)
+            try copyInteger("jc", range: 0...128, from: amnezia, to: &projected)
+            for field in integers.subtracting(["version", "jc"]) {
+                try copyInteger(field, range: 0...65535, from: amnezia, to: &projected)
+            }
+            if let min = amnezia["jmin"]?.int, let max = amnezia["jmax"]?.int, min > max {
+                throw MihomoImportError.unsupportedNode
+            }
+            try copyText(strings, from: amnezia, to: &projected)
+            options["amnezia-wg-option"] = .group(projected)
+        }
+        return options
+    }
+
+    private static func copyInteger(_ key: String, range: ClosedRange<Int>, from fields: [String: Node],
+                                    to result: inout [String: ImportedNode.Value]) throws {
+        if let node = fields[key] {
+            guard let value = node.int, range.contains(value) else { throw MihomoImportError.unsupportedNode }
+            result[key] = .integer(value)
+        }
+    }
+
+    private static func isIPPrefix(_ value: String, family: Int32) -> Bool {
+        guard isPlain(value, max: 64) else { return false }
+        let components = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard let address = components.first, components.count <= 2 else { return false }
+        if components.count == 2 {
+            guard let prefix = Int(components[1]), (0...(family == AF_INET ? 32 : 128)).contains(prefix) else {
+                return false
+            }
+        }
+        var buffer = in6_addr()
+        return String(address).withCString { inet_pton(family, $0, &buffer) } == 1
     }
 
     private static func checkKeys(_ fields: [String: Node], allowed: Set<String>) throws {
@@ -231,7 +326,7 @@ enum MihomoImportError: LocalizedError {
         case .unsupportedStructure: "Duplicate keys, aliases, anchors and deeply nested configurations are unsupported."
         case .missingProxies: "The file must contain between 1 and 128 entries in a proxies list."
         case .noSupportedNodes, .unsupportedNode:
-            "No supported VLESS or Hysteria2 nodes were found. Check the Preview import formats in the README."
+            "No supported proxies were found. Check the Preview import formats in the README."
         }
     }
 }

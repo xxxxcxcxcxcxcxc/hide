@@ -1,0 +1,52 @@
+import Foundation
+import Security
+
+enum IdentitySecret: String {
+    case nodes = "imported-nodes"
+    case bridges = "tor-bridges"
+}
+
+struct IdentityVault {
+    static func load<Value: Decodable>(_ type: Value.Type, secret: IdentitySecret, identity: UUID) throws -> Value? {
+        var query = key(for: identity, secret: secret)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else { throw VaultError.unavailable }
+        return try JSONDecoder().decode(Value.self, from: data)
+    }
+
+    static func save<Value: Encodable>(_ value: Value, secret: IdentitySecret, identity: UUID) throws {
+        let data = try JSONEncoder().encode(value)
+        let query = key(for: identity, secret: secret)
+        let attributes: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            let item = query.merging(attributes) { _, value in value }
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw VaultError.unavailable }
+        } else if status != errSecSuccess {
+            throw VaultError.unavailable
+        }
+    }
+
+    static func remove(_ secret: IdentitySecret, identity: UUID) throws {
+        let status = SecItemDelete(key(for: identity, secret: secret) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw VaultError.unavailable }
+    }
+
+    private static func key(for identity: UUID, secret: IdentitySecret) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword as String,
+            kSecAttrService as String: "org.hideclient.preview." + secret.rawValue,
+            kSecAttrAccount as String: identity.uuidString
+        ]
+    }
+}
+
+enum VaultError: LocalizedError {
+    case unavailable
+
+    var errorDescription: String? { "Unable to access the Keychain for this identity." }
+}

@@ -98,24 +98,7 @@ struct WorkspaceView: View {
             PolicyRows(policy: model.identity.profile.policy)
             Button("Edit routes…") { model.sheet = .profile }
         case .bridges:
-            Text("Choose how this identity would reach Tor. Bridge availability requires a running tunnel.")
-                .foregroundStyle(.secondary)
-            ForEach(Bridges.allCases, id: \.self) { option in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(option.rawValue).font(.headline)
-                        Text(option.details).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(model.identity.profile.bridges == option ? "Selected" : "Select") {
-                        var profile = model.identity.profile
-                        profile.bridges = option
-                        model.apply(profile)
-                    }
-                    .disabled(model.identity.profile.bridges == option)
-                }
-                Divider()
-            }
+            TorBridgeSettings(model: model).id(model.identity.id)
         case .inspector:
             Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
             Text("Configured policy").font(.headline)
@@ -209,15 +192,5 @@ private struct Overview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-private extension Bridges {
-    var details: String {
-        switch self {
-        case .off: "Connect without bridges."
-        case .automatic: "Prefer available bridges when the tunnel supports discovery."
-        case .manual: "Use a manually supplied bridge when a live integration is available."
-        }
     }
 }

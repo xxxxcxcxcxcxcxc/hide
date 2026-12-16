@@ -63,20 +63,21 @@ proxies:
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] != nil,
                "Set HIDE_TEST_MIHOMO to validate imported nodes against a local engine binary."))
-func mihomoParsesBothImportedEndpointTypes() throws {
+func mihomoParsesImportedEndpointTypes() throws {
     guard let engine = ProcessInfo.processInfo.environment["HIDE_TEST_MIHOMO"] else { return }
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    let importResult = try MihomoImport.decode(Data(sample.utf8))
-    for node in importResult.nodes {
+    let sampleNodes = try MihomoImport.decode(Data(sample.utf8)).nodes
+    let amneziaNodes = try MihomoImport.decode(Data(exampleAmnezia.utf8)).nodes
+    for node in sampleNodes + amneziaNodes {
         let config: [String: Any] = [
             "mode": "rule", "proxies": [node.config(named: Route.vpn.rawValue)],
             "rules": RoutePlan(policy: Preset.vpn.policy).rules
         ]
         let path = dir.appendingPathComponent("config.json")
-        try JSONSerialization.data(withJSONObject: config).write(to: path)
+        try JSONSerialization.data(withJSONObject: config, options: [.withoutEscapingSlashes]).write(to: path)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: engine)
         process.arguments = ["-t", "-d", dir.path, "-f", path.path]
@@ -101,4 +102,72 @@ func mihomoParsesBothImportedEndpointTypes() throws {
     #expect(pool.route(for: .udp, verified: [first.id, second.id]) == .server(second))
     #expect(pool.route(for: .udp, verified: [first.id]).outbound == "REJECT")
     #expect(pool.route(for: .tcp, verified: []).outbound == "REJECT")
+}
+
+private let exampleAmnezia = """
+proxies:
+  - name: Example AmneziaWG
+    type: wireguard
+    server: awg.example
+    port: 51820
+    private-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+    public-key: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+    ip: 192.0.2.10/32
+    ipv6: 2001:db8::10/128
+    udp: true
+    allowed-ips: [0.0.0.0/0, "::/0"]
+    amnezia-wg-option:
+      version: 2
+      jc: 4
+      jmin: 24
+      jmax: 64
+      s1: 18
+      s2: 22
+      h1: 12345
+      h2: 23456
+      h3: 34567
+      h4: 45678
+"""
+
+@Test func importsSinglePeerAmneziaWG() throws {
+    let result = try MihomoImport.decode(Data(exampleAmnezia.utf8))
+    let peer = try #require(result.nodes.first)
+    #expect(peer.protocolName == "AmneziaWG")
+    #expect(peer.supportsUDP)
+    let config = peer.config(named: Route.vpn.rawValue)
+    #expect(config["allowed-ips"] as? [String] == ["0.0.0.0/0", "::/0"])
+    #expect((config["amnezia-wg-option"] as? [String: Any])?["version"] as? Int == 2)
+    for malformed in [
+        exampleAmnezia.replacingOccurrences(of: "version: 2", with: "version: 3"),
+        exampleAmnezia.replacingOccurrences(of: "jmin: 24", with: "jmin: 70"),
+        exampleAmnezia.replacingOccurrences(of: "192.0.2.10/32", with: "192.0.2.10/33")
+    ] {
+        #expect(throws: MihomoImportError.noSupportedNodes) { try MihomoImport.decode(Data(malformed.utf8)) }
+    }
+}
+
+@Test func importsSinglePeerWireGuardFileWithoutAdoptingDNSOrHooks() throws {
+    let source = """
+    [Interface]
+    PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+    Address = 192.0.2.10/32, 2001:db8::10/128
+    DNS = 192.0.2.53
+    Jc = 4
+    Jmin = 24
+    Jmax = 64
+
+    [Peer]
+    PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+    Endpoint = [2001:db8::1]:51820
+    AllowedIPs = 0.0.0.0/0, ::/0
+    """
+    let importResult = try WireGuardImport.decode(Data(source.utf8))
+    #expect(importResult.omittedSections == 1)
+    let node = try #require(importResult.nodes.first)
+    #expect(node.supportsUDP && node.protocolName == "AmneziaWG")
+    #expect(node.server == "2001:db8::1")
+    #expect(node.options["dns"] == nil)
+    #expect(throws: WireGuardImportError.invalid) {
+        try WireGuardImport.decode(Data((source + "\nPostUp = ignored").utf8))
+    }
 }

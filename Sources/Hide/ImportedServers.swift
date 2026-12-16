@@ -23,7 +23,7 @@ struct ImportedServers: View {
                     HStack {
                         Text(node.name).lineLimit(1)
                         Spacer()
-                        Text(node.kind == .vless ? "VLESS" : "Hysteria2").foregroundStyle(.secondary)
+                        Text(node.protocolName).foregroundStyle(.secondary)
                         Button { move(index, by: -1) } label: { Image(systemName: "chevron.up") }
                             .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
                         Button { move(index, by: 1) } label: { Image(systemName: "chevron.down") }
@@ -40,7 +40,7 @@ struct ImportedServers: View {
 
     private func load() {
         do {
-            nodes = try NodeVault.load(identity: identity.id)
+            nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
             error = nil
         } catch {
             nodes = []
@@ -54,7 +54,7 @@ struct ImportedServers: View {
         var reordered = nodes
         reordered.swapAt(from, to)
         do {
-            try NodeVault.save(reordered, identity: identity.id)
+            try IdentityVault.save(reordered, secret: .nodes, identity: identity.id)
             nodes = reordered
             error = nil
         } catch {

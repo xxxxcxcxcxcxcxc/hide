@@ -45,7 +45,8 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 
 ### Preview import formats
 
-- **Mihomo YAML.** Paste or open a local file with a top-level `proxies` list. Import supports a subset of TLS-enabled VLESS and Hysteria2 nodes, including VLESS Reality and basic WebSocket and gRPC transport settings. It skips nodes that have unknown options or disable certificate checks. Routing, external listeners, remote providers and all other top-level sections are ignored.
+- **Mihomo YAML.** Paste or open a local file with a top-level `proxies` list. Import supports a subset of TLS-enabled VLESS and Hysteria2 nodes, including VLESS Reality and basic WebSocket and gRPC transport settings. It also reads single-peer WireGuard and AmneziaWG v1/v2 nodes. It skips nodes that have unknown options or disable certificate checks. Routing, external listeners, remote providers and all other top-level sections are ignored.
+- **WireGuard / AmneziaWG.** Open or paste a single-peer `.conf` file. Hide! keeps its own DNS policy and rejects shell hooks and unsupported options.
 - **Hide! JSON.** Select this format to apply an existing preview routing profile. Example:
 
 ```json
@@ -53,6 +54,10 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 ```
 
 Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. **Servers** lets you change their order for fallback. The preview does not contact imported servers or verify reachability.
+
+### Tor bridge settings
+
+Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. Bridge discovery and connection checks require a live Tor integration.
 
 ## Contributing
 

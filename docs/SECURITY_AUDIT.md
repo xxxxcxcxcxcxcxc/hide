@@ -37,3 +37,7 @@ See [connection design](connections.md), [Apple routing guidance](https://develo
 ## Local Mihomo check
 
 Set `HIDE_TEST_MIHOMO` to an absolute path to a trusted local Mihomo binary, then run `swift test`. The two optional tests use Mihomo's config checker and synthetic loopback relays. Python 3 is required for the relay test. The tests cover the four preset rule sets, Hybrid's TCP and UDP choices and the absence of TCP fallback to a local direct witness after relay loss. They do not measure macOS full-tunnel interception.
+
+## Local Tor and Keychain checks
+
+Set `HIDE_TEST_TOR` to an absolute path to a trusted local Tor binary to check a synthetic bridge configuration with networking disabled. Set `HIDE_TEST_KEYCHAIN=1` to verify temporary Keychain items and their isolation by identity and secret type. The test removes the items it creates.

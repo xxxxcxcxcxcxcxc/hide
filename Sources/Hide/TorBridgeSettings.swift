@@ -1,0 +1,111 @@
+import SwiftUI
+
+struct TorBridgeSettings: View {
+    let model: Workspace
+    @State private var saved: [TorBridge] = []
+    @State private var paste = ""
+    @State private var error: String?
+    @State private var editing = false
+    @State private var removing = false
+
+    private var mode: Binding<Bridges> {
+        Binding(get: { model.identity.profile.bridges }, set: { choice in
+            var profile = model.identity.profile
+            profile.bridges = choice
+            model.apply(profile)
+        })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("Bridge policy", selection: mode) {
+                ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            Text(policyDescription).foregroundStyle(.secondary)
+            Divider()
+            LabeledContent("Saved bridges", value: String(saved.count))
+            if !saved.isEmpty {
+                Text(savedTransports).font(.callout).foregroundStyle(.secondary)
+            }
+            if editing {
+                Text("Paste one bridge per line. Saving replaces this identity’s previous list.")
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $paste)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(height: 130)
+                    .border(.secondary.opacity(0.25))
+                    .accessibilityLabel("Bridge lines")
+                HStack {
+                    Button("Save bridges") { save() }.buttonStyle(.borderedProminent)
+                        .disabled(paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") { resetEditor() }
+                }
+            } else {
+                HStack {
+                    Button(saved.isEmpty ? "Add bridges…" : "Replace bridges…") { editing = true }
+                    if !saved.isEmpty { Button("Remove saved bridges…") { removing = true } }
+                    Link("Request from Tor Project", destination: URL(string: "https://bridges.torproject.org/")!)
+                }
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+        }
+        .task(id: model.identity.id) {
+            resetEditor()
+            load()
+        }
+        .confirmationDialog("Remove this identity’s saved bridges?", isPresented: $removing) {
+            Button("Remove bridges", role: .destructive) {
+                do {
+                    try IdentityVault.remove(.bridges, identity: model.identity.id)
+                    saved = []
+                    error = nil
+                } catch {
+                    self.error = VaultError.unavailable.errorDescription
+                }
+            }
+        }
+    }
+
+    private var policyDescription: String {
+        switch mode.wrappedValue {
+        case .off: "This profile would connect to Tor without bridges."
+        case .automatic: "Use saved or bundled options when Tor is available. Discovery is inactive in this preview."
+        case .manual: "Use the bridges saved for this identity when Tor is available."
+        }
+    }
+
+    private var savedTransports: String {
+        let counts = Dictionary(grouping: saved, by: \.transport)
+        return counts.keys.sorted { $0.rawValue < $1.rawValue }
+            .map { "\(counts[$0]?.count ?? 0) \($0.rawValue)" }
+            .joined(separator: " · ")
+    }
+
+    private func resetEditor() {
+        editing = false
+        paste = ""
+        error = nil
+    }
+
+    private func load() {
+        do {
+            saved = try IdentityVault.load([TorBridge].self, secret: .bridges, identity: model.identity.id) ?? []
+        } catch {
+            saved = []
+            self.error = VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func save() {
+        do {
+            let parsed = try TorBridge.parseList(paste)
+            try IdentityVault.save(parsed, secret: .bridges, identity: model.identity.id)
+            saved = parsed
+            resetEditor()
+        } catch {
+            self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription
+        }
+    }
+}
