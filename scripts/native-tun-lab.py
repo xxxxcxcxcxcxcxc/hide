@@ -356,12 +356,20 @@ def send_probes(targets, interface):
     return failures
 
 
-def check_unlisted_process(log, target):
+def check_unlisted_process(log, target, interface):
+    kind, family, address = target
+    if route(kind, address).get("interface") != interface:
+        raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
+    host = f"[{address}]" if family == socket.AF_INET6 else address
+    destination = f"--> {host}:{APPLICATION_PORT} "
+
     def rejections():
-        return log_evidence(log).count("match Match using REJECT")
+        return sum(
+            "[TCP]" in line and destination in line and "match Match using REJECT" in line
+            for line in log_evidence(log).splitlines()
+        )
 
     previous = rejections()
-    _, family, address = target
     flag = "-6" if family == socket.AF_INET6 else "-4"
     result = subprocess.run(
         ["/usr/bin/nc", flag, "-w", "2", address, str(APPLICATION_PORT)],
@@ -369,8 +377,8 @@ def check_unlisted_process(log, target):
         capture_output=True, timeout=3
     )
     if b"200 OK" in result.stdout or rejections() <= previous:
-        raise RuntimeError("The unlisted application rejection could not be verified.")
-    print("An unlisted process reached Mihomo and was rejected.")
+        raise RuntimeError(f"The {family.name} unlisted application rejection could not be verified.")
+    print(f"{family.name} TCP from an unlisted process: Mihomo rejected the connection.", flush=True)
 
 
 def run_live(engine, probe_family, interface_only):
@@ -422,8 +430,9 @@ def run_live(engine, probe_family, interface_only):
                 raise RuntimeError("System DNS changed during this test.")
             if not interface_only:
                 problems.extend(send_probes(probes, interface))
-                if not problems and route(probes[0][0], probes[0][2]).get("interface") == interface:
-                    check_unlisted_process(log, probes[0])
+                if not problems:
+                    for target in probes:
+                        check_unlisted_process(log, target, interface)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             problems.append(f"Probe stopped: {error}")
         except KeyboardInterrupt:

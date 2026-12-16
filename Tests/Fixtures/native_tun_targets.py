@@ -122,6 +122,21 @@ class NativeTunTargets(unittest.TestCase):
         self.assertIn("UDP via address rule: relay timed out", failures[1])
         self.assertEqual(failures[-1], "bound control was attempted")
 
+    def test_unlisted_probe_requires_new_rejection_for_its_destination(self):
+        target = worker_targets(["192.0.2.23", "2001:db8:14::14"])[1]
+        check = lab["check_unlisted_process"]
+        unrelated = "[TCP] 198.18.25.1:50000 --> 192.0.2.23:48406 match Match using REJECT"
+        expected = "[TCP] [fd7d:25ca:3510:90::1]:50000 --> [2001:db8:14::14]:48406 match Match using REJECT"
+        with patch.dict(check.__globals__, {"route": lambda *_: {"interface": "utun7"}}):
+            with patch.dict(check.__globals__, {"log_evidence": lambda _: unrelated}), patch("subprocess.run"):
+                with self.assertRaisesRegex(RuntimeError, "AF_INET6 unlisted application rejection"):
+                    check(None, target, "utun7")
+            evidence = iter(["", expected])
+            with patch.dict(check.__globals__, {"log_evidence": lambda _: next(evidence)}):
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, stdout=b"")) as run:
+                    check(None, target, "utun7")
+                    self.assertIn("-6", run.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
