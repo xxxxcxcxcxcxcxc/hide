@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @Bindable var model: Workspace
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
@@ -43,6 +44,7 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .tint(colorScheme == .dark ? .mint : .teal)
         .frame(minWidth: 720, minHeight: 535)
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
@@ -54,63 +56,107 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private func pageContent(_ page: Destination) -> some View {
-        Text(page.rawValue).font(.largeTitle.bold())
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 14) {
+            Image(systemName: page.icon)
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 46, height: 46)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            Text(page.rawValue).font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+        }
         switch page {
         case .overview:
             EmptyView()
         case .identities:
             Text("Each identity keeps its own preview profile.").foregroundStyle(.secondary)
-            ForEach(model.preferences.identities) { identity in
-                Button {
-                    model.selectIdentity(identity.id)
-                } label: {
-                    LabeledContent(identity.name, value: identity.id == model.identity.id ? "Selected" : identity.profile.policy.title)
-                        .padding(.vertical, 8)
+            VStack(spacing: 0) {
+                ForEach(model.preferences.identities) { identity in
+                    Button {
+                        model.selectIdentity(identity.id)
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "person.crop.circle")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(identity.name).font(.headline)
+                                Text(identity.profile.policy.title).font(.callout).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if identity.id == model.identity.id {
+                                Label("Selected", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.accentColor)
+                            } else {
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(16)
                         .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if identity.id != model.preferences.identities.last?.id { Divider().padding(.leading, 50) }
                 }
-                .buttonStyle(.plain)
-                Divider()
             }
+            .hidePanel()
             Button("New identity") { model.sheet = .identity }.buttonStyle(.borderedProminent)
         case .profiles:
-            ForEach(Preset.allCases, id: \.self) { preset in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(preset.rawValue).font(.headline)
-                        Text(preset.summary).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Select") { model.applyPreset(preset) }
+            VStack(spacing: 0) {
+                ForEach(Preset.allCases, id: \.self) { preset in
+                    HStack(spacing: 14) {
+                        Image(systemName: preset == .vpn ? "shield" : preset == .hybrid ? "arrow.triangle.branch" : "network")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(preset.rawValue).font(.headline)
+                            Text(preset.summary).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(model.identity.profile.policy == preset.policy ? "Selected" : "Select") {
+                            model.applyPreset(preset)
+                        }
+                        .disabled(model.identity.profile.policy == preset.policy)
                         .accessibilityLabel("Select \(preset.rawValue)")
+                    }
+                    .padding(16)
+                    if preset != Preset.allCases.last { Divider().padding(.leading, 60) }
                 }
-                Divider()
             }
+            .hidePanel()
             HStack {
                 Button("Edit current profile") { model.sheet = .profile }
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
-            ImportedServers(identity: model.identity)
+            ImportedServers(identity: model.identity).padding(18).hidePanel()
             Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
-            ForEach(Server.allCases, id: \.self) { server in
-                HStack {
-                    Label(server.rawValue, systemImage: "server.rack")
-                    Spacer()
-                    Button(model.identity.profile.server == server ? "Selected" : "Select") {
-                        var profile = model.identity.profile
-                        profile.server = server
-                        model.apply(profile)
+            VStack(spacing: 0) {
+                ForEach(Server.allCases, id: \.self) { server in
+                    HStack {
+                        Label(server.rawValue, systemImage: "server.rack")
+                        Spacer()
+                        Button(model.identity.profile.server == server ? "Selected" : "Select") {
+                            var profile = model.identity.profile
+                            profile.server = server
+                            model.apply(profile)
+                        }
+                        .disabled(model.identity.profile.server == server)
                     }
-                    .disabled(model.identity.profile.server == server)
+                    .padding(16)
+                    if server != Server.allCases.last { Divider().padding(.leading, 16) }
                 }
-                Divider()
             }
+            .hidePanel()
         case .routing:
-            PolicyRows(policy: model.identity.profile.policy)
+            PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             Button("Edit routes…") { model.sheet = .profile }
         case .bridges:
-            TorBridgeSettings(model: model).id(model.identity.id)
+            TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
         case .inspector:
             #if HIDE_PACKET_LAB
             PacketLabView()
@@ -118,12 +164,16 @@ struct WorkspaceView: View {
             #endif
             Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
             Text("Configured policy").font(.headline)
-            PolicyRows(policy: model.identity.profile.policy)
+            PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             Text("System observations").font(.headline)
-            ForEach(["IPv4 and IPv6 egress", "DNS resolution", "UDP reachability", "Kill switch on tunnel loss", "Identity transitions"], id: \.self) { check in
-                LabeledContent(check, value: "Not tested")
-                Divider()
+            VStack(spacing: 0) {
+                ForEach(["IPv4 and IPv6 egress", "DNS resolution", "UDP reachability", "Kill switch on tunnel loss", "Identity transitions"], id: \.self) { check in
+                    LabeledContent(check, value: "Not tested")
+                        .padding(14)
+                    if check != "Identity transitions" { Divider().padding(.leading, 14) }
+                }
             }
+            .hidePanel()
         case .settings:
             Picker("Appearance", selection: $model.preferences.appearance) {
                 ForEach(Appearance.allCases, id: \.self) { choice in
@@ -131,7 +181,21 @@ struct WorkspaceView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .padding(18)
+            .hidePanel()
         }
+    }
+}
+
+private extension View {
+    func hidePanel() -> some View {
+        self
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+            }
     }
 }
 
