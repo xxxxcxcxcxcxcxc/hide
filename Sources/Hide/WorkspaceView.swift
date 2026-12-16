@@ -2,7 +2,6 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @Bindable var model: Workspace
-    @Environment(\.colorScheme) private var colorScheme
     @State private var identityToEdit: Identity?
     @State private var identityToDelete: Identity?
     @State private var identityName = ""
@@ -13,27 +12,29 @@ struct WorkspaceView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.destination) {
-                ForEach(Destination.allCases) { page in
-                    Label { Text(page.rawValue) } icon: { NavigationIcon(destination: page) }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .tag(page)
-                }
-            }
-            .safeAreaInset(edge: .top, alignment: .leading) {
-                Label {
-                    Text("Hide!").font(.title2.bold())
-                } icon: {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
                     if let image = Self.brandIcon {
                         Image(nsImage: image).resizable().frame(width: 38, height: 38)
-                    } else {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .accessibilityHidden(true)
                     }
+                    Text("Hide!").font(.system(size: 24, weight: .bold)).tracking(-0.7)
+                    Spacer()
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 17)
+                ScrollView {
+                    VStack(spacing: 3) {
+                        ForEach(Destination.allCases.filter { $0 != .settings }) { page in
+                            sidebarButton(page)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+                sidebarButton(.settings)
+                    .padding(8)
             }
+            .background(model.preferences.appearance.sidebarSurface)
             .navigationSplitViewColumnWidth(min: 155, ideal: 180, max: 225)
         } detail: {
             ScrollView {
@@ -93,11 +94,31 @@ struct WorkspaceView: View {
         } message: { Text(identityError ?? "") }
     }
 
+    private func sidebarButton(_ page: Destination) -> some View {
+        let selected = (model.destination ?? .overview) == page
+        return Button {
+            model.destination = page
+        } label: {
+            HStack(spacing: 12) {
+                NavigationIcon(destination: page)
+                Text(page.rawValue)
+                    .font(.system(size: 14, weight: selected ? .medium : .regular))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .frame(minHeight: 38)
+            .background(selected ? model.preferences.appearance.sidebarSelection : .clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     @ViewBuilder private func pageContent(_ page: Destination) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: page.icon)
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
+            NavigationIcon(destination: page)
+                .foregroundStyle(model.preferences.appearance.accent)
                 .frame(width: 46, height: 46)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
@@ -315,7 +336,6 @@ private extension View {
 
 private struct Overview: View {
     @Bindable var model: Workspace
-    @Environment(\.colorScheme) private var colorScheme
     @State private var compactRoute = false
     private var profile: ConnectionProfile { model.identity.profile }
     private var cities: [String] { profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
@@ -324,7 +344,8 @@ private struct Overview: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 Label("Tunnel inactive", systemImage: "circle.dotted")
-                    .font(.title.bold())
+                    .font(.system(size: 27, weight: .bold))
+                    .tracking(-0.45)
                     .accessibilityAddTraits(.isHeader)
                 Picker("Active identity", selection: model.identityBinding) {
                     ForEach(model.preferences.identities) { identity in
@@ -335,9 +356,15 @@ private struct Overview: View {
                 .frame(width: 170, alignment: .leading)
             }
             Spacer()
-            Button("New identity") { model.sheet = .identity }
-                .buttonStyle(.borderedProminent)
-                .tint(model.preferences.appearance.accent)
+            Button { model.sheet = .identity } label: {
+                Text("New identity")
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 15)
+                    .frame(minHeight: 34)
+                    .foregroundStyle(model.preferences.appearance.accentInk)
+                    .background(model.preferences.appearance.accent, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
         }
         Group {
             if compactRoute {
@@ -348,14 +375,15 @@ private struct Overview: View {
             }
         }
             .overlay(alignment: .topLeading) {
-                Picker("Transport", selection: $model.forUDP) {
-                    Text("TCP").tag(false)
-                    Text("UDP").tag(true)
+                HStack(spacing: 2) {
+                    transportButton("TCP", udp: false)
+                    transportButton("UDP", udp: true)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .padding(14)
+                .padding(3)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Transport")
+                .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
                 Text("Illustrative route")
@@ -369,6 +397,7 @@ private struct Overview: View {
             compactRoute.toggle()
         }
         .buttonStyle(.link)
+        .foregroundStyle(model.preferences.appearance.accent)
         VStack(spacing: 0) {
             detail("Profile", profile.policy.title) { model.sheet = .profile }
             Divider()
@@ -380,7 +409,22 @@ private struct Overview: View {
         }
         Button("View checks") { model.destination = .inspector }
             .buttonStyle(.link)
-            .tint(model.preferences.appearance.accent)
+            .foregroundStyle(model.preferences.appearance.accent)
+    }
+
+    private func transportButton(_ title: String, udp: Bool) -> some View {
+        let selected = model.forUDP == udp
+        let appearance = model.preferences.appearance
+        return Button { model.forUDP = udp } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 44, height: 25)
+                .foregroundStyle(selected ? appearance.accentInk : Color.primary)
+                .background(selected ? appearance.accent : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var compactRouteView: some View {

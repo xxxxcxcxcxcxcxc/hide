@@ -59,10 +59,24 @@ extension Appearance {
 
     var accent: Color {
         switch self {
-        case .system: .gray
-        case .light: .teal
-        case .dark: .mint
+        case .system: Color(white: 0.83)
+        case .light: Color(red: 0.04, green: 0.39, blue: 0.27)
+        case .dark: Color(red: 0.57, green: 0.94, blue: 0.71)
         }
+    }
+
+    var accentInk: Color { self == .light ? .white : Color(white: 0.08) }
+
+    var sidebarSurface: Color {
+        switch self {
+        case .system: Color(white: 0.20)
+        case .light: Color(white: 0.94)
+        case .dark: Color(white: 0.105)
+        }
+    }
+
+    var sidebarSelection: Color {
+        self == .system ? Color.white.opacity(0.13) : accent.opacity(self == .light ? 0.12 : 0.16)
     }
 
     var surface: Color {

@@ -40,10 +40,11 @@ struct Globe: View {
             let area = Self.land.applying(transform)
             var geography = context
             geography.clip(to: sphere)
-            geography.fill(sphere, with: .linearGradient(
-                Gradient(colors: [.primary.opacity(0.16), .primary.opacity(0.045), .primary.opacity(0.09)]),
-                startPoint: CGPoint(x: center.x, y: 24),
-                endPoint: CGPoint(x: center.x, y: size.height)
+            geography.fill(sphere, with: .radialGradient(
+                Gradient(colors: [.primary.opacity(0.17), .primary.opacity(0.035), .primary.opacity(0.02)]),
+                center: CGPoint(x: center.x - radius * 0.22, y: 16),
+                startRadius: 0,
+                endRadius: radius * 1.18
             ))
             geography.fill(area, with: .linearGradient(
                 Gradient(colors: [.primary.opacity(0.18), .primary.opacity(0.07)]),
@@ -51,7 +52,11 @@ struct Globe: View {
                 endPoint: CGPoint(x: center.x, y: size.height)
             ))
             geography.stroke(area, with: .color(.primary.opacity(0.32)), lineWidth: 0.65)
-            context.stroke(sphere, with: .color(.primary.opacity(0.18)), lineWidth: 0.8)
+            context.stroke(sphere, with: .linearGradient(
+                Gradient(colors: [.primary.opacity(0.57), .primary.opacity(0.19), .clear]),
+                startPoint: CGPoint(x: center.x, y: 24),
+                endPoint: CGPoint(x: center.x, y: size.height)
+            ), lineWidth: 1.15)
             let tint = accent
             var previous: CGPoint?
             for city in cities {
@@ -62,7 +67,8 @@ struct Globe: View {
                     path.move(to: previous)
                     path.addQuadCurve(to: point, control: CGPoint(x: (previous.x + point.x)/2,
                                                                  y: min(point.y, previous.y) - 36))
-                    context.stroke(path, with: .color(tint), lineWidth: 2)
+                    context.stroke(path, with: .color(tint.opacity(0.18)), lineWidth: 5)
+                    context.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
                 }
                 previous = point
                 context.fill(Path(ellipseIn: CGRect(x: point.x-9,y: point.y-9,width: 18,height: 18)),
