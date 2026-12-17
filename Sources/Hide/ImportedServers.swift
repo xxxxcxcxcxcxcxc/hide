@@ -33,6 +33,13 @@ struct ImportedServers: View {
                         Button { removing = node } label: { Image(systemName: "trash") }
                             .accessibilityLabel("Remove \(node.name)")
                     }
+                    if node.kind == .vless {
+                        Toggle("Allow UDP", isOn: Binding(
+                            get: { node.supportsUDP },
+                            set: { updateUDP(node.id, enabled: $0) }
+                        ))
+                        .help("The server must support UDP. Reachability is not verified.")
+                    }
                     Divider()
                 }
                 Text("Server order sets the preference for fallback.")
@@ -84,6 +91,20 @@ struct ImportedServers: View {
             onServersChanged()
         } catch {
             self.error = "Unable to remove the server."
+        }
+    }
+
+    private func updateUDP(_ id: UUID, enabled: Bool) {
+        guard let index = nodes.firstIndex(where: { $0.id == id }), nodes[index].kind == .vless else { return }
+        var updated = nodes
+        updated[index].options["udp"] = .flag(enabled)
+        do {
+            try IdentityVault.save(updated, secret: .nodes, identity: identity.id)
+            nodes = updated
+            error = nil
+            onServersChanged()
+        } catch {
+            self.error = "Unable to save the UDP setting."
         }
     }
 }

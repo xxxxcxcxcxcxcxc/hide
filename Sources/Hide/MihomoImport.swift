@@ -8,7 +8,7 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
     let kind: Kind
     let server: String
     let port: Int
-    let options: [String: Value]
+    var options: [String: Value]
 
     static func merging(_ existing: [ImportedNode], with incoming: [ImportedNode]) throws -> [ImportedNode] {
         var merged = existing

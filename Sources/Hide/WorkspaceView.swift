@@ -244,6 +244,7 @@ struct WorkspaceView: View {
             Label("Bridge discovery is inactive in the preview", systemImage: "network.slash")
                 .font(.callout).foregroundStyle(.secondary)
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
+            BridgeDiagnosticView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
         case .inspector:
             #if HIDE_PACKET_LAB
             PacketLabView()
