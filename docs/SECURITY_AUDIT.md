@@ -40,6 +40,8 @@ Set `HIDE_TEST_MIHOMO` to an absolute path to a trusted local Mihomo binary, the
 
 With `HIDE_TEST_PINNED_MIHOMO`, a separate synthetic test sends a DNS request through an explicitly selected SOCKS outbound and observes a loopback DNS witness after the SOCKS listener is closed. It covers only TCP DNS to a numeric address, with a three-second observation window. It does not validate DoH, resolver bootstrap, macOS system DNS, or the absence of all leaks.
 
+A separate local DoH fixture checks proxy routing and a failed SOCKS handshake against a loopback witness. It deliberately disables certificate verification for its synthetic self-signed certificate, so it does not demonstrate production TLS validation. Resolver bootstrap and macOS system DNS remain unverified.
+
 ## Local Tor and Keychain checks
 
 Set `HIDE_TEST_TOR` to an absolute path to a trusted local Tor binary to check a synthetic bridge configuration with networking disabled. Set `HIDE_TEST_KEYCHAIN=1` to verify temporary Keychain items and their isolation by identity and secret type. The test removes the items it creates.
