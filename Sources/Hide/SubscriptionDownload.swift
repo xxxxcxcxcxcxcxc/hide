@@ -11,11 +11,16 @@ enum SubscriptionDownload {
             let data = try await request(url: url, port: runtime.port, username: runtime.username,
                                          password: runtime.password, isRunning: { await runtime.isRunning })
             try await runtime.stop()
-            return try MihomoImport.decode(data)
+            return try decode(data)
         } catch {
             try await runtime.stop()
             throw error
         }
+    }
+
+    static func decode(_ data: Data) throws -> MihomoImport {
+        do { return try MihomoImport.decode(data) }
+        catch { return try VLESSSubscription.decode(data) }
     }
 
     static func validatedURL(_ address: String) throws -> URL {

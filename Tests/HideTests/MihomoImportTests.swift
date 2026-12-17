@@ -218,3 +218,15 @@ proxies:
         try ImportedNode.merging(tooMany, with: [repeated[0]])
     }
 }
+
+@Test func importsPlainAndBase64VLESSSubscriptions() throws {
+    let line = "vless://8fa00acf-56a2-42d2-8e90-27720be0f052@relay.example:443?security=tls&type=ws&sni=relay.example&path=%2Fws#Example"
+    for input in [line, Data(line.utf8).base64EncodedString()] {
+        let result = try SubscriptionDownload.decode(Data(input.utf8))
+        #expect(result.nodes.count == 1)
+        #expect(result.nodes[0].kind == .vless)
+        #expect(result.nodes[0].options["ws-opts"] == .group(["path": .text("/ws")]))
+    }
+    let invalid = line.replacingOccurrences(of: "#Example", with: "&allowInsecure=1#Example")
+    #expect(throws: (any Error).self) { try SubscriptionDownload.decode(Data(invalid.utf8)) }
+}
