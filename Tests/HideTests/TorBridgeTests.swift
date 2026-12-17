@@ -22,6 +22,10 @@ private let fingerprint = String(repeating: "A", count: 40)
         "ClientTransportPlugin exec /tmp/plugin",
         "webtunnel 192.0.2.20:443 \(fingerprint) url=http://bridge.example/",
         "webtunnel 192.0.2.20:443 \(fingerprint) url=https://user:pass@bridge.example/",
+        "webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/\"",
+        "webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/\\path",
+        "webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/ ver=0.0.1#comment",
+        "webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/ ver=0.0.1\"",
         "webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/ url=https://other.example/",
         "192.0.2.20:0 \(fingerprint)"
     ] {

@@ -50,8 +50,13 @@ struct TorBridge: Codable, Equatable {
                   let mode = parameters["iat-mode"], ["0", "1", "2"].contains(mode) else { return nil }
         case .webtunnel:
             guard Set(parameters.keys).isSubset(of: ["url", "ver"]),
-                  let link = parameters["url"], let url = URLComponents(string: link), url.scheme == "https",
-                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil else {
+                  let link = parameters["url"],
+                  !link.contains(where: { $0 == "#" || $0 == "\"" || $0 == "\\" }),
+                  let url = URLComponents(string: link), url.scheme == "https",
+                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil,
+                  parameters["ver"].map({ version in
+                      version.utf8.count <= 32 && version.utf8.allSatisfy { (48...57).contains($0) || $0 == 46 }
+                  }) ?? true else {
                 return nil
             }
         }
