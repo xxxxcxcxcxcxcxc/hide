@@ -8,6 +8,7 @@ struct TorBridgeSettings: View {
     @State private var editing = false
     @State private var removing = false
     @State private var replaceSaved = false
+    @State private var bridgeToRemove: Int?
 
     private var mode: Binding<Bridges> {
         Binding(get: { model.identity.profile.bridges }, set: { choice in
@@ -29,6 +30,14 @@ struct TorBridgeSettings: View {
             LabeledContent("Saved bridges", value: String(saved.count))
             if !saved.isEmpty {
                 Text(savedTransports).font(.callout).foregroundStyle(.secondary)
+                ForEach(Array(saved.enumerated()), id: \.offset) { index, bridge in
+                    HStack {
+                        Text("\(bridge.transport.rawValue) bridge \(index + 1)")
+                        Spacer()
+                        Button("Remove…") { bridgeToRemove = index }
+                            .disabled(editing)
+                    }
+                }
             }
             if editing {
                 Text("Paste one bridge per line.")
@@ -70,6 +79,22 @@ struct TorBridgeSettings: View {
                 }
             }
         }
+        .confirmationDialog("Remove this bridge?", isPresented: Binding(
+            get: { bridgeToRemove != nil }, set: { if !$0 { bridgeToRemove = nil } }
+        )) {
+            Button("Remove bridge", role: .destructive) {
+                guard let index = bridgeToRemove, saved.indices.contains(index) else { return }
+                var remaining = saved
+                remaining.remove(at: index)
+                do {
+                    if remaining.isEmpty { try IdentityVault.remove(.bridges, identity: model.identity.id) }
+                    else { try IdentityVault.save(remaining, secret: .bridges, identity: model.identity.id) }
+                    saved = remaining
+                    error = nil
+                } catch { self.error = VaultError.unavailable.errorDescription }
+                bridgeToRemove = nil
+            }
+        }
     }
 
     private var policyDescription: String {
@@ -90,6 +115,7 @@ struct TorBridgeSettings: View {
     private func resetEditor() {
         editing = false
         replaceSaved = false
+        bridgeToRemove = nil
         paste = ""
         error = nil
     }
