@@ -249,6 +249,7 @@ struct WorkspaceView: View {
             Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
             Text("Local checks").font(.headline)
             TorOfflineCheckView().padding(18).hidePanel()
+            VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
             NativeTUNPreflightView().padding(18).hidePanel()
             Text("Configured policy").font(.headline)
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
