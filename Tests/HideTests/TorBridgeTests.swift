@@ -163,6 +163,14 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     }
     #expect(await !runtime.isRunning)
 
+    // Cancelling a pending bootstrap must retire the owned Tor process as well.
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 19052,
+                             networkEnabled: false)
+    let waiting = Task { try await runtime.waitForBootstrap(timeout: .seconds(30)) }
+    waiting.cancel()
+    await #expect(throws: CancellationError.self) { try await waiting.value }
+    #expect(await !runtime.isRunning)
+
     let bridges = try TorBridge.parseList("192.0.2.20:9001 \(fingerprint)\n192.0.2.21:9001 \(fingerprint)")
     await #expect(throws: TorConfigurationError.bootstrapFailed) {
         try await TorDirectRuntime.startBridgeSession(
