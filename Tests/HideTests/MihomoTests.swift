@@ -259,6 +259,9 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
         try MihomoTorUpstreamRuntime(port: ports[0], candidates: candidates, verified: .init())
     }
     let runtime = try MihomoTorUpstreamRuntime(port: ports[0], candidates: candidates, verified: .init(tcp: [node.id]))
+    let configurationData = try await runtime.configuration()
+    let config = try #require(JSONSerialization.jsonObject(with: configurationData) as? [String: Any])
+    #expect(config["log-level"] as? String == "silent")
     try await runtime.launch(binary: URL(fileURLWithPath: path))
     do {
         let connection = try JSONSerialization.data(withJSONObject: [

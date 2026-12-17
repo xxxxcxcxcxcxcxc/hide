@@ -12,7 +12,6 @@ actor MihomoTorUpstreamRuntime {
     private struct Session {
         let process: Process
         let directory: URL
-        let log: URL
     }
 
     init(port: UInt16, candidates: VPNCandidates, verified: VerifiedVPNTransports) throws {
@@ -46,7 +45,7 @@ actor MihomoTorUpstreamRuntime {
                 "name": "Hide-Tor-Entry", "type": "socks", "listen": "127.0.0.1",
                 "port": Int(port), "udp": false, "users": [["username": username, "password": password]]
             ]],
-            "log-level": "info",
+            "log-level": "silent",
             "proxies": [node.config(named: name)],
             "rules": ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
         ], options: [.sortedKeys, .withoutEscapingSlashes])
@@ -59,21 +58,17 @@ actor MihomoTorUpstreamRuntime {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let process = Process()
-        let log = directory.appendingPathComponent("engine.log")
         do {
             let executable = try PinnedMihomo.stage(binary: binary, in: directory)
             let config = directory.appendingPathComponent("config.json")
             try configuration().write(to: config)
-            try Data().write(to: log)
-            let output = try FileHandle(forWritingTo: log)
-            defer { try? output.close() }
             process.executableURL = executable
             process.arguments = ["-d", directory.path, "-f", config.path]
             process.environment = ["PATH": "/usr/bin:/bin"]
             process.currentDirectoryURL = directory
             process.standardInput = FileHandle.nullDevice
-            process.standardOutput = output
-            process.standardError = output
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
             try Task.checkCancellation()
             try process.run()
         } catch {
@@ -81,9 +76,9 @@ actor MihomoTorUpstreamRuntime {
             throw error
         }
 
-        session = Session(process: process, directory: directory, log: log)
+        session = Session(process: process, directory: directory)
         do {
-            try await waitForListener(process: process, log: log)
+            try await waitForListener(process: process)
         } catch {
             if session?.process === process { try stop() }
             throw error
@@ -96,21 +91,35 @@ actor MihomoTorUpstreamRuntime {
         self.session = nil
     }
 
-    private func waitForListener(process: Process, log: URL) async throws {
+    private func waitForListener(process: Process) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(5))
         while clock.now < deadline {
             try Task.checkCancellation()
             guard session?.process === process, process.isRunning else { throw MihomoTorUpstreamError.processExited }
-            let handle = try FileHandle(forReadingFrom: log)
-            let data: Data
-            do {
-                defer { try? handle.close() }
-                data = try handle.read(upToCount: 65_536) ?? Data()
+            // Check ownership, not just whether some other local process bound the port.
+            let inspector = Process()
+            inspector.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+            inspector.arguments = ["-nP", "-a", "-p", "\(process.processIdentifier)",
+                                   "-iTCP@127.0.0.1:\(port)", "-sTCP:LISTEN"]
+            inspector.standardInput = FileHandle.nullDevice
+            inspector.standardOutput = FileHandle.nullDevice
+            inspector.standardError = FileHandle.nullDevice
+            try inspector.run()
+            defer {
+                if inspector.isRunning {
+                    _ = kill(inspector.processIdentifier, SIGKILL)
+                    inspector.waitUntilExit()
+                }
             }
-            if String(decoding: data, as: UTF8.self).split(separator: "\n").contains(where: {
-                $0.contains("Hide-Tor-Entry") && $0.contains("127.0.0.1:\(port)\"") && $0.contains("listening")
-            }) {
+            while inspector.isRunning {
+                try Task.checkCancellation()
+                guard clock.now < deadline, session?.process === process, process.isRunning else {
+                    throw MihomoTorUpstreamError.listenerUnavailable
+                }
+                try await clock.sleep(for: .milliseconds(25))
+            }
+            if inspector.terminationStatus == 0, process.isRunning {
                 return
             }
             try await clock.sleep(for: .milliseconds(50))
