@@ -13,6 +13,22 @@ import Testing
     #expect(RoutePlan(policy: Preset.hybrid.policy).requiredOutbounds == [.tor, .vpn])
 }
 
+@Test func tunnelTransportCanBeBoundToAnObservedInterface() throws {
+    let node = ImportedNode(name: "Example", kind: .vless, server: "192.0.2.1", port: 443,
+                            options: ["uuid": .text("8fa00acf-56a2-42d2-8e90-27720be0f052"),
+                                      "tls": .flag(true)])
+    let candidates = VPNCandidates(nodes: [node])
+    var config = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: candidates,
+                                         verified: .init(tcp: [node.id]), transportInterface: "utun4")
+    let object = try #require(JSONSerialization.jsonObject(with: config.encode()) as? [String: Any])
+    let nodes = try #require(object["proxies"] as? [[String: Any]])
+    #expect(nodes.first?["interface-name"] as? String == "utun4")
+    for bad in ["", "utun4\n", "utun4,foo", String(repeating: "a", count: 16)] {
+        config.transportInterface = bad
+        #expect(throws: MihomoVPNConfigurationError.invalidInterface) { try config.encode() }
+    }
+}
+
 private struct Relay: Encodable {
     var name: Route
     let type = "socks5"
@@ -225,13 +241,16 @@ func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
     try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
     let node = ImportedNode(name: "Local fixture", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
     let vpn = MihomoVPNConfiguration(policy: Preset.hybrid.policy, candidates: VPNCandidates(nodes: [node]),
-                                      verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081)
+                                      verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081,
+                                      transportInterface: "utun4")
     let routed = try #require(JSONSerialization.jsonObject(with: MihomoNativeTUNPreflight.configuration(vpn: vpn)) as? [String: Any])
     let rules = try #require(routed["rules"] as? [String])
     #expect(rules.last == "MATCH,REJECT")
     #expect(rules.allSatisfy { !$0.contains(",DIRECT") })
     #expect(routed["tun"] != nil)
     try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: vpn)
+    let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: VPNSelection.server(node).outbound)
+    try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: vpn, protectedDNS: dns)
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,

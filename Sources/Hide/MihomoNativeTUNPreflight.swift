@@ -2,7 +2,7 @@ import Foundation
 
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
 struct MihomoNativeTUNPreflight {
-    static func configuration(vpn: MihomoVPNConfiguration? = nil) throws -> Data {
+    static func configuration(vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil) throws -> Data {
         var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
@@ -29,12 +29,20 @@ struct MihomoNativeTUNPreflight {
             }
             result["rules"] = rules
             result["proxies"] = proxies
+            if let dns = protectedDNS {
+                guard proxies.contains(where: { $0["name"] as? String == dns.outbound }) else {
+                    throw MihomoPreflightError.configurationRejected
+                }
+                result["dns"] = dns.configuration
+            }
+        } else if protectedDNS != nil {
+            throw MihomoPreflightError.configurationRejected
         }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     /// The caller can cancel verification. The checker always runs against a private executable copy.
-    static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil) async throws {
+    static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil) async throws {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Mihomo-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -42,7 +50,7 @@ struct MihomoNativeTUNPreflight {
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = try PinnedMihomo.stage(binary: binary, in: directory)
         let config = directory.appendingPathComponent("config.json")
-        try configuration(vpn: vpn).write(to: config)
+        try configuration(vpn: vpn, protectedDNS: protectedDNS).write(to: config)
         try Task.checkCancellation()
 
         let worker = WorkerLifetime()

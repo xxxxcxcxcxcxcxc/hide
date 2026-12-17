@@ -22,6 +22,8 @@ struct NativeTUNPreflightView: View {
     @State private var servers: [ImportedNode] = []
     @State private var selected: UUID?
     @State private var useServer = false
+    @State private var useDNS = false
+    @State private var resolver: CustomDNS?
     @State private var loadError = false
 
     var body: some View {
@@ -40,6 +42,12 @@ struct NativeTUNPreflightView: View {
                     .disabled(binary != nil)
                     Text("Syntax check only. No server connection or system routes are tested.")
                         .font(.callout).foregroundStyle(.secondary)
+                    if resolver != nil {
+                        Toggle("Include saved DNS (numeric address only)", isOn: $useDNS)
+                            .disabled(binary != nil)
+                        Text("System DNS and resolver reachability remain untested.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
             if case .running = result {
@@ -54,6 +62,7 @@ struct NativeTUNPreflightView: View {
         .task(id: identity.id) {
             do {
                 servers = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+                resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 selected = servers.first?.id
                 loadError = false
             } catch {
@@ -78,15 +87,19 @@ struct NativeTUNPreflightView: View {
 
             do {
                 let configuration: MihomoVPNConfiguration?
+                var dns: ProtectedDNS?
                 if useServer, let node = servers.first(where: { $0.id == selected }) {
                     // This evidence is scoped to syntax checking, never to a running session.
                     let evidence = VerifiedVPNTransports(tcp: [node.id], udp: node.supportsUDP ? [node.id] : [])
                     configuration = MihomoVPNConfiguration(policy: Preset.vpn.policy,
                         candidates: VPNCandidates(nodes: [node]), verified: evidence)
+                    if useDNS, let resolver {
+                        dns = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+                    }
                 } else {
                     configuration = nil
                 }
-                try await MihomoNativeTUNPreflight.validate(binary: binary, vpn: configuration)
+                try await MihomoNativeTUNPreflight.validate(binary: binary, vpn: configuration, protectedDNS: dns)
                 try Task.checkCancellation()
                 result = .passed
             } catch {
