@@ -24,6 +24,13 @@ actor MihomoTorUpstreamRuntime {
         self.node = node
     }
 
+    /// The probe listener never implies a verified or system-protected connection.
+    init(probeNode: ImportedNode, port: UInt16) throws {
+        guard port >= 1024 else { throw MihomoTorUpstreamError.invalidPort }
+        self.port = port
+        node = probeNode
+    }
+
     deinit {
         if let session { try? Self.cleanUp(session) }
     }

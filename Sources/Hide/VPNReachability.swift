@@ -11,9 +11,7 @@ enum VPNReachability {
               !endpoint.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw VPNReachabilityError.invalidEndpoint
         }
-        let runtime = try MihomoTorUpstreamRuntime(
-            port: port, candidates: VPNCandidates(nodes: [node]), verified: .init(tcp: [node.id])
-        )
+        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port)
         try await runtime.launch(binary: engine)
         do {
             let passed = try await request(endpoint: endpoint, port: runtime.port, username: runtime.username,

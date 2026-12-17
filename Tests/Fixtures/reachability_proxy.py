@@ -8,8 +8,13 @@ import threading
 
 class HTTPS(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(204 if self.path == "/ok" else 302)
+        status = 204 if self.path == "/ok" else 200 if self.path in ("/subscription", "/large") else 302
+        self.send_response(status)
         self.end_headers()
+        if self.path == "/subscription":
+            self.wfile.write(b"proxies:\n  - name: sample\n    type: hysteria2\n    server: example.test\n    port: 443\n    password: test\n")
+        if self.path == "/large":
+            self.wfile.write(b"x" * 140000)
     def log_message(self, *_):
         pass
 

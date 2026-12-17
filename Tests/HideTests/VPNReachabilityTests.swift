@@ -48,4 +48,35 @@ import Testing
                                                 certificateAuthority: certificate, isRunning: { true }))
     #expect(try await !VPNReachability.request(endpoint: ok, port: ports[0], username: "test", password: "wrong",
                                                 certificateAuthority: certificate, isRunning: { true }))
+
+    let subscription = try #require(URL(string: "https://localhost:\(ports[1])/subscription"))
+    let data = try await SubscriptionDownload.request(
+        url: subscription, port: ports[0], username: "test", password: "secret",
+        certificateAuthority: certificate, isRunning: { true }
+    )
+    #expect(try MihomoImport.decode(data).nodes.count == 1)
+    await #expect(throws: SubscriptionDownloadError.failed) {
+        try await SubscriptionDownload.request(url: redirect, port: ports[0], username: "test", password: "secret",
+                                               certificateAuthority: certificate, isRunning: { true })
+    }
+    await #expect(throws: SubscriptionDownloadError.failed) {
+        try await SubscriptionDownload.request(url: subscription, port: ports[0], username: "test", password: "wrong",
+                                               certificateAuthority: certificate, isRunning: { true })
+    }
+    let large = try #require(URL(string: "https://localhost:\(ports[1])/large"))
+    await #expect(throws: SubscriptionDownloadError.tooLarge) {
+        try await SubscriptionDownload.request(url: large, port: ports[0], username: "test", password: "secret",
+                                               certificateAuthority: certificate, isRunning: { true })
+    }
+}
+
+@Test func subscriptionURLRequiresHTTPSWithoutCredentialsOrFragments() throws {
+    let url = try SubscriptionDownload.validatedURL("  https://provider.example/config?token=sample  ")
+    #expect(url.absoluteString == "https://provider.example/config?token=sample")
+    for invalid in ["http://provider.example/", "https://user:pass@provider.example/",
+                    "https://provider.example/#fragment", "https://", "https://provider.example/\nheader"] {
+        #expect(throws: SubscriptionDownloadError.invalidURL) {
+            try SubscriptionDownload.validatedURL(invalid)
+        }
+    }
 }

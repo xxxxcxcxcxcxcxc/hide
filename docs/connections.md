@@ -24,6 +24,8 @@ For Hybrid, offer **Reach Tor through VPN** separately and explain its effect on
 
 Support pasted text, local files and HTTPS subscriptions. Prioritize Mihomo YAML, then compatible sing-box JSON and WireGuard or AmneziaWG profiles as validated. Report exactly what was imported, changed, rejected or unsupported. Never silently reinterpret arbitrary third-party configurations. Parse locally with bounded size, nesting and references. Never execute embedded scripts or fetch nested resources without review. Keep credentials and signed URLs out of previews and exports. Treat redirects, private addresses and policy-changing updates as trust boundaries. Preserve the last working version. Offer **Duplicate and edit** for presets and remote profiles.
 
+The preview can refresh a saved HTTPS subscription through an imported VPN server using a pinned local Mihomo process. It accepts Mihomo YAML up to 128 KiB, rejects redirects, and asks the user to add or replace nodes after reviewing the counts. A failed refresh leaves saved nodes in place. The user selects the bootstrap server and its connection uses the current network. Automatic refresh and other subscription formats are still pending.
+
 ## Identity and bridges
 
 Keep the active identity selector and **New identity** visible on Overview and in the menu bar. The selector switches to an existing identity. The button opens a sheet to choose a name, allowed subscriptions, profile, DNS and bridge policy. Show the proposed changes before applying them. On activation, hold traffic, retire old sessions, isolate resolver and Tor state, verify the new policy and report the observed result. A new identity cannot clear browser cookies or guarantee a new exit IP.

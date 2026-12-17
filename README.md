@@ -65,7 +65,7 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 
 Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback. The preview does not contact imported servers or verify reachability.
 
-**Servers** can also save one HTTPS subscription URL per identity in Keychain. Downloading, parsing remote responses and refreshing subscriptions are not implemented yet.
+**Servers** can save one HTTPS subscription URL per identity in Keychain. To refresh it, choose an imported VPN server and the pinned Mihomo binary. Hide! downloads a Mihomo YAML response through that server and shows the accepted and skipped counts before adding or replacing saved nodes. Redirects are rejected, and the previous server list is retained if the download or validation fails. Automatic refresh is not implemented.
 
 **Settings** can save an HTTPS DNS resolver for each identity in Keychain. The preview does not apply the resolver to system DNS.
 

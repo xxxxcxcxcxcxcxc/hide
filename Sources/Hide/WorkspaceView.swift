@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @State private var identityToDelete: Identity?
     @State private var identityName = ""
     @State private var identityError: String?
+    @State private var serverRevision = 0
 
     private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
@@ -207,8 +208,10 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
-            SubscriptionSettings(identity: model.identity).id(model.identity.id)
-            ImportedServers(identity: model.identity).padding(18).hidePanel()
+            SubscriptionSettings(identity: model.identity) { serverRevision += 1 }.id(model.identity.id)
+            ImportedServers(identity: model.identity)
+                .id("\(model.identity.id)-\(serverRevision)")
+                .padding(18).hidePanel()
             Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(Server.allCases, id: \.self) { server in

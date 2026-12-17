@@ -1,12 +1,20 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SubscriptionSettings: View {
     let identity: Identity
+    var onServersChanged: () -> Void = {}
     @State private var address = ""
     @State private var saved = false
     @State private var editing = false
     @State private var removing = false
     @State private var error: String?
+    @State private var servers: [ImportedNode] = []
+    @State private var selectedServer: UUID?
+    @State private var choosingEngine = false
+    @State private var engine: URL?
+    @State private var downloaded: MihomoImport?
+    @State private var replacing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -16,7 +24,7 @@ struct SubscriptionSettings: View {
                 Spacer()
                 Text(saved ? "Saved" : "Not configured").foregroundStyle(.secondary)
             }
-            Text("Save an HTTPS subscription for this identity. Download and refresh are not available in this preview.")
+            Text("Refresh through a saved VPN server, then review before saving. The server connection uses the current network.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 SecureField("HTTPS subscription URL", text: $address)
@@ -34,6 +42,39 @@ struct SubscriptionSettings: View {
                     }
                     if saved { Button("Remove subscription…") { removing = true } }
                 }
+                .disabled(engine != nil || downloaded != nil)
+            }
+            if saved && !editing {
+                Divider()
+                if servers.isEmpty {
+                    Text("Import a VPN server to refresh this subscription.").foregroundStyle(.secondary)
+                } else {
+                    Picker("VPN server", selection: $selectedServer) {
+                        ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
+                    }
+                    .disabled(engine != nil || downloaded != nil)
+                    if let downloaded {
+                        Text("\(downloaded.nodes.count) supported servers · \(downloaded.rejected) skipped")
+                            .font(.headline)
+                        Text("\(downloaded.omittedSections) configuration sections ignored.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Add new servers") { saveDownloaded(merge: true) }
+                                .buttonStyle(.borderedProminent)
+                            Button("Replace servers…") { replacing = true }
+                            Button("Discard") { self.downloaded = nil }
+                        }
+                    } else if engine != nil {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("Downloading…").foregroundStyle(.secondary)
+                            Button("Cancel") { engine = nil }
+                        }
+                    } else {
+                        Button("Refresh subscription…") { choosingEngine = true }
+                            .disabled(selectedServer == nil)
+                    }
+                }
             }
             if let error { Text(error).foregroundStyle(.red) }
         }
@@ -46,11 +87,43 @@ struct SubscriptionSettings: View {
         .task(id: identity.id) {
             do {
                 saved = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) != nil
+                servers = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+                selectedServer = servers.first?.id
                 error = nil
             } catch {
                 saved = false
                 self.error = "Unable to access the subscription in Keychain."
             }
+        }
+        .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
+            if case .success(let url) = result {
+                downloaded = nil
+                error = nil
+                engine = url
+            }
+        }
+        .task(id: engine) {
+            guard let engine, let node = servers.first(where: { $0.id == selectedServer }) else { return }
+            let accessed = engine.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { engine.stopAccessingSecurityScopedResource() }
+                if !Task.isCancelled { self.engine = nil }
+            }
+            do {
+                guard let address = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) else {
+                    throw SubscriptionDownloadError.invalidURL
+                }
+                let result = try await SubscriptionDownload.fetch(address: address, node: node, engine: engine)
+                try Task.checkCancellation()
+                downloaded = result
+                error = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "Subscription download or validation failed. Saved servers were kept."
+            }
+        }
+        .confirmationDialog("Replace saved servers for this identity?", isPresented: $replacing) {
+            Button("Replace servers", role: .destructive) { saveDownloaded(merge: false) }
         }
         .confirmationDialog("Remove this identity’s subscription?", isPresented: $removing) {
             Button("Remove subscription", role: .destructive) {
@@ -67,11 +140,7 @@ struct SubscriptionSettings: View {
 
     private func save() {
         let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.utf8.count <= 4096,
-              let url = URLComponents(string: value),
-              url.scheme?.lowercased() == "https",
-              let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil, url.fragment == nil else {
+        guard (try? SubscriptionDownload.validatedURL(value)) != nil else {
             error = "Enter a valid HTTPS URL without embedded credentials or a fragment."
             return
         }
@@ -81,6 +150,25 @@ struct SubscriptionSettings: View {
             address = ""
             editing = false
             error = nil
+        } catch {
+            self.error = VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func saveDownloaded(merge: Bool) {
+        guard let downloaded else { return }
+        do {
+            let existing = merge ? try IdentityVault.load([ImportedNode].self, secret: .nodes,
+                                                          identity: identity.id) ?? [] : []
+            let combined = try ImportedNode.merging(existing, with: downloaded.nodes)
+            try IdentityVault.save(combined, secret: .nodes, identity: identity.id)
+            servers = combined
+            if !servers.contains(where: { $0.id == selectedServer }) { selectedServer = servers.first?.id }
+            self.downloaded = nil
+            error = nil
+            onServersChanged()
+        } catch MihomoImportError.tooLarge {
+            error = "An identity can store up to 128 servers."
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }
