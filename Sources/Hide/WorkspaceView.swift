@@ -312,6 +312,7 @@ struct WorkspaceView: View {
                 }
                 .disabled(!model.identity.profile.policy.tcp.usesTor)
             }.padding(18).hidePanel()
+            CustomDNSSettings(identity: model.identity).id(model.identity.id)
             SubscriptionSettings(identity: model.identity).id(model.identity.id)
         }
     }

@@ -30,3 +30,13 @@ import Testing
     let prefs = Preferences(identities: [Identity(name: "Travel")], activeID: UUID())
     #expect(prefs.activeIndex.flatMap { prefs.identities[$0].name } == "Travel")
 }
+
+@Test func customDNSRejectsMalformedOrUnsafeEndpointsAndRoundTrips() throws {
+    let resolver = try CustomDNS("  https://resolver.example/dns-query?token=sample  ")
+    #expect(resolver.address == "https://resolver.example/dns-query?token=sample")
+    #expect(try JSONDecoder().decode(CustomDNS.self, from: JSONEncoder().encode(resolver)) == resolver)
+    for invalid in ["http://resolver.example/dns-query", "https://user:password@resolver.example/",
+                    "https://resolver.example/#fragment", "https://", "https://resolver.example/\nheader"] {
+        #expect(throws: CustomDNSError.invalidEndpoint) { try CustomDNS(invalid) }
+    }
+}

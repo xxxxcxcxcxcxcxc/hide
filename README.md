@@ -67,6 +67,8 @@ Review the accepted and skipped counts before saving. Hide! stores imported node
 
 **Servers** can also save one HTTPS subscription URL per identity in Keychain. Downloading, parsing remote responses and refreshing subscriptions are not implemented yet.
 
+**Settings** can save an HTTPS DNS resolver for each identity in Keychain. The preview does not apply the resolver to system DNS.
+
 ### Tor bridge settings
 
 Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. Bridge discovery and connection checks require a live Tor integration.
