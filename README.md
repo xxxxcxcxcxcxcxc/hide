@@ -63,7 +63,7 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 {"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}
 ```
 
-Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. **Servers** lets you change their order for fallback. The preview does not contact imported servers or verify reachability.
+Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback. The preview does not contact imported servers or verify reachability.
 
 **Servers** can also save one HTTPS subscription URL per identity in Keychain. Downloading, parsing remote responses and refreshing subscriptions are not implemented yet.
 

@@ -183,11 +183,12 @@ struct ImportProfile: View {
                 self.error = "Unable to open the configuration."
             }
         }
-        .confirmationDialog("Replace saved servers for \(identity.name)?", isPresented: $replacing) {
+        .confirmationDialog("Import servers for \(identity.name)", isPresented: $replacing) {
+            Button("Add new servers") { if let nodes { save(nodes, merge: true) } }
             Button("Replace servers") { if let nodes { save(nodes) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This import replaces the previously saved server list. The identity’s routing profile stays unchanged.")
+            Text("Add new servers to the existing list or replace it. The identity’s routing profile stays unchanged.")
         }
     }
 
@@ -220,11 +221,15 @@ struct ImportProfile: View {
         }
     }
 
-    private func save(_ importResult: MihomoImport) {
+    private func save(_ importResult: MihomoImport, merge: Bool = false) {
         do {
-            try IdentityVault.save(importResult.nodes, secret: .nodes, identity: identity.id)
+            let existing = merge ? try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? [] : []
+            let combined = try ImportedNode.merging(existing, with: importResult.nodes)
+            try IdentityVault.save(combined, secret: .nodes, identity: identity.id)
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()
+        } catch MihomoImportError.tooLarge {
+            self.error = "An identity can store up to 128 servers."
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }

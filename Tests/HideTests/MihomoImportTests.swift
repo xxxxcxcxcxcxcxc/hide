@@ -205,3 +205,16 @@ proxies:
     let chained = MihomoVPNConfiguration(policy: Preset.chained.policy, candidates: candidates, verified: config.verified)
     #expect(throws: MihomoVPNConfigurationError.requiresTorRuntime) { try chained.encode() }
 }
+
+@Test func importedServerMergePreservesExistingIDsAndRejectsOversizedList() throws {
+    let nodes = try MihomoImport.decode(Data(sample.utf8)).nodes
+    let repeated = try MihomoImport.decode(Data(sample.utf8)).nodes
+    let merged = try ImportedNode.merging([nodes[0]], with: repeated)
+    #expect(merged.count == 2)
+    #expect(merged[0].id == nodes[0].id)
+    #expect(merged[1] == repeated[1])
+    let tooMany = Array(repeating: nodes[1], count: 128)
+    #expect(throws: MihomoImportError.tooLarge) {
+        try ImportedNode.merging(tooMany, with: [repeated[0]])
+    }
+}
