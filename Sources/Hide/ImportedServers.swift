@@ -2,8 +2,10 @@ import SwiftUI
 
 struct ImportedServers: View {
     let identity: Identity
+    var onServersChanged: () -> Void = {}
     @State private var nodes: [ImportedNode] = []
     @State private var error: String?
+    @State private var removing: ImportedNode?
 
     private var udpCount: Int { VPNCandidates(nodes: nodes).eligible(for: .udp).count }
 
@@ -28,6 +30,8 @@ struct ImportedServers: View {
                             .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
                         Button { move(index, by: 1) } label: { Image(systemName: "chevron.down") }
                             .accessibilityLabel("Move \(node.name) down").disabled(index == nodes.count - 1)
+                        Button { removing = node } label: { Image(systemName: "trash") }
+                            .accessibilityLabel("Remove \(node.name)")
                     }
                     Divider()
                 }
@@ -36,6 +40,13 @@ struct ImportedServers: View {
             }
         }
         .task(id: identity.id) { load() }
+        .confirmationDialog("Remove this server?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), presenting: removing) { node in
+            Button("Remove server", role: .destructive) { remove(node) }
+        } message: { node in
+            Text("Remove \(node.name) from this identity?")
+        }
     }
 
     private func load() {
@@ -57,8 +68,22 @@ struct ImportedServers: View {
             try IdentityVault.save(reordered, secret: .nodes, identity: identity.id)
             nodes = reordered
             error = nil
+            onServersChanged()
         } catch {
             self.error = "Unable to save the new server order."
+        }
+    }
+
+    private func remove(_ node: ImportedNode) {
+        let remaining = nodes.filter { $0.id != node.id }
+        do {
+            try IdentityVault.save(remaining, secret: .nodes, identity: identity.id)
+            nodes = remaining
+            removing = nil
+            error = nil
+            onServersChanged()
+        } catch {
+            self.error = "Unable to remove the server."
         }
     }
 }

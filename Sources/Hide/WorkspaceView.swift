@@ -208,8 +208,9 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
-            SubscriptionSettings(identity: model.identity) { serverRevision += 1 }.id(model.identity.id)
-            ImportedServers(identity: model.identity)
+            SubscriptionSettings(identity: model.identity) { serverRevision += 1 }
+                .id("\(model.identity.id)-\(serverRevision)")
+            ImportedServers(identity: model.identity) { serverRevision += 1 }
                 .id("\(model.identity.id)-\(serverRevision)")
                 .padding(18).hidePanel()
             Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
