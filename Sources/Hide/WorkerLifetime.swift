@@ -38,7 +38,7 @@ actor WorkerLifetime {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while child.isRunning && clock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(25))
+            await Self.cleanupPause()
         }
         if child.isRunning {
             guard kill(child.processIdentifier, SIGKILL) == 0 || errno == ESRCH else {
@@ -46,11 +46,17 @@ actor WorkerLifetime {
             }
             let killDeadline = clock.now.advanced(by: .seconds(2))
             while child.isRunning && clock.now < killDeadline {
-                try? await Task.sleep(for: .milliseconds(25))
+                await Self.cleanupPause()
             }
         }
         guard !child.isRunning else { throw WorkerLifetimeError.cannotStop }
-        process = nil
+        // Another stop can finish while this task is suspended. Never clear a
+        // replacement child started after that stop returned.
+        if process === child { process = nil }
+    }
+
+    private nonisolated static func cleanupPause() async {
+        await Task.detached { try? await Task.sleep(for: .milliseconds(25)) }.value
     }
 }
 

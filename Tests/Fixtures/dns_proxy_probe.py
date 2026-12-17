@@ -43,6 +43,7 @@ def main(binary):
     probe.settimeout(.3)
     witness.settimeout(.3)
     observations = []
+    failure_attempt = threading.Event()
 
     def serve_proxy():
         conn, _ = proxy.accept()
@@ -91,9 +92,17 @@ def main(binary):
             assert response is not None and response.endswith(b'\xc0\x00\x02\x01')
             thread.join(timeout=3)
             assert not thread.is_alive() and observations == [('127.0.0.1', witness_port)]
-            proxy.close()
-            # A distinct uncached query must not reach the DNS server directly when SOCKS is gone.
+            # Keep the listener alive long enough to prove the second query attempted
+            # the proxy, then close that connection without a SOCKS handshake.
+            def refuse_proxy():
+                conn, _ = proxy.accept()
+                failure_attempt.set()
+                conn.close()
+            failure_thread = threading.Thread(target=refuse_proxy, daemon=True)
+            failure_thread.start()
+            # A distinct uncached query must not reach the DNS server directly when SOCKS fails.
             probe.sendto(query(b'second.example'), ('127.0.0.1', dns_port))
+            assert failure_attempt.wait(3), 'Second DNS request did not reach SOCKS'
             witness.settimeout(3)
             try:
                 conn, _ = witness.accept()
