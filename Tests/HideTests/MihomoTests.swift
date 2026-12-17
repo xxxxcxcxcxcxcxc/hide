@@ -223,6 +223,15 @@ func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
         try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: "/usr/bin/true"))
     }
     try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
+    let node = ImportedNode(name: "Local fixture", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
+    let vpn = MihomoVPNConfiguration(policy: Preset.hybrid.policy, candidates: VPNCandidates(nodes: [node]),
+                                      verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081)
+    let routed = try #require(JSONSerialization.jsonObject(with: MihomoNativeTUNPreflight.configuration(vpn: vpn)) as? [String: Any])
+    let rules = try #require(routed["rules"] as? [String])
+    #expect(rules.last == "MATCH,REJECT")
+    #expect(rules.allSatisfy { !$0.contains(",DIRECT") })
+    #expect(routed["tun"] != nil)
+    try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: vpn)
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,

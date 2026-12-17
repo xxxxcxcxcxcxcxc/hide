@@ -58,7 +58,8 @@ struct WorkspaceView: View {
             if sheet == .importProfile {
                 ImportProfile(model: model, identity: model.identity)
             } else {
-                ProfileEditor(model: model, creatingIdentity: sheet == .identity, draft: model.identity.profile)
+                ProfileEditor(model: model, creatingIdentity: sheet == .identity,
+                              identityID: model.identity.id, draft: model.identity.profile)
             }
         }
         .alert("Rename identity", isPresented: Binding(

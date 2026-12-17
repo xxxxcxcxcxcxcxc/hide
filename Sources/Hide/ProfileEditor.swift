@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ProfileEditor: View {
     var model: Workspace
     let creatingIdentity: Bool
+    @State var identityID: UUID
     @State var draft: ConnectionProfile
     @State private var name = ""
     @Environment(\.dismiss) private var dismiss
@@ -57,7 +58,7 @@ struct ProfileEditor: View {
                     .keyboardShortcut(.cancelAction)
                 Button(creatingIdentity ? "Create identity" : "Save profile") {
                     if creatingIdentity { model.addIdentity(trimmedName, profile: draft) }
-                    else { model.apply(draft) }
+                    else { model.apply(draft, to: identityID) }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

@@ -3,8 +3,8 @@ import Foundation
 
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
 struct MihomoNativeTUNPreflight {
-    static func configuration() throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
+    static func configuration(vpn: MihomoVPNConfiguration? = nil) throws -> Data {
+        var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
             "ipv6": true,
@@ -20,11 +20,22 @@ struct MihomoNativeTUNPreflight {
                 "route-address": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
             ],
             "rules": ["MATCH,REJECT"]
-        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        ]
+        if let vpn {
+            guard let rendered = try JSONSerialization.jsonObject(with: vpn.encode()) as? [String: Any],
+                  let rules = rendered["rules"] as? [String],
+                  rules.last == "MATCH,REJECT", rules.allSatisfy({ !$0.contains(",DIRECT") }),
+                  let proxies = rendered["proxies"] as? [[String: Any]] else {
+                throw MihomoPreflightError.configurationRejected
+            }
+            result["rules"] = rules
+            result["proxies"] = proxies
+        }
+        return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     /// The caller can cancel verification. The checker always runs against a private executable copy.
-    static func validate(binary: URL) async throws {
+    static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil) async throws {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Mihomo-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -32,7 +43,7 @@ struct MihomoNativeTUNPreflight {
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = try PinnedMihomo.stage(binary: binary, in: directory)
         let config = directory.appendingPathComponent("config.json")
-        try configuration().write(to: config)
+        try configuration(vpn: vpn).write(to: config)
         try Task.checkCancellation()
 
         let process = Process()
