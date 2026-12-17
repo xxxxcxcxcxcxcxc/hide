@@ -176,8 +176,9 @@ struct ImportProfile: View {
                 resetReview()
                 if ["yaml", "yml"].contains(url.pathExtension.lowercased()) { format = .mihomo }
                 if url.pathExtension.lowercased() == "conf" { format = .wireguard }
-                if url.pathExtension.lowercased() == "json",
-                   (try? ConnectionProfile.decodeImport(data)) != nil { format = .profile }
+                if url.pathExtension.lowercased() == "json" {
+                    format = (try? ConnectionProfile.decodeImport(data)) != nil ? .profile : .mihomo
+                }
                 text = contents
             } catch {
                 resetReview()

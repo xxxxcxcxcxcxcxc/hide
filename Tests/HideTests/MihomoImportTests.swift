@@ -230,3 +230,36 @@ proxies:
     let invalid = line.replacingOccurrences(of: "#Example", with: "&allowInsecure=1#Example")
     #expect(throws: (any Error).self) { try SubscriptionDownload.decode(Data(invalid.utf8)) }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
+               "Set HIDE_TEST_PINNED_MIHOMO to validate VLESS URI transports."))
+func pinnedMihomoAcceptsImportedVLESSSubscriptionTransports() throws {
+    let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let uuid = "8fa00acf-56a2-42d2-8e90-27720be0f052"
+    let prefix = "vless://\(uuid)@relay.example:443?"
+    let variants = [
+        "security=tls&type=tcp&sni=relay.example",
+        "security=tls&type=ws&sni=relay.example&path=%2Fws",
+        "security=tls&type=grpc&sni=relay.example&serviceName=service",
+        "security=reality&type=tcp&sni=relay.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=12345678&fp=chrome"
+    ]
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    for variant in variants {
+        let importResult = try SubscriptionDownload.decode(Data((prefix + variant).utf8))
+        let node = try #require(importResult.nodes.first)
+        let config = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: VPNCandidates(nodes: [node]),
+                                            verified: .init(tcp: [node.id]))
+        let file = directory.appendingPathComponent("config.json")
+        try config.encode().write(to: file)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["-t", "-d", directory.path, "-f", file.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0, "Mihomo rejected an imported VLESS transport.")
+    }
+}
