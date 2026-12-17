@@ -42,6 +42,8 @@ Use the interface-only mode if the combined test cannot find the correct route. 
 sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run --interface-only
 ```
 
+For interface diagnosis on a host without an IPv6 default route, add `--skip-system-ipv6-check`. This passes Mihomo's `SKIP_SYSTEM_IPV6_CHECK` option only to the temporary engine. Interface-only mode can also be launched directly from a root session. It creates no test routes or traffic probes. IPv6 assignment was observed with this option on the test Mac while another VPN was active, followed by unchanged DNS and default routes.
+
 If interface setup succeeds, use `--run --probe-family ipv4` or `--run --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
 
 A successful lab establishes only scoped interception, the selected process rules and route cleanup. Full-system coverage, DNS interception and kill-switch behavior still require separate tests.

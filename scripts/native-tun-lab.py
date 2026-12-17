@@ -107,7 +107,14 @@ def executable_path():
     return os.fsdecode(buffer.value)
 
 
-def worker(engine, relay_port, python_path, addresses, interface_only):
+def engine_environment(skip_ipv6_check):
+    environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    if skip_ipv6_check:
+        environment["SKIP_SYSTEM_IPV6_CHECK"] = "1"
+    return environment
+
+
+def worker(engine, relay_port, python_path, addresses, interface_only, skip_ipv6_check=False):
     if os.geteuid() != 0:
         raise RuntimeError("The native TUN worker needs administrator privileges.")
     targets = worker_targets(addresses)
@@ -131,7 +138,7 @@ def worker(engine, relay_port, python_path, addresses, interface_only):
         signal.signal(signal.SIGTERM, finish)
         signal.signal(signal.SIGINT, finish)
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                                   env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+                                   env=engine_environment(skip_ipv6_check))
         try:
             print("Worker: started the verified Mihomo binary.", flush=True)
             deadline = time.monotonic() + WORKER_LIFETIME
@@ -381,12 +388,14 @@ def check_unlisted_process(log, target, interface):
     print(f"{family.name} TCP from an unlisted process: Mihomo rejected the connection.", flush=True)
 
 
-def run_live(engine, probe_family, interface_only):
-    if os.geteuid() == 0:
+def run_live(engine, probe_family, interface_only, skip_ipv6_check=False):
+    root_launcher = os.geteuid() == 0
+    if root_launcher and not interface_only:
         raise RuntimeError("Run the launcher as your normal user. It requests privileges for the temporary worker.")
-    auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
-    if auth.returncode:
-        raise RuntimeError("Administrator authorization is pending. Run sudo -v in your Terminal first.")
+    if not root_launcher:
+        auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
+        if auth.returncode:
+            raise RuntimeError("Administrator authorization is pending. Run sudo -v in your Terminal first.")
 
     # Use the same nonprivileged local relay as the packet integration tests.
     sys.path.insert(0, str(ROOT / "Tests/Fixtures"))
@@ -409,13 +418,15 @@ def run_live(engine, probe_family, interface_only):
 
     with tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
         command = [
-            SUDO, "-n", "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "--worker",
+            *([] if root_launcher else [SUDO, "-n"]), "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "--worker",
             "--engine", str(engine), "--relay-port", str(relay.server_address[1]),
             "--python-path", executable_path(),
             "--targets", *(address for _, _, address in targets),
         ]
         if interface_only:
             command.append("--interface-only")
+        if skip_ipv6_check:
+            command.append("--skip-system-ipv6-check")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         problems = []
         try:
@@ -490,6 +501,8 @@ def main():
     mode.add_argument("--run", action="store_true", help="Run the time-limited, privileged two-address lab.")
     mode.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--interface-only", action="store_true", help="Create the test interface without installing routes.")
+    parser.add_argument("--skip-system-ipv6-check", action="store_true",
+                        help="Ask Mihomo to configure IPv6 even without a system IPv6 default route.")
     parser.add_argument("--probe-family", choices=("both", "ipv4", "ipv6"), default="both",
                         help="Check traffic for both families or only the selected family.")
     parser.add_argument("--engine", type=Path, default=ENGINE)
@@ -501,10 +514,11 @@ def main():
     if args.worker:
         if args.python_path is None:
             raise RuntimeError("Missing the test process identity.")
-        return worker(engine, args.relay_port, args.python_path, args.targets, args.interface_only)
+        return worker(engine, args.relay_port, args.python_path, args.targets, args.interface_only,
+                      args.skip_system_ipv6_check)
     if args.run:
         probe_family = {"both": "both", "ipv4": "inet", "ipv6": "inet6"}[args.probe_family]
-        run_live(engine, probe_family, args.interface_only)
+        run_live(engine, probe_family, args.interface_only, args.skip_system_ipv6_check)
     else:
         targets, _ = select_targets(interface_only=args.interface_only)
         with tempfile.TemporaryDirectory(prefix="hide-tun-config-") as directory:

@@ -13,6 +13,13 @@ worker_targets = lab["worker_targets"]
 
 
 class NativeTunTargets(unittest.TestCase):
+    def test_ipv6_override_is_explicit_and_never_inherits_process_environment(self):
+        environment = lab["engine_environment"]
+        with patch.dict("os.environ", {"SKIP_SYSTEM_IPV6_CHECK": "1", "SECRET": "private"}):
+            self.assertNotIn("SKIP_SYSTEM_IPV6_CHECK", environment(False))
+            self.assertNotIn("SECRET", environment(True))
+            self.assertEqual(environment(True)["SKIP_SYSTEM_IPV6_CHECK"], "1")
+
     def test_existing_host_routes_are_skipped(self):
         def lookup(_kind, address):
             if address in ("192.0.2.14", "2001:db8:14::14"):
