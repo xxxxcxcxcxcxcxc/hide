@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
@@ -46,30 +45,23 @@ struct MihomoNativeTUNPreflight {
         try configuration(vpn: vpn).write(to: config)
         try Task.checkCancellation()
 
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["-t", "-d", directory.path, "-f", config.path]
-        process.currentDirectoryURL = directory
-        process.environment = ["PATH": "/usr/bin:/bin"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        defer {
-            if process.isRunning {
-                _ = kill(process.processIdentifier, SIGKILL)
-                process.waitUntilExit()
+        let worker = WorkerLifetime()
+        try await worker.start(executable: executable, arguments: ["-t", "-d", directory.path, "-f", config.path],
+                               directory: directory, output: .nullDevice)
+        do {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(5))
+            while await worker.isRunning {
+                if clock.now >= deadline { throw MihomoPreflightError.timedOut }
+                try await clock.sleep(for: .milliseconds(50))
             }
+            try Task.checkCancellation()
+            guard await worker.terminationStatus == 0 else { throw MihomoPreflightError.configurationRejected }
+            try await worker.stop()
+        } catch {
+            try await worker.stop()
+            throw error
         }
-
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while process.isRunning {
-            if clock.now >= deadline { throw MihomoPreflightError.timedOut }
-            try await clock.sleep(for: .milliseconds(50))
-        }
-        try Task.checkCancellation()
-        guard process.terminationStatus == 0 else { throw MihomoPreflightError.configurationRejected }
     }
 }
 
