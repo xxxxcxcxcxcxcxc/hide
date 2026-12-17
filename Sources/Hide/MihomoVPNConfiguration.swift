@@ -5,7 +5,6 @@ struct MihomoVPNConfiguration {
     let policy: Policy
     let candidates: VPNCandidates
     let verified: VerifiedVPNTransports
-    var verifiedTorSOCKSPort: UInt16? = nil
     /// Binding tunnel transport to an observed pre-tunnel interface prevents routing it into itself.
     /// Its continued availability and actual route still require independent runtime checks.
     var transportInterface: String? = nil
@@ -19,7 +18,7 @@ struct MihomoVPNConfiguration {
                 throw MihomoVPNConfigurationError.invalidInterface
             }
         }
-        if policy.tcp == .chained {
+        if policy.tcp.usesTor {
             throw MihomoVPNConfigurationError.requiresTorRuntime
         }
 
@@ -34,21 +33,12 @@ struct MihomoVPNConfiguration {
                 proxies.append(config)
             }
         }
-        var tcpOutbound = tcp.outbound
-        let torPort = verifiedTorSOCKSPort
-        if policy.tcp.usesTor, let port = torPort, port != 0 {
-            tcpOutbound = (policy.tcp == .chained ? Route.torOverVPN : Route.tor).rawValue
-            proxies.append([
-                "name": tcpOutbound, "type": "socks5", "server": "127.0.0.1",
-                "port": Int(port), "udp": false
-            ])
-        }
 
         return try JSONSerialization.data(withJSONObject: [
             "mode": "rule",
             "allow-lan": false,
             "proxies": proxies,
-            "rules": ["NETWORK,udp,\(udp.outbound)", "NETWORK,tcp,\(tcpOutbound)", "MATCH,REJECT"]
+            "rules": ["NETWORK,udp,\(udp.outbound)", "NETWORK,tcp,\(tcp.outbound)", "MATCH,REJECT"]
         ], options: [.sortedKeys, .withoutEscapingSlashes])
     }
 }

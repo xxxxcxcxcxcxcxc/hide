@@ -84,16 +84,11 @@ func mihomoHybridSelectsTCPAndUDPRelaysAndDoesNotFallBackToDirect() throws {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let node = ImportedNode(name: "Synthetic UDP relay", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
-    let generated = MihomoVPNConfiguration(
-        policy: Preset.hybrid.policy, candidates: VPNCandidates(nodes: [node]),
-        verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081
-    )
-    var fixture = try #require(JSONSerialization.jsonObject(with: generated.encode()) as? [String: Any])
-    var proxies = try #require(fixture["proxies"] as? [[String: Any]])
-    let udpRelay = try #require(proxies.firstIndex { $0["name"] as? String == VPNSelection.server(node).outbound })
-    proxies[udpRelay]["type"] = "socks5"
-    proxies[udpRelay]["udp"] = true
-    fixture["proxies"] = proxies
+    // Synthetic loopback fixture; this is not a production Tor configuration.
+    let fixture: [String: Any] = ["mode": "rule", "proxies": [
+        ["name": VPNSelection.server(node).outbound, "type": "socks5", "server": "127.0.0.1", "port": 18080, "udp": true],
+        ["name": "Hide-Tor", "type": "socks5", "server": "127.0.0.1", "port": 18081, "udp": false]
+    ], "rules": ["NETWORK,udp,\(VPNSelection.server(node).outbound)", "NETWORK,tcp,Hide-Tor", "MATCH,REJECT"]]
     let config = dir.appendingPathComponent("config.json")
     try JSONSerialization.data(withJSONObject: fixture).write(to: config)
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -240,8 +235,8 @@ func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
     }
     try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
     let node = ImportedNode(name: "Local fixture", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
-    let vpn = MihomoVPNConfiguration(policy: Preset.hybrid.policy, candidates: VPNCandidates(nodes: [node]),
-                                      verified: .init(udp: [node.id]), verifiedTorSOCKSPort: 18081,
+    let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: VPNCandidates(nodes: [node]),
+                                      verified: .init(tcp: [node.id], udp: [node.id]),
                                       transportInterface: "utun4")
     let routed = try #require(JSONSerialization.jsonObject(with: MihomoNativeTUNPreflight.configuration(vpn: vpn)) as? [String: Any])
     let rules = try #require(routed["rules"] as? [String])
