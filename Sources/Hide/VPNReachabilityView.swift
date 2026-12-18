@@ -51,10 +51,10 @@ struct VPNReachabilityView: View {
                     .pickerStyle(.segmented)
                     if udp {
                         if !attempts.isEmpty {
-                            Text("Use an IPv4 echo server you control. It must return the same random message.")
+                            Text("Use an IPv4 or IPv6 echo server you control. It must return the same random message.")
                                 .font(.callout).foregroundStyle(.secondary)
                             HStack {
-                                TextField("IPv4 address", text: $host)
+                                TextField("IPv4 or IPv6 address", text: $host)
                                 TextField("Port", text: $echoPort).frame(width: 82)
                             }
                         } else {

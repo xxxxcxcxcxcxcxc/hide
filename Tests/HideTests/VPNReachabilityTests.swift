@@ -87,6 +87,22 @@ import Testing
     }
     #expect(try await VPNReachability.request(endpoint: named, port: ports[0], username: "test", password: "secret",
         certificateAuthority: certificate, resolver: resolver, isRunning: { true }))
+    if ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil {
+        var profile = ConnectionProfile()
+        profile.policy = Preset.hybrid.policy
+        let plan = TorProfileCheck(profile: profile, bridges: [], tor: URL(fileURLWithPath: "/unused"), endpoint: named)
+        let node = ImportedNode(name: "UDP fixture", kind: .hysteria2, server: "192.0.2.14", port: 443, options: [:])
+        let result = try await plan.checkTraffic(entry: "Local fixture", candidates: .init(nodes: [node]),
+                                                 running: { fixture.isRunning }) {
+            try await VPNReachability.throughTor(named, socket: socket, certificateAuthority: certificate,
+                                                 isRunning: { fixture.isRunning })
+        } udp: { _ in
+            try await exerciseUDP(stack: .gvisor)
+            return true
+        }
+        #expect(result.entry == "Local fixture")
+        #expect(result.udp == node.name)
+    }
     let v6only = try #require(URL(string: "https://v6.test:\(ports[1])/ok"))
     #expect(try await VPNReachability.request(endpoint: v6only, port: ports[0], username: "test", password: "secret",
         certificateAuthority: certificate, resolver: resolver, isRunning: { true }))
@@ -153,7 +169,13 @@ func udpProbeThroughPinnedMihomo() async throws {
     try await exerciseUDP(stack: .gvisor, dropFirst: true)
 }
 
-private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) async throws {
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func udpIPv6ThroughPinnedMihomo() async throws {
+    try await exerciseUDP(stack: nil, ipv6: true)
+    try await exerciseUDP(stack: .gvisor, dropFirst: true, ipv6: true)
+}
+
+private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false, ipv6: Bool = false) async throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -164,14 +186,14 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) 
     let child = Process()
     let output = Pipe()
     child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-    child.arguments = ["-B", fixture.path] + (dropFirst ? ["--drop-first"] : [])
+    child.arguments = ["-B", fixture.path] + (dropFirst ? ["--drop-first"] : []) + (ipv6 ? ["--ipv6"] : [])
     child.standardOutput = output
     try child.run()
     defer { if child.isRunning { child.terminate(); child.waitUntilExit() } }
     var line = Data()
     while let b = try output.fileHandleForReading.read(upToCount: 1), !b.isEmpty, b != Data([10]) { line.append(b) }
     let port = try #require(UInt16(String(decoding: line, as: UTF8.self)))
-    let target = try UDPEchoTarget(host: "192.0.2.1", port: 12345)
+    let target = try UDPEchoTarget(host: ipv6 ? "2001:db8::1" : "192.0.2.1", port: 12345)
     let node = ImportedNode(name: "Fixture", kind: .hysteria2, server: "127.0.0.1", port: Int(port), options: [:])
     let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), udpProbe: target)
     let data = try await runtime.configuration()
@@ -186,7 +208,7 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) 
         profile["rules"] = config["rules"]
         let data = try JSONSerialization.data(withJSONObject: profile)
         let passed = try await UDPReachability.packetExchange(engine: engine, profile: data, target: target)
-        #expect(passed, "Native packet stack \(stack.rawValue), dropped first \(dropFirst)")
+        try #require(passed, "Native packet stack \(stack.rawValue), dropped first \(dropFirst)")
         return
     }
     let file = directory.appendingPathComponent("config.json")
@@ -200,7 +222,7 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) 
             try #require(await worker.isRunning)
             do {
                 let passed = try await UDPReachability.probe(proxy: runtime.port, username: runtime.username,
-                    password: runtime.password, address: target.address, port: target.port)
+                    password: runtime.password, target: target)
                 #expect(passed)
                 break
             } catch where ContinuousClock.now < deadline {
@@ -222,7 +244,7 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) 
     try #require(listen(socketFD, 1) == 0)
     let task = Task {
         try await UDPReachability.probe(proxy: port, username: "test", password: "secret",
-            address: in_addr_t(INADDR_LOOPBACK).bigEndian, port: 12345)
+            target: UDPEchoTarget(host: "127.0.0.1", port: 12345))
     }
     defer { task.cancel() }
     var listener = pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)

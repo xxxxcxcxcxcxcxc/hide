@@ -1,8 +1,13 @@
 import Foundation
 
-/// One user-requested HTTPS check. The destination is always resolved by Tor.
+/// The HTTPS hostname stays inside Tor. Only an explicit UDP policy permits a separate VPN echo.
 struct TorProfileCheck {
-    enum Failure: Error { case missingVPN, noRoute, rejected }
+    enum Failure: Error { case missingVPN, noRoute, rejected, missingEcho, noUDP, torStopped }
+
+    struct Report: Sendable {
+        let entry: String
+        let udp: String?
+    }
     let profile: ConnectionProfile
     let bridges: [TorBridge]
     let tor: URL
@@ -26,17 +31,72 @@ struct TorProfileCheck {
         }
     }
 
+    func checkTraffic(entry: String, candidates: VPNCandidates,
+                      running: @Sendable () async -> Bool,
+                      https: () async throws -> Bool,
+                      udp: (ImportedNode) async throws -> Bool?) async throws -> Report {
+        try Task.checkCancellation()
+        guard await running() else { throw Failure.torStopped }
+        guard try await https() else { throw Failure.rejected }
+        try Task.checkCancellation()
+        guard await running() else { throw Failure.torStopped }
+        guard profile.policy.udp else { return Report(entry: entry, udp: nil) }
+        let winner = try await candidates.firstSuccess(for: .udp, selected: nil) { node -> Bool? in
+            guard await running() else { throw Failure.torStopped }
+            return try await udp(node) == true ? true : nil
+        }
+        try Task.checkCancellation()
+        guard await running() else { throw Failure.torStopped }
+        guard let winner else { throw Failure.noUDP }
+        return Report(entry: entry, udp: winner.node.name)
+    }
+
     func run(engine: URL?, candidates: VPNCandidates, resolver: CustomDNS?,
+             echo: UDPEchoTarget? = nil, tunnel: TunnelSettings = .init(),
              timeout: Duration = .seconds(45), networkEnabled: Bool = true,
-             progress: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> String {
+             progress: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> Report {
         try VPNReachability.validate(endpoint)
         guard profile.policy.tcp.usesTor else { throw Failure.noRoute }
         let configs = try configurations()
+        if profile.policy.udp {
+            guard engine != nil, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
+            guard echo != nil else { throw Failure.missingEcho }
+            guard !candidates.eligible(for: .udp).isEmpty else { throw Failure.noUDP }
+        }
+
+        func verify(entry: String, socket: URL?, running: @escaping @Sendable () async -> Bool,
+                    stop: () async throws -> Void) async throws -> Report {
+            let report: Report
+            do {
+                guard let socket else { throw Failure.torStopped }
+                report = try await checkTraffic(entry: entry, candidates: candidates, running: running) {
+                    await progress("Tor ready · Checking HTTPS…")
+                    return try await VPNReachability.throughTor(endpoint, socket: socket, isRunning: running)
+                } udp: { node in
+                    guard let engine, let echo else { throw Failure.missingEcho }
+                    await progress("HTTPS 204 · Checking UDP through " + node.name)
+                    return try await candidates.withServerRoute(node: node, selected: nil,
+                                                                 resolver: resolver, engine: engine) { server, route in
+                        try Task.checkCancellation()
+                        guard await running() else { throw Failure.torStopped }
+                        return try await UDPReachability.verifyPacket(node: server, engine: engine, target: echo,
+                                                                      route: route, tunnel: tunnel)
+                    }
+                }
+            } catch {
+                try await stop()
+                throw error
+            }
+            try await stop()
+            try Task.checkCancellation()
+            return report
+        }
+
         if profile.policy.tcp == .chained {
             guard let engine, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
-            let winner = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
+            let winner = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Report? in
                 try await candidates.withServerRoute(node: node, selected: nil, resolver: resolver, engine: engine) {
-                    server, route -> Bool? in
+                    server, route -> Report? in
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()
                         await progress("VPN · " + server.name + attempt(i, total: configs.count))
@@ -49,23 +109,14 @@ struct TorProfileCheck {
                                 networkEnabled: networkEnabled)
                         } catch TorRuntimeError.bootstrapTimedOut { continue }
                         catch TorRuntimeError.processExited { continue }
-                        do {
-                            await progress("Tor ready · Checking HTTPS…")
-                            guard let socket = await session.socket,
-                                  try await VPNReachability.throughTor(endpoint, socket: socket,
-                                    isRunning: { await session.isRunning }) else { throw Failure.rejected }
-                        } catch {
-                            try await session.stop()
-                            throw error
-                        }
-                        try await session.stop()
-                        return true
+                        return try await verify(entry: server.name, socket: session.socket,
+                                                running: { await session.isRunning }, stop: { try await session.stop() })
                     }
                     return nil
                 }
             }
             guard let winner else { throw Failure.noRoute }
-            return winner.node.name
+            return winner.value
         }
 
         for (i, config) in configs.enumerated() {
@@ -77,17 +128,8 @@ struct TorProfileCheck {
                 try await runtime.waitForBootstrap(timeout: timeout)
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
-            do {
-                await progress("Tor ready · Checking HTTPS…")
-                guard let socket = await runtime.socket,
-                      try await VPNReachability.throughTor(endpoint, socket: socket,
-                        isRunning: { await runtime.isRunning }) else { throw Failure.rejected }
-            } catch {
-                try await runtime.stop()
-                throw error
-            }
-            try await runtime.stop()
-            return "Current network"
+            return try await verify(entry: "Current network", socket: runtime.socket,
+                                    running: { await runtime.isRunning }, stop: { try await runtime.stop() })
         }
         throw Failure.noRoute
     }

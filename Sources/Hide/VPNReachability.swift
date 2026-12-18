@@ -8,6 +8,7 @@ enum VPNReachability {
         guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
               components.user == nil, components.password == nil, components.fragment == nil,
+              components.port.map({ (1...65535).contains($0) }) ?? true,
               endpoint.absoluteString.utf8.count <= 2048,
               !endpoint.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw VPNReachabilityError.invalidEndpoint

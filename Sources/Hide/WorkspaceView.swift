@@ -384,6 +384,10 @@ private struct Overview: View {
     @Bindable var model: Workspace
     @State private var compactRoute = false
     @State private var checkingProfile = false
+    private var checkTitle: String {
+        guard profile.policy.tcp.usesTor else { return "Check VPN profile…" }
+        return profile.policy.udp ? "Check both routes…" : "Check Tor route…"
+    }
     private var profile: ConnectionProfile { model.identity.profile }
     private var cities: [String] { profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
 
@@ -449,7 +453,7 @@ private struct Overview: View {
             detail("Kill switch", "Not tested") { model.destination = .inspector }
         }
         HStack {
-            Button(profile.policy.tcp.usesTor ? "Check Tor route…" : "Check VPN profile…") {
+            Button(checkTitle) {
                 checkingProfile = true
             }
             Button("View checks") { model.destination = .inspector }

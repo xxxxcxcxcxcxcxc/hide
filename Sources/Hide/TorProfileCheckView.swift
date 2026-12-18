@@ -5,12 +5,16 @@ import UniformTypeIdentifiers
 struct TorProfileCheckView: View {
     let identity: Identity
     @Environment(\.dismiss) private var dismiss
-    @State private var endpoint = ""
+    @State private var inputs = ProfileCheckInputs()
+    @State private var report: TorProfileCheck.Report?
     @State private var choosing = false
     @State private var engine: URL?
     @State private var request: UUID?
     @State private var message = ""
     private var chained: Bool { identity.profile.policy.tcp == .chained }
+
+    private var udp: Bool { identity.profile.policy.udp }
+    private var needsEngine: Bool { chained || udp }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -20,11 +24,14 @@ struct TorProfileCheckView: View {
                     .frame(width: 42, height: 42)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Check Tor route").font(.title2.bold())
+                    Text(udp ? "Check both routes" : "Check Tor route").font(.title2.bold())
                     Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(identity.profile.policy.tcp.rawValue).font(.headline).fixedSize()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(identity.profile.policy.tcp.rawValue).font(.headline)
+                    if udp { Text("UDP · VPN").font(.callout).foregroundStyle(.secondary) }
+                }.fixedSize()
             }
             Text(chained
                  ? "Tor connects through a saved VPN server. Up to three servers can be tried. There is no direct retry."
@@ -38,29 +45,38 @@ struct TorProfileCheckView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Divider()
-            Text("TCP · HTTPS").font(.callout.weight(.semibold))
-            TextField("HTTPS endpoint returning 204", text: $endpoint)
-                .textFieldStyle(.roundedBorder).disabled(request != nil)
-                .onChange(of: endpoint) { message = "" }
-            Text("This checks one HTTPS request through Tor. UDP and system routes stay unchanged. The session closes after the check.")
+            ProfileCheckFields(inputs: $inputs, udp: udp)
+                .disabled(request != nil)
+                .onChange(of: inputs) { report = nil; message = "" }
+            Text(udp
+                 ? "HTTPS uses Tor. UDP uses a separate VPN path. The two services may see different IPs. System routes stay unchanged."
+                 : "This checks one HTTPS request through Tor. UDP and system routes stay unchanged. The session closes after the check.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let report {
+                Divider()
+                LabeledContent("HTTPS 204 · Tor entry", value: report.entry).lineLimit(1)
+                if let server = report.udp {
+                    LabeledContent("UDP echo · VPN", value: server).lineLimit(1)
+                }
+            }
             if !message.isEmpty {
                 Text(message).font(.callout.weight(.medium)).lineLimit(4).truncationMode(.middle)
             }
             HStack {
                 if request != nil {
                     ProgressView().controlSize(.small)
-                    Text("Checking Tor route…").foregroundStyle(.secondary)
+                    Text("Checking routes…").foregroundStyle(.secondary)
                     Spacer()
                     Button("Cancel") { request = nil; message = "Cancelled" }
                 } else {
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(chained ? "Choose Mihomo and check…" : "Check Tor route") {
+                    Button(needsEngine ? "Choose Mihomo and check…" : "Check Tor route") {
                         message = ""
-                        if chained { choosing = true } else { request = UUID() }
+                        report = nil
+                        if needsEngine { choosing = true } else { request = UUID() }
                     }
-                    .buttonStyle(.borderedProminent).disabled(endpoint.isEmpty)
+                    .buttonStyle(.borderedProminent).disabled(!inputs.ready(udp: udp))
                 }
             }
         }
@@ -78,18 +94,20 @@ struct TorProfileCheckView: View {
             }
             do {
                 guard let tor = TorDirectRuntime.homebrewTor() else { throw TorRuntimeError.invalidBinary }
-                guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
                 let bridges = identity.profile.bridges == .off ? [] :
                     try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
-                let nodes = chained ? try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? [] : []
-                let resolver = chained ? try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) : nil
+                let nodes = needsEngine ? try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? [] : []
+                let resolver = needsEngine ? try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) : nil
                 try Task.checkCancellation()
                 let plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
-                let entry = try await plan.run(engine: binary, candidates: .init(nodes: nodes), resolver: resolver) { stage in
+                let result = try await plan.run(engine: binary, candidates: .init(nodes: nodes), resolver: resolver,
+                                                echo: inputs.echo, tunnel: identity.tunnelSettings) { stage in
                     if request == token && !Task.isCancelled { message = stage }
                 }
                 try Task.checkCancellation()
-                message = "HTTPS 204 through Tor · Entry via " + entry
+                report = result
+                message = ""
             } catch {
                 guard !Task.isCancelled, request == token else { return }
                 message = switch error {
@@ -97,6 +115,9 @@ struct TorProfileCheckView: View {
                 case TorConfigurationError.bridgesUnavailable: "Add a vanilla bridge in Bridges or change the bridge policy."
                 case TorConfigurationError.transportUnavailable: "This check supports vanilla bridges only."
                 case TorProfileCheck.Failure.missingVPN: "Import a VPN server in Servers first."
+                case TorProfileCheck.Failure.noUDP: "No eligible VPN server returned the UDP echo."
+                case TorProfileCheck.Failure.missingEcho: "Enter an IPv4 or IPv6 echo server and port."
+                case TorProfileCheck.Failure.torStopped: "Tor stopped during the check. Results discarded."
                 case TorProfileCheck.Failure.rejected: "The HTTPS endpoint did not return 204 through Tor."
                 case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
                 case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."

@@ -22,15 +22,17 @@ Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, sy
 
 ## Check a VPN profile
 
-For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endpoint that returns 204 and, when UDP is enabled, an IPv4 echo server you control. Choose the pinned Mihomo binary. Hide! checks up to three eligible servers per protocol and uses the first successful result for each. A failed required check stops preparation.
+For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endpoint that returns 204 and, when UDP is enabled, an IPv4 or IPv6 echo server you control. Choose the pinned Mihomo binary. Hide! checks up to three eligible servers per protocol and uses the first successful result for each. A failed required check stops preparation.
 
-The UDP profile check sends a synthetic IPv4 packet through the pinned Mihomo native packet engine on a private socket pair. It uses gVisor for this isolated exchange because System and Mixed require an assigned interface address. The selected profile stack is still checked separately for configuration syntax. Inspector retains the independent SOCKS echo check.
+The UDP profile check sends a synthetic IPv4 or IPv6 packet through the pinned Mihomo native packet engine on a private socket pair. It uses gVisor for this isolated exchange because System and Mixed require an assigned interface address. The selected profile stack is still checked separately for configuration syntax. Inspector retains the independent SOCKS echo check.
 
 The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo checks the same descriptor-based configuration used by the packet reader. PF checks rules for the current user. Neither check installs routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
 
 ## Check a Tor route
 
-With Homebrew Tor installed, select a Tor profile and open **Overview → Check Tor route**. Enter an HTTPS endpoint that returns 204. The direct mode contacts Tor over the current network. Tor over VPN requires the pinned Mihomo binary and tries up to three saved servers without a direct retry. Both modes send the destination hostname through a private Tor SOCKS socket. The processes stop after the check. This action leaves UDP and system routes unchanged.
+With Homebrew Tor installed, select a Tor profile and open **Overview → Check Tor route**. Enter an HTTPS endpoint that returns 204. The direct mode contacts Tor over the current network. Tor over VPN requires the pinned Mihomo binary and tries up to three saved servers without a direct retry. Both modes send the destination hostname through a private Tor SOCKS socket. The processes stop after the check. Tor-only profiles send no UDP probe.
+
+For Hybrid or a custom Tor profile with UDP enabled, open **Overview → Check both routes**. Enter the HTTPS endpoint and an IPv4 or IPv6 UDP echo service you control. After HTTPS returns 204 through Tor, Hide! keeps the Tor session open while checking up to three UDP-capable VPN servers in order. The UDP server can differ from the Tor entry VPN. Both checks must succeed and the Tor session must still be running. The report names the entry path and the UDP server. These checks do not change system routes.
 
 **Automatic** tries up to four saved vanilla bridges per entry path. **Manual** uses the saved vanilla list together. Both require suitable entries. **Off** lets Tor choose its normal entry. Local tests cover network-disabled Tor startup and shutdown and a separate synthetic HTTPS exchange through a private socket. Public Tor bootstrap and exit connectivity remain unverified.
 
@@ -79,7 +81,7 @@ The script builds and opens the local preview. Use `./scripts/run-preview.sh --p
 {"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}
 ```
 
-Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback and configure UDP for VLESS nodes. Inspector can check an HTTPS 204 response or one UDP echo through a selected server. For UDP, enter the IPv4 address and port of an echo server you control. A matching reply confirms only that exchange.
+Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback and configure UDP for VLESS nodes. Inspector can check an HTTPS 204 response or one UDP echo through a selected server. For UDP, enter the IPv4 or IPv6 address and port of an echo server you control. A matching reply confirms only that exchange.
 
 **Servers** can save one HTTPS subscription URL per identity in Keychain. To refresh it, choose an imported VPN server or Auto and the pinned Mihomo binary. Hide! downloads Mihomo YAML or plain/Base64 VLESS links through that server and shows the accepted and skipped counts before adding or replacing saved nodes. Only supported TLS or Reality VLESS options are accepted; other formats and options are skipped. Redirects are rejected, and the previous server list is retained if the download or validation fails. Scheduled refresh is not implemented.
 

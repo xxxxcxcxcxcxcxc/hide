@@ -5,18 +5,11 @@ import UniformTypeIdentifiers
 struct VPNProfileCheckView: View {
     let identity: Identity
     @Environment(\.dismiss) private var dismiss
-    @State private var endpoint = ""
-    @State private var host = ""
-    @State private var port = ""
+    @State private var inputs = ProfileCheckInputs()
     @State private var choosing = false
     @State private var engine: URL?
     @State private var report: VPNProfileCheck.Report?
     @State private var message = ""
-
-    private var echo: UDPEchoTarget? {
-        guard let port = UInt16(port) else { return nil }
-        return try? UDPEchoTarget(host: host, port: port)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -38,24 +31,9 @@ struct VPNProfileCheckView: View {
             }
             Text("Try up to three servers per protocol. Custom DNS uses a saved VPN with a numeric address. System protection stays off.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("TCP · HTTPS").font(.callout.weight(.semibold))
-                TextField("HTTPS endpoint returning 204", text: $endpoint)
-                if identity.profile.policy.udp {
-                    HStack {
-                        Text("UDP · gVisor echo").font(.callout.weight(.semibold))
-                        Spacer()
-                        Text("Use a server you control").font(.callout).foregroundStyle(.secondary)
-                    }.padding(.top, 4)
-                    HStack {
-                        TextField("IPv4 address", text: $host)
-                        TextField("Port", text: $port).frame(width: 85)
-                    }
-                }
-            }
-            .textFieldStyle(.roundedBorder)
-            .disabled(engine != nil)
-            .onChange(of: [endpoint, host, port]) { report = nil; message = "" }
+            ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
+                .disabled(engine != nil)
+                .onChange(of: inputs) { report = nil; message = "" }
             Divider()
             if let report {
                 Group {
@@ -84,7 +62,7 @@ struct VPNProfileCheckView: View {
                     Spacer()
                     Button("Choose Mihomo and check…") { choosing = true }
                         .buttonStyle(.borderedProminent)
-                        .disabled(endpoint.isEmpty || (identity.profile.policy.udp && echo == nil))
+                        .disabled(!inputs.ready(udp: identity.profile.policy.udp))
                 }
             }
         }
@@ -100,11 +78,11 @@ struct VPNProfileCheckView: View {
                 if !Task.isCancelled { self.engine = nil }
             }
             do {
-                guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
                 let nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
                 guard !nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
                 let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
-                let target = echo
+                let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
                     candidates: .init(nodes: nodes), resolver: dns, lookup: TransportRoute.lookup,
                     resolve: { name, resolver in
@@ -146,5 +124,45 @@ struct VPNProfileCheckView: View {
                 }
             }
         }
+    }
+}
+
+struct ProfileCheckInputs: Equatable {
+    var endpoint = ""
+    var host = ""
+    var port = ""
+
+    var echo: UDPEchoTarget? {
+        guard let port = UInt16(port) else { return nil }
+        return try? UDPEchoTarget(host: host, port: port)
+    }
+
+    func ready(udp: Bool) -> Bool {
+        guard let url = URL(string: endpoint), (try? VPNReachability.validate(url)) != nil else { return false }
+        return !udp || echo != nil
+    }
+}
+
+struct ProfileCheckFields: View {
+    @Binding var inputs: ProfileCheckInputs
+    let udp: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("TCP · HTTPS").font(.callout.weight(.semibold))
+            TextField("HTTPS endpoint returning 204", text: $inputs.endpoint)
+            if udp {
+                HStack {
+                    Text("UDP · gVisor echo").font(.callout.weight(.semibold))
+                    Spacer()
+                    Text("Use a server you control").font(.callout).foregroundStyle(.secondary)
+                }.padding(.top, 4)
+                HStack {
+                    TextField("IPv4 or IPv6 address", text: $inputs.host)
+                    TextField("Port", text: $inputs.port).frame(width: 85)
+                }
+            }
+        }
+        .textFieldStyle(.roundedBorder)
     }
 }

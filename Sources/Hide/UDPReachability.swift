@@ -4,19 +4,28 @@ import Foundation
 
 struct UDPEchoTarget {
     let host: String
-    let address: in_addr_t
+    let address: [UInt8]
+    var isIPv6: Bool { address.count == 16 }
+    var rule: String { isIPv6 ? "IP-CIDR6,\(host)/128" : "IP-CIDR,\(host)/32" }
     let port: UInt16
 
     init(host: String, port: UInt16) throws {
+        guard port > 0, !host.utf8.contains(0) else { throw UDPProbeError.invalidAddress }
         var ip = in_addr()
-        guard port > 0, !host.utf8.contains(0),
-            host.withCString({ inet_pton(AF_INET, $0, &ip) }) == 1,
-            (1...223).contains(UInt8(truncatingIfNeeded: UInt32(bigEndian: ip.s_addr) >> 24))
-        else {
-            throw UDPProbeError.invalidAddress
-        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET, host, &ip) == 1 {
+            let bytes = withUnsafeBytes(of: ip.s_addr) { Array($0) }
+            guard (1...223).contains(bytes[0]) else { throw UDPProbeError.invalidAddress }
+            address = bytes
+        } else if inet_pton(AF_INET6, host, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            // Global unicast or unique local. No interface-scoped or mapped destinations.
+            guard bytes[0] & 0xe0 == 0x20 || bytes[0] & 0xfe == 0xfc else {
+                throw UDPProbeError.invalidAddress
+            }
+            address = bytes
+        } else { throw UDPProbeError.invalidAddress }
         self.host = host
-        self.address = ip.s_addr
         self.port = port
     }
 }
@@ -31,7 +40,7 @@ enum UDPReachability {
         do {
             let result = try await probe(
                 proxy: localPort, username: runtime.username, password: runtime.password,
-                address: target.address, port: target.port)
+                target: target)
             try Task.checkCancellation()
             guard await runtime.isRunning else { throw UDPProbeError.failed }
             try await runtime.stop()
@@ -43,7 +52,7 @@ enum UDPReachability {
     }
 
     static func probe(
-        proxy: UInt16, username: String, password: String, address: in_addr_t, port: UInt16
+        proxy: UInt16, username: String, password: String, target: UDPEchoTarget
     ) async throws -> Bool {
         let tcp = socket(AF_INET, SOCK_STREAM, 0)
         let udp = socket(AF_INET, SOCK_DGRAM, 0)
@@ -142,10 +151,10 @@ enum UDPReachability {
         guard relayPort != 0 else { throw UDPProbeError.failed }
         try await connectTo(udp, in_addr_t(INADDR_LOOPBACK).bigEndian, relayPort)
         let nonce = Array(UUID().uuidString.utf8)
-        var ip = address
-        let ipBytes = withUnsafeBytes(of: &ip) { Array($0) }
-        let packet = [UInt8](
-            [0, 0, 0, 1] + ipBytes + [UInt8(port >> 8), UInt8(port & 255)] + nonce)
+        var packet: [UInt8] = [0, 0, 0, target.isIPv6 ? 4 : 1]
+        packet += target.address
+        packet += [UInt8(target.port >> 8), UInt8(truncatingIfNeeded: target.port)]
+        packet += nonce
         // Keep the association and nonce across retries. A second handshake
         // would test a different relay and discard late replies.
         let start = ContinuousClock.now
@@ -192,7 +201,7 @@ extension UDPReachability {
         guard fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0 else { throw UDPProbeError.failed }
         // A family prefix without an IP header cannot become network traffic.
         // Queue it before launch so only the engine can drain it.
-        var marker = UInt32(AF_INET).bigEndian
+        var marker = UInt32(target.isIPv6 ? AF_INET6 : AF_INET).bigEndian
         guard send(pair[0], &marker, 4, 0) == 4 else { throw UDPProbeError.failed }
         let worker = try NativePacketEngine(binary: engine, profile: profile, packetSocket: pair[1])
         let passed: Bool
@@ -252,18 +261,33 @@ private struct EchoPacket {
         let payload = withUnsafeBytes(of: UUID().uuid) { Array($0) }
         let source = UInt16.random(in: 49152...65535)
         let port = target.port
-        let ip = withUnsafeBytes(of: target.address) { Array($0) }
-        // utun prefix, IPv4 with no options, UDP with optional checksum omitted.
-        var bytes: [UInt8] = [0,0,0,UInt8(AF_INET), 0x45,0,0,44, 0,0,0,0, 64,17,0,0, 198,18,0,2]
-        bytes += ip
+        var udp: [UInt8] = [UInt8(source >> 8), UInt8(truncatingIfNeeded: source),
+                            UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,24,0,0]
+        udp += payload
+        if target.isIPv6 {
+            let local: [UInt8] = [0xfd,0x7d,0x25,0xca,0x35,0x10,0,0x90,0,0,0,0,0,0,0,2]
+            let addresses = local + target.address
+            let pseudo: [UInt8] = addresses + [0,0,0,24,0,0,0,17]
+            let sum = Self.checksum(pseudo + udp)
+            udp.replaceSubrange(6..<8, with: sum == [0,0] ? [255,255] : sum)
+            var bytes: [UInt8] = [0,0,0,UInt8(AF_INET6), 0x60,0,0,0, 0,24,17,64]
+            bytes += addresses
+            frame = bytes + udp
+        } else {
+            var header: [UInt8] = [0x45,0,0,44, 0,0,0,0, 64,17,0,0, 198,18,0,2]
+            header += target.address
+            header.replaceSubrange(10..<12, with: Self.checksum(header))
+            frame = [0,0,0,UInt8(AF_INET)] + header + udp
+        }
+    }
+
+    private static func checksum(_ data: [UInt8]) -> [UInt8] {
         var sum = 0
-        for i in stride(from: 4, to: 24, by: 2) { sum += Int(bytes[i]) * 256 + Int(bytes[i+1]) }
+        for i in stride(from: 0, to: data.count, by: 2) {
+            sum += Int(data[i]) * 256 + Int(data[i+1])
+        }
         while sum > 65535 { sum = (sum & 65535) + (sum >> 16) }
-        bytes[14] = UInt8(truncatingIfNeeded: ~sum >> 8)
-        bytes[15] = UInt8(truncatingIfNeeded: ~sum)
-        bytes += [UInt8(source >> 8), UInt8(truncatingIfNeeded: source),
-                  UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,24,0,0]
-        frame = bytes + payload
+        return [UInt8(truncatingIfNeeded: ~sum >> 8), UInt8(truncatingIfNeeded: ~sum)]
     }
 
     func send(to fd: Int32) throws {
@@ -273,10 +297,22 @@ private struct EchoPacket {
     }
 
     func matches(_ response: [UInt8]) -> Bool {
-        response.count == frame.count && response[..<5] == frame[..<5] &&
-        response[6...7] == frame[6...7] && response[13] == 17 &&
-        response[16..<20] == frame[20..<24] && response[20..<24] == frame[16..<20] &&
-        response[24..<26] == frame[26..<28] && response[26..<28] == frame[24..<26] &&
-        response[28..<30] == frame[28..<30] && response[32...] == frame[32...]
+        guard response.count == frame.count, response[..<4] == frame[..<4] else { return false }
+        let ipv6 = frame[3] == UInt8(AF_INET6)
+        let offset = ipv6 ? 44 : 24
+        if ipv6 {
+            guard response[4] >> 4 == 6, response[8...10] == frame[8...10],
+                  response[12..<28] == frame[28..<44], response[28..<44] == frame[12..<28],
+                  response[50] != 0 || response[51] != 0 else { return false }
+            let pseudo: [UInt8] = Array(response[12..<44]) + [0,0,0,24,0,0,0,17]
+            guard Self.checksum(pseudo + response[offset...]) == [0,0] else { return false }
+        } else {
+            guard response[4] == 0x45, response[6...7] == frame[6...7], response[13] == 17,
+                  response[16..<20] == frame[20..<24], response[20..<24] == frame[16..<20] else { return false }
+        }
+        return response[offset..<(offset+2)] == frame[(offset+2)..<(offset+4)] &&
+            response[(offset+2)..<(offset+4)] == frame[offset..<(offset+2)] &&
+            response[(offset+4)..<(offset+6)] == frame[(offset+4)..<(offset+6)] &&
+            response[(offset+8)...] == frame[(offset+8)...]
     }
 }

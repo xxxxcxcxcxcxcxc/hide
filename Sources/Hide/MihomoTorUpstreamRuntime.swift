@@ -58,7 +58,7 @@ actor MihomoTorUpstreamRuntime {
             "log-level": "silent",
             "proxies": [proxy],
             "rules": udpProbe.map { target in
-                ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(IP-CIDR,\(target.host)/32,no-resolve)),\(name)",
+                ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(\(target.rule),no-resolve)),\(name)",
                  "MATCH,REJECT"]
             } ?? ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
         ], options: [.sortedKeys, .withoutEscapingSlashes])
