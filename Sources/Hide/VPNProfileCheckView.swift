@@ -1,0 +1,136 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct VPNProfileCheckView: View {
+    let identity: Identity
+    @Environment(\.dismiss) private var dismiss
+    @State private var endpoint = ""
+    @State private var host = ""
+    @State private var port = ""
+    @State private var choosing = false
+    @State private var engine: URL?
+    @State private var report: VPNProfileCheck.Report?
+    @State private var message = ""
+
+    private var echo: UDPEchoTarget? {
+        guard let port = UInt16(port) else { return nil }
+        return try? UDPEchoTarget(host: host, port: port)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "network")
+                    .font(.system(size: 22)).foregroundStyle(.tint)
+                    .frame(width: 42, height: 42)
+                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Check VPN profile").font(.title2.bold())
+                    Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(identity.tunnelSettings.stack.rawValue).font(.headline)
+                    Text("MTU \(String(identity.tunnelSettings.mtu.rawValue))")
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }.fixedSize()
+            }
+            Text("Try up to three saved servers per protocol on your current network, then check TUN and firewall syntax. Protection stays off.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("TCP · HTTPS").font(.callout.weight(.semibold))
+                TextField("HTTPS endpoint returning 204", text: $endpoint)
+                if identity.profile.policy.udp {
+                    HStack {
+                        Text("UDP · Echo").font(.callout.weight(.semibold))
+                        Spacer()
+                        Text("Use a server you control").font(.callout).foregroundStyle(.secondary)
+                    }.padding(.top, 4)
+                    HStack {
+                        TextField("IPv4 address", text: $host)
+                        TextField("Port", text: $port).frame(width: 85)
+                    }
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .disabled(engine != nil)
+            .onChange(of: [endpoint, host, port]) { report = nil; message = "" }
+            Divider()
+            if let report {
+                Group {
+                    LabeledContent("HTTPS 204", value: report.tcp)
+                    LabeledContent(report.udp == nil ? "UDP policy" : "UDP echo",
+                                   value: report.udp ?? "Block · no probe sent")
+                    LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
+                }.lineLimit(1)
+                Text("Mihomo accepted the configuration. " + report.filter.rawValue)
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if !message.isEmpty {
+                Text(message).font(.callout).lineLimit(3).truncationMode(.middle)
+            }
+            HStack {
+                if engine != nil {
+                    ProgressView().controlSize(.small)
+                    Spacer()
+                    Button("Cancel") { engine = nil; message = "Cancelled" }
+                } else {
+                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Choose Mihomo and check…") { choosing = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(endpoint.isEmpty || (identity.profile.policy.udp && echo == nil))
+                }
+            }
+        }
+        .padding(24).frame(width: 460)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) {
+            if case .success(let url) = $0 { report = nil; engine = url }
+        }
+        .task(id: engine) {
+            guard let engine else { return }
+            let accessed = engine.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { engine.stopAccessingSecurityScopedResource() }
+                if !Task.isCancelled { self.engine = nil }
+            }
+            do {
+                guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                let nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+                guard !nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
+                let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let target = echo
+                let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
+                    candidates: .init(nodes: nodes), resolver: dns) { transport, node in
+                    try Task.checkCancellation()
+                    switch transport {
+                    case .tcp:
+                        message = "Checking HTTPS through " + node.name
+                        return try await VPNReachability.verifyTCP(node: node, engine: engine,
+                            port: LocalListenerPort.reserve(), endpoint: url)
+                    case .udp:
+                        message = "Checking UDP through " + node.name
+                        guard let target else { throw VPNProfileCheck.Failure.noUDP }
+                        return try await UDPReachability.verify(node: node, engine: engine, target: target)
+                    }
+                }
+                message = "Checking TUN and firewall syntax…"
+                let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings)
+                try Task.checkCancellation()
+                report = result
+                message = ""
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = switch error {
+                case VPNProfileCheck.Failure.noTCP: "No server returned HTTPS 204."
+                case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP echo."
+                case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."
+                case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
+                case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."
+                case is VaultError: "Unable to read this identity from Keychain."
+                default: "The profile check failed. System routing is unchanged."
+                }
+            }
+        }
+    }
+}

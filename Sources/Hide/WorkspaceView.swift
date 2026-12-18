@@ -383,6 +383,7 @@ private extension View {
 private struct Overview: View {
     @Bindable var model: Workspace
     @State private var compactRoute = false
+    @State private var checkingProfile = false
     private var profile: ConnectionProfile { model.identity.profile }
     private var cities: [String] { profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
 
@@ -447,9 +448,18 @@ private struct Overview: View {
             }
             detail("Kill switch", "Not tested") { model.destination = .inspector }
         }
-        Button("View checks") { model.destination = .inspector }
-            .buttonStyle(.link)
-            .foregroundStyle(model.preferences.appearance.accent)
+        HStack {
+            if profile.policy.tcp == .vpn {
+                Button("Check VPN profile…") { checkingProfile = true }
+            }
+            Button("View checks") { model.destination = .inspector }
+                .buttonStyle(.link)
+                .foregroundStyle(model.preferences.appearance.accent)
+        }
+        .sheet(isPresented: $checkingProfile) {
+            VPNProfileCheckView(identity: model.identity).id(model.identity.id)
+        }
+        .onChange(of: model.identity) { checkingProfile = false }
     }
 
     private var identityMenu: some View {
