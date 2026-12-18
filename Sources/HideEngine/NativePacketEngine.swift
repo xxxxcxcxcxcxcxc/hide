@@ -7,7 +7,7 @@ package final class NativePacketEngine {
     private let directory: URL
     private var pid: pid_t = 0
 
-    package init(binary: URL, profile: Data, packetSocket: Int32) throws {
+    package init(binary: URL, profile: Data, packetSocket: Int32, labDiagnostics: Bool = false) throws {
         var type: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         guard geteuid() != 0, packetSocket >= 3,
@@ -26,7 +26,7 @@ package final class NativePacketEngine {
         tun["sendmsgx"] = false
         tun.removeValue(forKey: "route-address")
         config["tun"] = tun
-        config["log-level"] = "silent"
+        config["log-level"] = labDiagnostics ? "info" : "silent"
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -35,14 +35,14 @@ package final class NativePacketEngine {
             let file = directory.appendingPathComponent("config.json")
             try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: file)
             try Task.checkCancellation()
-            pid = try Self.spawn(core: core, file: file, socket: packetSocket)
+            pid = try Self.spawn(core: core, file: file, socket: packetSocket, diagnostics: labDiagnostics)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
     }
 
-    private static func spawn(core: URL, file: URL, socket: Int32) throws -> pid_t {
+    private static func spawn(core: URL, file: URL, socket: Int32, diagnostics: Bool) throws -> pid_t {
         func check(_ code: Int32) throws {
             if code != 0 { throw MihomoPreflightError.configurationRejected }
         }
@@ -54,18 +54,24 @@ package final class NativePacketEngine {
         defer { posix_spawnattr_destroy(&attributes) }
         try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)))
         for fd in 0...2 {
+            if diagnostics && fd == 1 {
+                try check(posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO))
+                continue
+            }
             try check(posix_spawn_file_actions_addopen(&actions, Int32(fd), "/dev/null", O_RDWR, 0))
         }
         try check(posix_spawn_file_actions_adddup2(&actions, socket, 3))
         let home = file.deletingLastPathComponent().path
         let args = [core.path, "-d", home, "-f", file.path].map { strdup($0) }
-        let env = ["PATH=/usr/bin:/bin", "HOME=" + home].map { strdup($0) }
+        let env = (["PATH=/usr/bin:/bin", "HOME=" + home] + (diagnostics ? ["SKIP_SYSTEM_IPV6_CHECK=1"] : [])).map { strdup($0) }
         defer { (args + env).forEach { free($0) } }
         guard !args.contains(nil), !env.contains(nil) else { throw MihomoPreflightError.configurationRejected }
         var child: pid_t = 0
         try check(posix_spawn(&child, core.path, &actions, &attributes, args + [nil], env + [nil]))
         return child
     }
+
+    package var processIdentifier: pid_t { pid }
 
     package var running: Bool {
         guard pid > 0 else { return false }

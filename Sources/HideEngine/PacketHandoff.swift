@@ -6,11 +6,12 @@ package enum PacketHandoff {
     package enum Failure: Error { case invalidChannel, invalidPacketSocket, timeout, senderFailed }
 
     /// The installed helper creates a new interface only. It never accepts a
-    /// profile, interface name, executable path or network configuration.
-    package static func sendNewTunnel() throws {
+    /// profile, interface name or executable path.
+    package static func sendNewTunnel(configure: (Int32) throws -> Void = { _ in }) throws {
         let fd = hide_open_utun(STDIN_FILENO)
         guard fd >= 0 else { throw Failure.invalidChannel }
         defer { close(fd) }
+        try configure(hide_utun_index(fd))
         guard hide_send_packet_fd(STDIN_FILENO, fd) == 0 else { throw Failure.senderFailed }
     }
 
@@ -43,7 +44,7 @@ package enum PacketHandoff {
     }
 
     /// Use the installed helper only after the external launcher authorizes it.
-    package static func request(fixtureWorker: URL? = nil) throws -> FileHandle {
+    package static func request(fixtureWorker: URL? = nil, labTargets: [String]? = nil) throws -> FileHandle {
         var pair: [Int32] = [-1, -1]
         guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
             throw Failure.invalidChannel
@@ -54,7 +55,8 @@ package enum PacketHandoff {
         let process = Process()
         process.executableURL = fixtureWorker ?? URL(fileURLWithPath: "/usr/bin/sudo")
         process.arguments = fixtureWorker == nil
-            ? ["-n", "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker", "--lend-utun"]
+            ? ["-n", "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker"]
+                + (labTargets.map { ["--lend-lab"] + $0 } ?? ["--lend-utun"])
             : ["--lend-fixture"]
         process.standardInput = sender
         process.standardOutput = FileHandle.nullDevice

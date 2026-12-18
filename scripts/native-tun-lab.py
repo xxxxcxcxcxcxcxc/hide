@@ -23,7 +23,7 @@ TARGET_CHOICES = [
 ]
 REPLY = b"Hide native TUN fixture"
 SUDO = "/usr/bin/sudo"
-TUN_WORKER = "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker"
+TUN_WORKER = ROOT / ".build/debug/HideTUNWorker"
 CURL = "/usr/bin/curl"
 APPLICATION_PORT = 48406
 CONTROL_PORT = 48407
@@ -37,7 +37,8 @@ def config(port, python_path, targets, interface_only=False):
     if not Path(python_path).is_absolute() or re.search(r"[,()\x00-\x1f\x7f]", python_path):
         raise ValueError("The fixture requires an absolute Python path without rule delimiters.")
     tun = {
-        "enable": True, "stack": "gvisor", "auto-route": not interface_only,
+        "enable": True, "stack": "gvisor", "auto-route": False,
+        "file-descriptor": 3, "recvmsgx": False, "sendmsgx": False,
         "auto-detect-interface": False, "dns-mode": "disabled", "mtu": 1380,
         "inet6-address": [LAB_ADDRESSES["inet6"] + "/126"],
     }
@@ -50,10 +51,7 @@ def config(port, python_path, targets, interface_only=False):
     if interface_only:
         return value
 
-    # sing-tun adds broad fallback ranges if an enabled family's route list is absent.
     routes = worker_targets([address for _, _, address in targets])
-    tun["route-address"] = [f"{address}/{32 if family == socket.AF_INET else 128}"
-                            for _, family, address in routes]
     target_rules = ",".join(
         f"(IP-CIDR{'6' if family == socket.AF_INET6 else ''},{address}/{128 if family == socket.AF_INET6 else 32})"
         for _, family, address in routes
@@ -206,7 +204,17 @@ def confirmed_interface(routes, owned_interfaces):
     return None
 
 
-def wait_for_tunnel(process, previous, defaults, targets, interface_only):
+def wait_for_reader(process, log):
+    deadline = time.monotonic() + 8
+    while process.poll() is None and time.monotonic() < deadline:
+        ready = re.search(r"^Hide packet reader ready ([1-9][0-9]*)$", log_evidence(log), re.MULTILINE)
+        if ready:
+            return socket.if_indextoname(int(ready[1]))
+        time.sleep(0.05)
+    raise RuntimeError("The unprivileged packet reader did not confirm the interface.")
+
+
+def wait_for_tunnel(process, previous, defaults, targets, interface_only, reader):
     deadline = time.monotonic() + 6
     routes = [{} for _ in targets]
     added = set()
@@ -220,9 +228,9 @@ def wait_for_tunnel(process, previous, defaults, targets, interface_only):
             if change:
                 raise RuntimeError(change)
         added = interfaces() - previous
-        owned = lab_interfaces(added, required)
+        owned = lab_interfaces(added, required) & {reader}
         if interface_only:
-            ipv4_owned = lab_interfaces(added, ("inet",))
+            ipv4_owned = lab_interfaces(added, ("inet",)) & {reader}
             if len(owned) == 1:
                 return next(iter(owned))
         else:
@@ -338,7 +346,7 @@ def check_unlisted_process(log, target, interface):
     print(f"{family.name} TCP from an unlisted process: Mihomo rejected the connection.", flush=True)
 
 
-def run_live(probe_family, interface_only, skip_ipv6_check=False):
+def run_live(probe_family, interface_only):
     if os.geteuid() == 0:
         raise RuntimeError("Run the launcher as your normal user.")
     auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
@@ -365,18 +373,17 @@ def run_live(probe_family, interface_only, skip_ipv6_check=False):
         print("A pre-existing tunnel already serves a default route: " + ", ".join(existing_tunnels), flush=True)
 
     with tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
-        command = [SUDO, "-n", TUN_WORKER]
+        command = [TUN_WORKER, "--run-lab", ENGINE]
         if interface_only:
             command.append("--interface-only")
         else:
             command.extend(["--scoped", str(relay.server_address[1]),
                             *(address for _, _, address in targets), executable_path()])
-        if skip_ipv6_check:
-            command.append("--skip-system-ipv6-check")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         problems = []
         try:
-            interface = wait_for_tunnel(process, previous, defaults, probes, interface_only)
+            reader = wait_for_reader(process, log)
+            interface = wait_for_tunnel(process, previous, defaults, probes, interface_only, reader)
             print(f"Verified the lab interface {interface}.", flush=True)
             if interface_only:
                 ipv6_status = "present" if lab_interfaces({interface}) else "not assigned"
@@ -402,7 +409,7 @@ def run_live(probe_family, interface_only, skip_ipv6_check=False):
                 except subprocess.TimeoutExpired:
                     stop(process)
                 if process.returncode:
-                    problems.append(f"The privileged worker exited with status {process.returncode}.")
+                    problems.append(f"The packet worker exited with status {process.returncode}.")
                 for _ in range(10):
                     changes = cleanup_changes(
                         defaults, addresses, dns, targets, system_routes(),
@@ -446,8 +453,6 @@ def main():
     mode.add_argument("--check", action="store_true", help="Validate the config without changing routes.")
     mode.add_argument("--run", action="store_true", help="Run the time-limited, privileged two-address lab.")
     parser.add_argument("--interface-only", action="store_true", help="Create the test interface without installing routes.")
-    parser.add_argument("--skip-system-ipv6-check", action="store_true",
-                        help="Ask Mihomo to configure IPv6 even without a system IPv6 default route.")
     parser.add_argument("--probe-family", choices=("both", "ipv4", "ipv6"), default="both",
                         help="Check traffic for both families or only the selected family.")
     parser.add_argument("--engine", type=Path, default=ENGINE)
@@ -456,7 +461,7 @@ def main():
         if args.engine != ENGINE:
             parser.error("The installed worker only accepts its pinned engine.")
         probe_family = {"both": "both", "ipv4": "inet", "ipv6": "inet6"}[args.probe_family]
-        run_live(probe_family, args.interface_only, args.skip_system_ipv6_check)
+        run_live(probe_family, args.interface_only)
     else:
         targets, _ = select_targets(interface_only=args.interface_only)
         with tempfile.TemporaryDirectory(prefix="hide-tun-config-") as directory:

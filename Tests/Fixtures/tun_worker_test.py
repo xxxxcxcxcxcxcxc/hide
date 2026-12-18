@@ -18,7 +18,8 @@ ENGINE = ROOT / ".build/mihomo-check/mihomo"
 @unittest.skipIf(os.geteuid() == 0, "Run as a normal user")
 class WorkerTests(unittest.TestCase):
     def test_refuses_untrusted_inputs(self):
-        for args in (["--offline", "/usr/bin/true"], ["--interface-only"], ["--lend-utun"], ["--lend-fixture"],
+        for args in (["--offline", "/usr/bin/true"], ["--interface-only"], ["--lend-utun"], ["--lend-lab"],
+                     ["--lend-lab", "0.0.0.0/0", "::/0"], ["--lend-fixture"],
                      ["--offline", ENGINE, "--config", "/dev/null"]):
             with self.subTest(args=args):
                 with subprocess.Popen([WORKER, *args], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
@@ -83,8 +84,12 @@ class WorkerTests(unittest.TestCase):
             pid = int(pid)
             command = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "command="], text=True)
             directory = Path(command.split()[0]).parent
-            self.assertTrue(directory.name.startswith("hide-worker-"))
+            self.assertTrue(directory.name.startswith("Hide-Packets-"))
             self.assertTrue((directory / "config.json").is_file())
+            tun = json.loads((directory / "config.json").read_text())["tun"]
+            self.assertTrue(tun["enable"])
+            self.assertEqual(tun["file-descriptor"], 3)
+            self.assertFalse(tun["auto-route"])
             worker.kill()
             self.assertEqual(worker.wait(timeout=5), -9)
             # Keep our original input pipe open so only the worker's death

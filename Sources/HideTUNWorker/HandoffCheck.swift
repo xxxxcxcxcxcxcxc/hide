@@ -27,15 +27,7 @@ func checkHandoff(binary: URL, offline: Bool) async throws {
     let engine = try NativePacketEngine(binary: binary,
         profile: JSONSerialization.data(withJSONObject: settings), packetSocket: fd)
     do {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while true {
-            let current = fcntl(fd, F_GETFL)
-            guard current >= 0, engine.running, ContinuousClock.now < deadline else {
-                throw WorkerFailure.engineExited
-            }
-            if current & O_NONBLOCK != 0 { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitForReader(engine, fd: fd)
         try socket.close()
         try await Task.sleep(for: .milliseconds(200))
         guard engine.running, offline || interfaceExists(index) else { throw WorkerFailure.engineExited }
@@ -58,4 +50,16 @@ func checkHandoff(binary: URL, offline: Bool) async throws {
 private func interfaceExists(_ index: Int32) -> Bool {
     var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
     return if_indextoname(UInt32(index), &name) != nil
+}
+
+func waitForReader(_ engine: NativePacketEngine, fd: Int32) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while true {
+        let current = fcntl(fd, F_GETFL)
+        guard current >= 0, engine.running, ContinuousClock.now < deadline else {
+            throw WorkerFailure.engineExited
+        }
+        if current & O_NONBLOCK != 0 { break }
+        try await Task.sleep(for: .milliseconds(20))
+    }
 }

@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 cd "${0:A:h:h}"
-lab_args=(--run --skip-system-ipv6-check)
+lab_args=(--run)
 if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped || $1 == --handoff ]]; then
     if [[ $1 == --interface-only ]]; then
         lab_args+=(--interface-only)
@@ -23,7 +23,7 @@ lab=/Library/PrivilegedHelperTools/org.hideclient.lab
 /usr/bin/sudo -v
 /usr/bin/sudo -n /bin/mkdir -m 700 "$lab"
 cleanup() {
-    /usr/bin/sudo -n /bin/rm -f "$lab/HideTUNWorker" "$lab/mihomo" &&
+    /usr/bin/sudo -n /bin/rm -f "$lab/HideTUNWorker" &&
         /usr/bin/sudo -n /bin/rmdir "$lab" || {
             print -u2 "Temporary worker cleanup failed. Inspect $lab."
             exit 1
@@ -33,5 +33,4 @@ trap cleanup EXIT
 /usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 700 .build/debug/HideTUNWorker "$lab/HideTUNWorker"
 .build/debug/HideTUNWorker --verify-handoff .build/mihomo-check/mihomo
 [[ $1 != --handoff ]] || exit 0
-/usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 600 .build/mihomo-check/mihomo "$lab/mihomo"
 /usr/bin/python3 -B scripts/native-tun-lab.py "${lab_args[@]}"

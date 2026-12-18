@@ -34,7 +34,7 @@ On macOS 27.2.1, the unprivileged loopback check observed `process not found` an
 
 ## Run the two-address administrator lab
 
-Use a local Mac or VM with a recovery path. The lab uses the pinned [Mihomo v1.19.35 Apple Silicon binary](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) at `.build/mihomo-check/mihomo`. Pass `--engine /absolute/path/to/mihomo` if stored elsewhere. The privileged worker checks the binary digest, copies it to a private temporary directory and generates a fixed test configuration there.
+Use a local Mac or VM with a recovery path. The lab uses the pinned [Mihomo v1.19.35 Apple Silicon binary](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) at `.build/mihomo-check/mihomo`. Only the syntax check accepts a different engine path. The unprivileged worker checks the binary digest, copies it to a private temporary directory and generates a fixed test configuration there.
 
 Start with the unprivileged configuration check:
 
@@ -54,16 +54,16 @@ If the Mac already routes its default traffic through another `utun`, the lab re
 
 ## Diagnose interface setup separately
 
-Use the interface-only mode if the combined test cannot find the correct route. In this mode Mihomo creates the temporary interface and assigns only its lab addresses. The configuration disables automatic routing, interface detection and DNS, and the launcher sends no packets. It verifies the new interface’s lab IPv4 address and reports whether Mihomo also assigned the lab IPv6 address. Mihomo v1.19.35 derives its TUN IPv4 address from `dns.fake-ip-range` even with DNS disabled, and can clear the TUN IPv6 address when IPv6 verification fails.
+Use the interface-only mode if the combined test cannot find the correct route. The temporary privileged helper assigns fixed lab addresses to a new interface without adding test host routes. It passes the descriptor to the unprivileged worker. The launcher waits for the packet reader to report the same kernel interface index before checking addresses. It sends no traffic probes in this mode.
 
 ```sh
 ./scripts/check-tun-worker.sh --offline
 ./scripts/check-tun-worker.sh --interface-only
 ```
 
-Run either command as a normal user. The offline check builds the Swift worker, validates the fixed interface configuration with the pinned engine and tests child shutdown with TUN disabled. The second command repeats these checks, requests administrator authorization and creates a temporary root-only directory under `/Library/PrivilegedHelperTools/org.hideclient.lab`. It refuses an existing directory and removes its own files on normal exit.
+Run either command as a normal user. The offline check builds the Swift worker, validates the fixed interface configuration with the pinned engine and tests child shutdown with a local datagram socket in place of utun. The second command repeats these checks, requests administrator authorization and creates a temporary root-only directory under `/Library/PrivilegedHelperTools/org.hideclient.lab`. It refuses an existing directory and removes its own files on normal exit.
 
-The interface worker accepts a fixed command with an optional IPv6 check override. The launcher enables that override for hosts without an IPv6 default route. The worker verifies the installed engine digest before running its private copy. It stops the engine on pipe closure, a termination signal or a 35-second deadline. A separate engine owner watches a private pipe held by the outer worker. If the outer worker dies, the owner stops Mihomo and removes its staging directory. The offline test kills the outer worker while keeping the client pipe open and checks both outcomes. Killing the engine owner itself or the whole process group can still interrupt cleanup. Neither mode has a PF guard. In scoped mode the Swift worker validates the reserved addresses, checks for conflicting host routes and builds the engine configuration. Python only runs as the normal user.
+Only the helper is installed in the temporary directory. The helper accepts no engine path, profile, relay port, process path or interface name. For scoped tests it checks a fixed allowlist of documentation addresses and rejects existing host routes. It derives the new utun name from the kernel, assigns the lab addresses and adds only two host routes. The packet engine runs as the normal user with automatic routes disabled. The unprivileged worker supervises it. It stops the engine on pipe closure, a termination signal or a 35-second deadline. A separate engine owner watches a private pipe held by the outer worker. If the outer worker dies, the owner stops Mihomo and removes its staging directory. The offline test kills the outer worker while keeping the client pipe open and checks both outcomes. Killing the engine owner itself or the whole process group can still interrupt cleanup. Neither mode has a PF guard. Live handoff, host route removal on last descriptor close and process attribution remain unverified.
 
 If interface setup succeeds, use `--scoped --probe-family ipv4` or `--scoped --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
 

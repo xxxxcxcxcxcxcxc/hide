@@ -5,7 +5,7 @@ import runpy
 import socket
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 lab = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/native-tun-lab.py"))
 choose = lab["select_targets"]
@@ -13,6 +13,18 @@ worker_targets = lab["worker_targets"]
 
 
 class NativeTunTargets(unittest.TestCase):
+    def test_reader_requires_kernel_index_before_probes(self):
+        reader = lab["wait_for_reader"]
+        process = Mock()
+        process.poll.side_effect = [None, None, 1]
+        with patch.dict(reader.__globals__, {"log_evidence": lambda _: "Hide packet reader ready 17\n"}), \
+                patch("socket.if_indextoname", return_value="utun9") as lookup:
+            self.assertEqual(reader(process, None), "utun9")
+            lookup.assert_called_once_with(17)
+        with patch.dict(reader.__globals__, {"log_evidence": lambda _: "Hide packet reader ready 0\n"}):
+            with self.assertRaises(RuntimeError):
+                reader(process, None)
+
     def test_live_launcher_refuses_root(self):
         with patch("os.geteuid", return_value=0), patch("subprocess.run") as run:
             with self.assertRaisesRegex(RuntimeError, "normal user"):
@@ -31,7 +43,11 @@ class NativeTunTargets(unittest.TestCase):
         self.assertEqual(worker_targets(addresses), targets)
         self.assertEqual([entry["destination"] for entry in baselines], ["default", "default"])
         config = lab["config"](18080, "/usr/bin/python3", targets)
-        self.assertEqual(config["tun"]["route-address"], ["192.0.2.23/32", "2001:db8:23::23/128"])
+        self.assertNotIn("route-address", config["tun"])
+        self.assertFalse(config["tun"]["auto-route"])
+        self.assertEqual(config["tun"]["file-descriptor"], 3)
+        self.assertIn("192.0.2.23/32", config["rules"][0])
+        self.assertIn("2001:db8:23::23/128", config["rules"][0])
 
     def test_lab_refuses_to_replace_all_occupied_candidates(self):
         with self.assertRaisesRegex(RuntimeError, "No unused AF_INET test address"):

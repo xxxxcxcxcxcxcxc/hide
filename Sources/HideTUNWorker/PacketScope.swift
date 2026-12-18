@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 
 /// Only documentation addresses and a loopback relay are valid in the packet lab.
 struct PacketScope {
@@ -10,25 +11,19 @@ struct PacketScope {
     init(_ args: [String]) throws {
         guard args.count == 5, args[0] == "--scoped",
               let port = UInt16(args[1]), port >= 1024,
-              ["192.0.2.14", "192.0.2.23", "198.51.100.87", "203.0.113.42"].contains(args[2]),
-              ["2001:db8:14::14", "2001:db8:23::23", "2001:db8:87::87"].contains(args[3]),
               args[4].hasPrefix("/"), args[4].utf8.count <= 1024,
               args[4].utf8.allSatisfy({ (32...126).contains($0) }),
               args[4].rangeOfCharacter(from: CharacterSet(charactersIn: ",()\\")) == nil else {
             throw WorkerFailure.invalidRequest
         }
+        try LabInterface.validate(Array(args[2...3]))
         self.port = port
         v4 = args[2]
         v6 = args[3]
         executable = args[4]
     }
 
-    func apply(to settings: inout [String: Any]) throws {
-        guard var tun = settings["tun"] as? [String: Any] else { throw WorkerFailure.invalidRequest }
-        // Never omit an enabled family. An empty list can generate broad routes.
-        tun["auto-route"] = true
-        tun["route-address"] = ["\(v4)/32", "\(v6)/128"]
-        settings["tun"] = tun
+    func apply(to settings: inout [String: Any]) {
         settings["find-process-mode"] = "always"
         settings["log-level"] = "info"
         settings["proxies"] = [[
@@ -43,29 +38,84 @@ struct PacketScope {
             "MATCH,REJECT"
         ]
     }
+}
 
-    func checkRoutes() throws {
-        for (family, address) in [("-inet", v4), ("-inet6", v6)] {
-            let route = Process()
-            route.executableURL = URL(fileURLWithPath: "/sbin/route")
-            route.arguments = ["-n", "get", family, address]
-            route.environment = ["LC_ALL": "C"]
-            let pipe = Pipe()
-            route.standardOutput = pipe
-            route.standardError = pipe
-            route.standardInput = FileHandle.nullDevice
-            try route.run()
-            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-            while route.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
-            if route.isRunning {
-                route.terminate()
+enum LabInterface {
+    static func validate(_ targets: [String]) throws {
+        guard targets.count == 2,
+              ["192.0.2.14", "192.0.2.23", "198.51.100.87", "203.0.113.42"].contains(targets[0]),
+              ["2001:db8:14::14", "2001:db8:23::23", "2001:db8:87::87"].contains(targets[1]) else {
+            throw WorkerFailure.invalidRequest
+        }
+    }
+
+    static func lend(_ targets: [String]) throws {
+        if !targets.isEmpty { try validate(targets) }
+        try PacketHandoff.sendNewTunnel { index in
+            var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+            guard index > 0, let pointer = if_indextoname(UInt32(index), &buffer) else {
                 throw WorkerFailure.invalidRequest
             }
-            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            if route.terminationStatus != 0 && output.contains("not in table") { continue }
+            let name = String(cString: pointer)
+            guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
+                throw WorkerFailure.invalidRequest
+            }
+            let existing = try run("/sbin/ifconfig", ["-a"])
+            let words = existing.split(whereSeparator: { $0.isWhitespace })
+            guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
+                throw WorkerFailure.invalidRequest
+            }
+            if !targets.isEmpty { try checkRoutes(targets[0], targets[1]) }
+            try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
+                                       "netmask", "255.255.255.252", "mtu", "1380", "up"])
+            try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
+            for (family, address) in zip(["-inet", "-inet6"], targets) {
+                try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
+            }
+        }
+    }
+
+    @discardableResult
+    private static func run(_ path: String, _ arguments: [String], allowMissing: Bool = false) throws -> String {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: path)
+        task.arguments = arguments
+        task.environment = ["LC_ALL": "C"]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        task.standardInput = FileHandle.nullDevice
+        try task.run()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        var bytes = Data()
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        var item = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        while ContinuousClock.now < deadline {
+            if poll(&item, 1, 25) > 0 {
+                let chunk = pipe.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                bytes.append(chunk)
+            }
+        }
+        while task.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        if task.isRunning {
+            task.terminate()
+            throw WorkerFailure.invalidRequest
+        }
+        let output = String(decoding: bytes, as: UTF8.self)
+        guard task.terminationReason == .exit, task.terminationStatus == 0 else {
+            if allowMissing && output.contains("not in table") { return "" }
+            throw WorkerFailure.invalidRequest
+        }
+        return output
+    }
+
+    private static func checkRoutes(_ v4: String, _ v6: String) throws {
+        for (family, address) in [("-inet", v4), ("-inet6", v6)] {
+            let output = try run("/sbin/route", ["-n", "get", family, address], allowMissing: true)
+            if output.isEmpty { continue }
             let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard route.terminationStatus == 0,
-                  let destination = lines.first(where: { $0.hasPrefix("destination:") }),
+            guard let destination = lines.first(where: { $0.hasPrefix("destination:") }),
                   destination.dropFirst("destination:".count).trimmingCharacters(in: .whitespaces) != address,
                   !lines.contains(where: { $0.hasPrefix("flags:") && $0.contains("HOST") }) else {
                 throw WorkerFailure.invalidRequest
