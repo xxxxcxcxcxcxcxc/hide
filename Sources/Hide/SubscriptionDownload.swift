@@ -39,7 +39,7 @@ enum SubscriptionDownload {
 
     /// This layer accepts an injected trust root only for local tests.
     static func request(url: URL, port: UInt16, username: String, password: String,
-                        certificateAuthority: URL? = nil,
+                        certificateAuthority: URL? = nil, dnsMessage: Bool = false,
                         isRunning: @Sendable () async -> Bool) async throws -> Data {
         let process = Process()
         let input = Pipe()
@@ -60,12 +60,14 @@ enum SubscriptionDownload {
         proxy = "socks5h://127.0.0.1:\(port)"
         proxy-user = "\(username):\(password)"
         noproxy = ""
+        globoff
         max-time = "20"
         connect-timeout = "5"
         write-out = "%{stderr}%{http_code}"
         silent
         fail
         """
+        if dnsMessage { config += "\nheader = \"Accept: application/dns-message\"" }
         if let certificateAuthority {
             config += "\ncacert = \"\(escaped(certificateAuthority.path))\""
         }

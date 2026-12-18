@@ -24,7 +24,7 @@ import Testing
     let openssl = Process()
     openssl.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
     openssl.arguments = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
                          "-keyout", key.path, "-out", certificate.path]
     openssl.standardOutput = FileHandle.nullDevice
     openssl.standardError = FileHandle.nullDevice
@@ -61,6 +61,16 @@ import Testing
                                                 certificateAuthority: certificate, isRunning: { true }))
     #expect(try await !VPNReachability.request(endpoint: ok, port: ports[0], username: "test", password: "wrong",
                                                 certificateAuthority: certificate, isRunning: { true }))
+
+    let resolver = try ProtectedDNS(address: "https://127.0.0.1:\(ports[1])/dns-query",
+                                    outbound: "Hide-node-" + UUID().uuidString)
+    for kind in [ServerDNS.Record.a, .aaaa] {
+        let query = try ServerDNS(host: "vpn.test", type: kind, resolver: resolver)
+        let answer = try await SubscriptionDownload.request(
+            url: query.url, port: ports[0], username: "test", password: "secret",
+            certificateAuthority: certificate, dnsMessage: true, isRunning: { true })
+        #expect(try query.addresses(answer) == [kind == .a ? "192.0.2.9" : "2001:db8::9"])
+    }
 
     let subscription = try #require(URL(string: "https://localhost:\(ports[1])/subscription"))
     let data = try await SubscriptionDownload.request(

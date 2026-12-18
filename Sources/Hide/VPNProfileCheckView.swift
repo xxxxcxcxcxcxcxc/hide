@@ -36,7 +36,7 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Try up to three saved servers per protocol on your current network, then check TUN and firewall syntax. Protection stays off.")
+            Text("Try up to three servers per protocol. Custom DNS uses a saved VPN with a numeric address. System protection stays off.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 Text("TCP · HTTPS").font(.callout.weight(.semibold))
@@ -62,7 +62,11 @@ struct VPNProfileCheckView: View {
                     LabeledContent("HTTPS 204", value: report.tcp)
                     LabeledContent(report.udp == nil ? "UDP policy" : "UDP echo",
                                    value: report.udp ?? "Block · no probe sent")
-                    LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
+                    if report.resolvedCount > 0 {
+                        LabeledContent("Names resolved via VPN", value: String(report.resolvedCount))
+                    } else {
+                        LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
+                    }
                 }.lineLimit(1)
                 Text("Mihomo accepted the configuration. " + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -102,7 +106,12 @@ struct VPNProfileCheckView: View {
                 let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 let target = echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: .init(nodes: nodes), resolver: dns, lookup: TransportRoute.lookup) { transport, node, route in
+                    candidates: .init(nodes: nodes), resolver: dns, lookup: TransportRoute.lookup,
+                    resolve: { name, resolver in
+                        message = "Resolving the server through a saved VPN…"
+                        return try await ServerDNS.resolve(host: name, resolver: resolver,
+                                                           candidates: .init(nodes: nodes), engine: engine)
+                    }) { transport, node, route in
                     try Task.checkCancellation()
                     switch transport {
                     case .tcp:
@@ -124,6 +133,8 @@ struct VPNProfileCheckView: View {
                 guard !Task.isCancelled else { return }
                 message = switch error {
                 case let route as TransportRoute.Failure: route.localizedDescription
+                case ServerDNS.Failure.missingBootstrap: "Custom DNS needs a saved VPN server with a numeric address."
+                case is ServerDNS.Failure, is SubscriptionDownloadError: "The VPN DNS lookup failed. No system DNS retry."
                 case VPNProfileCheck.Failure.noTCP: "No server returned HTTPS 204."
                 case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP echo."
                 case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."

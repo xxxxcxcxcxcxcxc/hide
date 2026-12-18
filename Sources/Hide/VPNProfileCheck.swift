@@ -11,18 +11,36 @@ struct VPNProfileCheck {
     let dns: ProtectedDNS?
     let tcp: String
     let udp: String?
+    let resolvedCount: Int
     let observed: [String: TransportRoute]
 
     static func prepare(policy: Policy, candidates: VPNCandidates, resolver: CustomDNS?,
                         lookup: (String) async throws -> TransportRoute,
+                        resolve: (String, CustomDNS) async throws -> String = { _, _ in
+                            throw ServerDNS.Failure.missingBootstrap
+                        },
                         isolation: isolated (any Actor)? = #isolation,
                         probe: (Transport, ImportedNode, TransportRoute?) async throws -> Bool) async throws -> Self {
         guard policy.tcp == .vpn else { throw Failure.requiresTor }
         guard Set(candidates.nodes.map(\.id)).count == candidates.nodes.count else {
             throw Failure.duplicateServer
         }
+        if let resolver, let node = candidates.nodes.first {
+            do { _ = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound) }
+            catch { throw Failure.invalidDNS }
+        }
+        var pinned: [String: String] = [:]
         var observed: [String: TransportRoute] = [:]
-        func check(_ transport: Transport, _ node: ImportedNode) async throws -> Bool? {
+        func check(_ transport: Transport, _ original: ImportedNode) async throws -> Bool? {
+            var node = original
+            if let resolver, !TransportRoute.isNumeric(original.server) {
+                if pinned[original.server] == nil {
+                    do { pinned[original.server] = try await resolve(original.server, resolver) }
+                    catch ServerDNS.Failure.noAnswer { return nil }
+                }
+                guard let address = pinned[original.server] else { throw ServerDNS.Failure.noAnswer }
+                node = try original.pinningServer(to: address)
+            }
             let route: TransportRoute?
             if TransportRoute.isNumeric(node.server) {
                 do { route = try await lookup(node.server) }
@@ -58,14 +76,19 @@ struct VPNProfileCheck {
             udpName = udp.node.name
         }
         try Task.checkCancellation()
-        return Self(vpn: .init(policy: policy, candidates: candidates, verified: verified),
-                    dns: dns, tcp: tcp.node.name, udp: udpName, observed: observed)
+        let prepared = try candidates.nodes.map { node in
+            guard let ip = pinned[node.server] else { return node }
+            return try node.pinningServer(to: ip)
+        }
+        return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared), verified: verified),
+                    dns: dns, tcp: tcp.node.name, udp: udpName, resolvedCount: pinned.count, observed: observed)
     }
 
     struct Report {
         let tcp: String
         let udp: String?
         let includesDNS: Bool
+        let resolvedCount: Int
         let filter: MihomoNativeTUNPreflight.FilterCheck
     }
 
@@ -78,6 +101,6 @@ struct VPNProfileCheck {
                 return current
             }
         try Task.checkCancellation()
-        return Report(tcp: tcp, udp: udp, includesDNS: dns != nil, filter: filter)
+        return Report(tcp: tcp, udp: udp, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter)
     }
 }

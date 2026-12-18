@@ -1,0 +1,171 @@
+import Foundation
+import HideEngine
+import Darwin
+
+/// A one-shot DoH query for an imported server. No resolver cache or system fallback.
+struct ServerDNS {
+    enum Failure: Error { case invalid, missingBootstrap, noAnswer }
+    enum Record: UInt8 { case a = 1, aaaa = 28 }
+    let type: Record
+    let question: [UInt8]
+    let url: URL
+
+    init(host: String, type: Record, resolver: ProtectedDNS) throws {
+        let name = host.lowercased()
+        guard name.utf8.count <= 253 else { throw Failure.invalid }
+        var question = [UInt8]()
+        for label in name.split(separator: ".", omittingEmptySubsequences: false) {
+            guard (1...63).contains(label.utf8.count), !label.hasPrefix("-"), !label.hasSuffix("-"),
+                  label.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 })
+            else { throw Failure.invalid }
+            question += [UInt8(label.utf8.count)] + label.utf8
+        }
+        question += [0, 0, type.rawValue, 0, 1]
+        let header: [UInt8] = [0,0, 1,0, 0,1, 0,0, 0,0, 0,0]
+        let query = Data(header + question).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        guard let parts = URLComponents(string: resolver.address),
+              parts.queryItems?.contains(where: { $0.name.lowercased() == "dns" }) != true,
+              let url = URL(string: resolver.address + (parts.query == nil ? "?" : "&") + "dns=" + query)
+        else { throw Failure.invalid }
+        self.url = url
+        self.question = question
+        self.type = type
+    }
+
+    func addresses(_ data: Data) throws -> [String] {
+        let bytes = [UInt8](data)
+        let start = 12 + question.count
+        guard (start...65535).contains(bytes.count), bytes.prefix(2) == [0, 0],
+              bytes[2] & 0xfa == 0x80, bytes[3] & 0x4f == 0, bytes[4] == 0, bytes[5] == 1,
+              bytes[12..<start].elementsEqual(question) else { throw Failure.invalid }
+        func word(_ i: Int) -> Int { Int(bytes[i]) * 256 + Int(bytes[i+1]) }
+        let count = word(6)
+        guard count <= 128 else { throw Failure.invalid }
+        func name(_ offset: inout Int) throws -> String {
+            var labels = [String]()
+            var cursor = offset
+            var jumped = false
+            for _ in 0..<128 {
+                guard cursor < bytes.count else { throw Failure.invalid }
+                let length = Int(bytes[cursor])
+                if length == 0 {
+                    if !jumped { offset = cursor + 1 }
+                    return labels.joined(separator: ".").lowercased()
+                }
+                if length >= 192 {
+                    guard cursor + 1 < bytes.count else { throw Failure.invalid }
+                    let pointer = word(cursor) & 0x3fff
+                    guard pointer >= 12, pointer < cursor else { throw Failure.invalid }
+                    if !jumped { offset = cursor + 2 }
+                    cursor = pointer
+                    jumped = true
+                    continue
+                }
+                guard length <= 63, cursor + length < bytes.count,
+                      let label = String(bytes: bytes[(cursor+1)...(cursor+length)], encoding: .ascii),
+                      !label.contains(".") else { throw Failure.invalid }
+                labels.append(label)
+                cursor += length + 1
+            }
+            throw Failure.invalid
+        }
+        var index = 12
+        var owner = try name(&index)
+        index = start
+        var result = [String]()
+        for _ in 0..<count {
+            let record = try name(&index)
+            guard index + 10 <= bytes.count else { throw Failure.invalid }
+            let kind = word(index), cls = word(index+2), length = word(index+8)
+            index += 10
+            let end = index + length
+            guard end <= bytes.count else { throw Failure.invalid }
+            defer { index = end }
+            guard record == owner, cls == 1 else { continue }
+            if kind == 5 {
+                guard result.isEmpty else { throw Failure.invalid }
+                owner = try name(&index)
+                guard index == end else { throw Failure.invalid }
+            } else if kind == Int(type.rawValue) {
+                guard length == (type == .a ? 4 : 16) else { throw Failure.invalid }
+                var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+                let address = bytes.withUnsafeBytes { raw -> String? in
+                    guard let ip = inet_ntop(type == .a ? AF_INET : AF_INET6,
+                                             raw.baseAddress?.advanced(by: index), &text,
+                                             socklen_t(INET6_ADDRSTRLEN)) else { return nil }
+                    return String(cString: ip)
+                }
+                guard let address else { throw Failure.invalid }
+                result.append(address)
+            }
+        }
+        return result
+    }
+}
+
+extension ServerDNS {
+    static func resolve(host: String, resolver: CustomDNS, candidates: VPNCandidates,
+                        engine: URL) async throws -> String {
+        let pool = VPNCandidates(nodes: candidates.nodes.filter { TransportRoute.isNumeric($0.server) })
+        guard !pool.nodes.isEmpty else { throw Failure.missingBootstrap }
+        let result = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> String? in
+            let dns = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+            let route: TransportRoute
+            do { route = try await TransportRoute.lookup(node.server) }
+            catch TransportRoute.Failure.unavailable { return nil }
+            guard PacketFilterPolicy.supportsUplink(route.interface) else { return nil }
+            let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), route: route)
+            try await runtime.launch(binary: engine)
+            do {
+                for type in [Record.a, .aaaa] {
+                    let query = try ServerDNS(host: host, type: type, resolver: dns)
+                    let data = try await SubscriptionDownload.request(
+                        url: query.url, port: runtime.port, username: runtime.username, password: runtime.password,
+                        dnsMessage: true, isRunning: { await runtime.isRunning })
+                    for address in try query.addresses(data).prefix(8) {
+                        do {
+                            let path = try await TransportRoute.lookup(address)
+                            guard PacketFilterPolicy.supportsUplink(path.interface) else { continue }
+                        } catch TransportRoute.Failure.unavailable { continue }
+                        try await runtime.stop()
+                        guard try await TransportRoute.lookup(node.server) == route else {
+                            throw TransportRoute.Failure.changed
+                        }
+                        return address
+                    }
+                }
+                try await runtime.stop()
+                return nil
+            } catch {
+                try await runtime.stop()
+                throw error
+            }
+        }
+        guard let result else { throw Failure.noAnswer }
+        return result.value
+    }
+}
+
+extension ImportedNode {
+    /// Retain the logical TLS and WebSocket host when dialing a numeric address.
+    func pinningServer(to address: String) throws -> Self {
+        guard TransportRoute.isNumeric(address) else { throw ServerDNS.Failure.invalid }
+        var values = options
+        switch kind {
+        case .vless:
+            if values["servername"] == nil { values["servername"] = .text(server) }
+            if values["network"] == .text("ws") {
+                var ws: [String: Value] = [:]
+                if case .group(let existing) = values["ws-opts"] { ws = existing }
+                if ws["headers"] == nil { ws["headers"] = .group(["Host": .text(server)]) }
+                values["ws-opts"] = .group(ws)
+            }
+        case .hysteria2:
+            if values["sni"] == nil { values["sni"] = .text(server) }
+        case .wireguard: break
+        }
+        return Self(id: id, name: name, kind: kind, server: address, port: port, options: values)
+    }
+}

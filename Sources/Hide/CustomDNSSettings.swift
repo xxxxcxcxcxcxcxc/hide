@@ -16,10 +16,10 @@ struct CustomDNSSettings: View {
                 Spacer()
                 Text(saved ? "Custom" : "Automatic").foregroundStyle(.secondary)
             }
-            Text("Save a resolver for this identity. Applying it to the system tunnel is in development.")
+            Text("Profile checks resolve server names through a saved VPN with a numeric address. Use a numeric HTTPS resolver. System DNS stays unchanged.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
-                SecureField("https://resolver.example/dns-query", text: $address)
+                SecureField("https://192.0.2.53/dns-query", text: $address)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("DNS over HTTPS endpoint")
                 HStack {

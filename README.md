@@ -24,7 +24,7 @@ Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, sy
 
 For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endpoint that returns 204 and, when UDP is enabled, an IPv4 echo server you control. Choose the pinned Mihomo binary. Hide! checks up to three eligible servers per protocol and uses the first successful result for each. A failed required check stops preparation.
 
-The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo and PF validate syntax without installing routes or firewall rules. A successful check does not verify DNS reachability or activate protection. Tor profiles are excluded from this VPN-only check.
+The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo and PF validate syntax without installing routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
 
 ## One place to manage your connection
 
@@ -77,7 +77,7 @@ Review the accepted and skipped counts before saving. Hide! stores imported node
 
 **Auto** in Inspector and subscription refresh tries up to three eligible servers in saved order. It stops on the first successful check or download. A manual selection uses only that server. This fallback applies to the requested operation only. It does not switch system traffic.
 
-**Settings** can save an HTTPS DNS resolver for each identity in Keychain. The preview does not apply the resolver to system DNS.
+**Settings** saves a DNS-over-HTTPS resolver for each identity in Keychain. For server names in **Overview → Check VPN profile**, use a resolver URL with a numeric host and at least one saved VPN server with a numeric address. Hide! requests A and, if needed, AAAA records through a saved numeric VPN server. It keeps the chosen address for this check only and preserves TLS identity. A failed custom lookup never triggers a system resolver retry. Without custom DNS, the engine handles server names. The preview leaves system DNS unchanged.
 
 ### Tor bridge settings
 
