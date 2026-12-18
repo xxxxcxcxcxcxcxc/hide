@@ -19,7 +19,7 @@ enum ProfileInput {
               profile["mode"] as? String == "rule", profile["allow-lan"] as? Bool == false,
               profile["ipv6"] as? Bool == true,
               let tun = profile["tun"] as? [String: Any], tun["enable"] as? Bool == true,
-              tun["route-address"] as? [String] == ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+              tun["route-address"] as? [String] == SystemRoutes.prefixes,
               let rules = profile["rules"] as? [String], rules.last == "MATCH,REJECT",
               rules.allSatisfy({ !$0.uppercased().contains("DIRECT") })
         else { throw WorkerFailure.invalidRequest }

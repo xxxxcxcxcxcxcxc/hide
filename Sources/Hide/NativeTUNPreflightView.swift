@@ -5,13 +5,15 @@ import UniformTypeIdentifiers
 struct NativeTUNPreflightView: View {
     let identity: Identity
     private enum Result {
-        case idle, running, passed(MihomoNativeTUNPreflight.FilterCheck), failed(String)
+        case idle, running, passed(MihomoNativeTUNPreflight.FilterCheck, String?), failed(String)
 
         var description: String {
             switch self {
             case .idle: "Choose the pinned Mihomo binary to validate a TUN configuration."
             case .running: "Checking the binary and configuration…"
-            case .passed(let filter): "Mihomo accepted the configuration. \(filter.description) No rules were installed."
+            case .passed(let filter, let warning):
+                ["Mihomo accepted the configuration. \(filter.description) No rules were installed.", warning]
+                    .compactMap { $0 }.joined(separator: " ")
             case .failed(let reason): reason
             }
         }
@@ -47,7 +49,7 @@ struct NativeTUNPreflightView: View {
                         Text("Only the VPN component is checked. This check excludes Tor and its bridges.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("Syntax check only. No server connection or system routes are tested.")
+                    Text("Checks configuration and route conflicts without connecting or changing routes.")
                         .font(.callout).foregroundStyle(.secondary)
                     if resolver != nil {
                         Toggle("Include saved DNS (numeric address only)", isOn: $useDNS)
@@ -117,7 +119,9 @@ struct NativeTUNPreflightView: View {
                 let filter = try await MihomoNativeTUNPreflight.validateProfile(
                     binary: binary, vpn: configuration, dns: dns, tunnel: identity.tunnelSettings)
                 try Task.checkCancellation()
-                result = .passed(filter)
+                let routes = try await Task.detached { try SystemRoutes.read() }.value
+                try Task.checkCancellation()
+                result = .passed(filter, routes.warning)
             } catch {
                 guard !Task.isCancelled else { return }
                 result = .failed(message(for: error))

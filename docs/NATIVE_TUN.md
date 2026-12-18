@@ -4,6 +4,12 @@ Hide! is evaluating Mihomo's native `utun` backend. The preview stays unprivileg
 
 Inspector can validate the initial blocking configuration against the pinned Apple Silicon engine. Hide! checks the binary digest and runs a private copy in configuration test mode. The configuration declares IPv4 and IPv6 default coverage, rejects all routed traffic, and exposes no proxy or controller listener. The live test still needs to confirm which traffic macOS captures and whether a separate guard prevents egress if the engine exits.
 
+## System route ownership
+
+Inspector reads the Darwin routing table locally after the configuration check. It reports an unscoped utun default or a collision with any required IPv4 or IPv6 half-default. Interface-scoped routes do not count as global defaults. This check cannot rule out more specific routes, application exclusions or existing firewall states.
+
+The helper has an internal system installation path with no command-line entry point. It derives the interface from a newly opened descriptor, checks the guard before every add and after the last one, and verifies all four unscoped prefixes against that interface index. It refuses to replace another route. On error the sender closes the untransferred descriptor. Live route removal, transport reachability, guard enforcement and recovery remain unverified. Keep this path disconnected from the UI until the system guard can survive failures and the scoped lab passes.
+
 ## Native packet engine
 
 The Overview UDP check launches the pinned Mihomo binary as the current user. The launcher passes the packet socket on descriptor 3 and closes unrelated descriptors on exec. It disables automatic route installation, DNS changes and Darwin batched socket operations. The isolated socket pair has no assigned interface address, so this check uses gVisor and the profile MTU. The launcher waits for the core to set the socket nonblocking and consume an empty local frame. It sends a random IPv4 or IPv6 UDP echo and can retry the same datagram at one and three seconds within the five-second deadline. A reply must match the reversed addresses, ports, lengths and payload. For IPv6, the reader also checks the UDP checksum. Enter an unbracketed global unicast or unique local IPv6 address without a zone identifier. The pinned engine runs without a SOCKS inbound or a separate packet adapter on this path.

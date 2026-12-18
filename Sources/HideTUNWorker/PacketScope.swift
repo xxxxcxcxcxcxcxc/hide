@@ -51,6 +51,18 @@ enum LabInterface {
 
     static func lend(_ targets: [String]) throws {
         if !targets.isEmpty { try validate(targets) }
+        try lendConfigured(mtu: 1380, targets: targets, requireGuard: nil)
+    }
+
+    // No CLI dispatch until the system guard and restoration checks are live.
+    static func lendSystem(mtu: Int, requireGuard: @escaping () throws -> Void) throws {
+        guard [1280, 1380, 1400, 1500].contains(mtu) else { throw WorkerFailure.invalidRequest }
+        try requireGuard()
+        try lendConfigured(mtu: mtu, targets: [], requireGuard: requireGuard)
+    }
+
+    private static func lendConfigured(mtu: Int, targets: [String],
+                                       requireGuard: (() throws -> Void)?) throws {
         try PacketHandoff.sendNewTunnel { index in
             var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
             guard index > 0, let pointer = if_indextoname(UInt32(index), &buffer) else {
@@ -67,8 +79,14 @@ enum LabInterface {
             }
             if !targets.isEmpty { try checkRoutes(targets[0], targets[1]) }
             try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
-                                       "netmask", "255.255.255.252", "mtu", "1380", "up"])
+                                       "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
             try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
+            if let requireGuard {
+                try SystemRoutes.install(index: UInt32(index), name: name, requireGuard: requireGuard) { arguments in
+                    try run("/sbin/route", arguments)
+                }
+                return
+            }
             for (family, address) in zip(["-inet", "-inet6"], targets) {
                 try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
             }

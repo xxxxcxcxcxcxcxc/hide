@@ -19,7 +19,7 @@ struct MihomoNativeTUNPreflight {
                 "dns-mode": "disabled",
                 "mtu": tunnel.mtu.rawValue,
                 "inet6-address": ["fd7d:25ca:3510:90::1/126"],
-                "route-address": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+                "route-address": SystemRoutes.prefixes
             ],
             "rules": ["MATCH,REJECT"]
         ]
