@@ -55,19 +55,27 @@ enum LabInterface {
     }
 
     // No CLI dispatch until the system guard and restoration checks are live.
-    static func lendSystem(mtu: Int, requireGuard: @escaping () throws -> Void) throws {
+    static func lendSystem(mtu: Int, session: SystemGuard) throws -> UInt32 {
         guard [1280, 1380, 1400, 1500].contains(mtu) else { throw WorkerFailure.invalidRequest }
-        try requireGuard()
-        try lendConfigured(mtu: mtu, targets: [], requireGuard: requireGuard)
+        do {
+            try session.requireStarting()
+            return try lendConfigured(mtu: mtu, targets: [], requireGuard: session.requireStarting)
+        } catch {
+            try session.block()
+            throw error
+        }
     }
 
+    @discardableResult
     private static func lendConfigured(mtu: Int, targets: [String],
-                                       requireGuard: (() throws -> Void)?) throws {
+                                       requireGuard: (() throws -> Void)?) throws -> UInt32 {
+        var leasedIndex: UInt32 = 0
         try PacketHandoff.sendNewTunnel { index in
             var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
             guard index > 0, let pointer = if_indextoname(UInt32(index), &buffer) else {
                 throw WorkerFailure.invalidRequest
             }
+            leasedIndex = UInt32(index)
             let name = String(cString: pointer)
             guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
                 throw WorkerFailure.invalidRequest
@@ -91,6 +99,7 @@ enum LabInterface {
                 try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
             }
         }
+        return leasedIndex
     }
 
     @discardableResult

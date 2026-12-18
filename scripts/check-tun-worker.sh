@@ -13,6 +13,7 @@ else
     exit 2
 fi
 swift build --product HideTUNWorker
+.build/debug/HideTUNWorker --check-system-guard
 /usr/bin/python3 -B Tests/Fixtures/tun_worker_test.py
 /usr/bin/python3 -B Tests/Fixtures/native_tun_targets.py
 .build/debug/HideTUNWorker --check .build/mihomo-check/mihomo

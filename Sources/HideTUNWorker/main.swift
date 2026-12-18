@@ -144,6 +144,7 @@ do {
     switch Array(CommandLine.arguments.dropFirst()) {
     case let args where args.count == 3 && ["--guard-lab", "--check-guard"].contains(args[0]):
         try await LabGuard(targets: Array(args.dropFirst()), offline: args[0] == "--check-guard").run()
+    case ["--check-system-guard"]: try SystemAnchor.check()
     case ["--lend-utun"]: try PacketHandoff.sendNewTunnel()
     case ["--lend-fixture"]: try PacketHandoff.sendFixture()
     case let args where args.count == 2 && ["--verify-handoff", "--verify-local-handoff"].contains(args[0]):
