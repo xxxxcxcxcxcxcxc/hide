@@ -39,10 +39,13 @@ If the Mac already routes its default traffic through another `utun`, the lab re
 Use the interface-only mode if the combined test cannot find the correct route. In this mode Mihomo creates the temporary interface and assigns only its lab addresses. The configuration disables automatic routing, interface detection and DNS, and the launcher sends no packets. It verifies the new interface’s lab IPv4 address and reports whether Mihomo also assigned the lab IPv6 address. Mihomo v1.19.35 derives its TUN IPv4 address from `dns.fake-ip-range` even with DNS disabled, and can clear the TUN IPv6 address when IPv6 verification fails.
 
 ```sh
-sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run --interface-only
+./scripts/check-tun-worker.sh --offline
+./scripts/check-tun-worker.sh --interface-only
 ```
 
-For interface diagnosis on a host without an IPv6 default route, add `--skip-system-ipv6-check`. This passes Mihomo's `SKIP_SYSTEM_IPV6_CHECK` option only to the temporary engine. Interface-only mode can also be launched directly from a root session. It creates no test routes or traffic probes. IPv6 assignment was observed with this option on the test Mac while another VPN was active, followed by unchanged DNS and default routes.
+Run either command as a normal user. The offline check builds the Swift worker, validates the fixed interface configuration with the pinned engine and tests child shutdown with TUN disabled. The second command repeats these checks, requests administrator authorization and creates a temporary root-only directory under `/Library/PrivilegedHelperTools/org.hideclient.lab`. It refuses an existing directory and removes its own files on normal exit.
+
+The interface worker accepts a fixed command with an optional IPv6 check override. The launcher enables that override for hosts without an IPv6 default route. The worker verifies the installed engine digest before running its private copy. It stops the engine on pipe closure, a termination signal or a 35-second deadline. Abrupt loss of the worker itself can leave the child or temporary files behind. This mode has no PF guard. The scoped packet lab still uses the Python worker.
 
 If interface setup succeeds, use `--run --probe-family ipv4` or `--run --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
 

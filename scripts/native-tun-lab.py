@@ -27,6 +27,7 @@ TARGET_CHOICES = [
 ]
 REPLY = b"Hide native TUN fixture"
 SUDO = "/usr/bin/sudo"
+INTERFACE_WORKER = "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker"
 CURL = "/usr/bin/curl"
 WORKER_LIFETIME = 35
 APPLICATION_PORT = 48406
@@ -424,7 +425,7 @@ def run_live(engine, probe_family, interface_only, skip_ipv6_check=False):
             "--targets", *(address for _, _, address in targets),
         ]
         if interface_only:
-            command.append("--interface-only")
+            command = [*([] if root_launcher else [SUDO, "-n"]), INTERFACE_WORKER, "--interface-only"]
         if skip_ipv6_check:
             command.append("--skip-system-ipv6-check")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
@@ -510,7 +511,12 @@ def main():
     parser.add_argument("--python-path", help=argparse.SUPPRESS)
     parser.add_argument("--targets", nargs=2, default=[], help=argparse.SUPPRESS)
     args = parser.parse_args()
-    engine = args.engine.resolve(strict=True)
+    if args.run and args.interface_only:
+        if args.engine != ENGINE:
+            parser.error("The installed worker only accepts its pinned engine.")
+        engine = ENGINE
+    else:
+        engine = args.engine.resolve(strict=True)
     if args.worker:
         if args.python_path is None:
             raise RuntimeError("Missing the test process identity.")

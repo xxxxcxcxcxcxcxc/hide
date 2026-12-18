@@ -1,0 +1,94 @@
+import Darwin
+import Foundation
+import HideEngine
+
+// The caller owns the write end of stdin. EOF or any byte ends the lease.
+enum WorkerFailure: Error { case invalidRequest, lostClient, engineExited }
+
+nonisolated(unsafe) private var stopping: sig_atomic_t = 0
+
+func supervise() throws {
+    let args = Array(CommandLine.arguments.dropFirst())
+    let offline = args.first == "--offline"
+    let check = args.first == "--check"
+    let engine: URL
+    if offline || check {
+        guard geteuid() != 0, args.count == 2 else { throw WorkerFailure.invalidRequest }
+        engine = URL(fileURLWithPath: args[1])
+    } else {
+        guard geteuid() == 0, args == ["--interface-only"] ||
+              args == ["--interface-only", "--skip-system-ipv6-check"] else {
+            throw WorkerFailure.invalidRequest
+        }
+        engine = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/org.hideclient.lab/mihomo")
+    }
+    if !check {
+        var metadata = stat()
+        guard fstat(STDIN_FILENO, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFIFO else {
+            throw WorkerFailure.invalidRequest
+        }
+    }
+    signal(SIGTERM) { _ in stopping = 1 }
+    signal(SIGINT) { _ in stopping = 1 }
+    signal(SIGHUP) { _ in stopping = 1 }
+    signal(SIGPIPE, SIG_IGN)
+    umask(0o077)
+    let directory = URL(fileURLWithPath: "/private/var/tmp/hide-worker-" + UUID().uuidString)
+    let files = FileManager.default
+    try files.createDirectory(at: directory, withIntermediateDirectories: false,
+                              attributes: [.posixPermissions: 0o700])
+    defer { try? files.removeItem(at: directory) }
+    let executable = try PinnedMihomo.stage(binary: engine, in: directory)
+    let config = directory.appendingPathComponent("config.json")
+    let settings: [String: Any] = [
+        "mode": "rule", "log-level": "silent", "ipv6": true, "allow-lan": false,
+        "dns": ["enable": false, "fake-ip-range": "198.18.25.1/16"],
+        "tun": ["enable": !offline, "auto-route": false, "auto-detect-interface": false,
+                "dns-mode": "disabled", "stack": "gvisor", "mtu": 1380,
+                "inet6-address": ["fd7d:25ca:3510:90::1/126"]],
+        "rules": ["MATCH,REJECT"]
+    ]
+    try JSONSerialization.data(withJSONObject: settings, options: .withoutEscapingSlashes).write(to: config)
+    var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    guard stopping == 0, check || poll(&client, 1, 0) == 0 else { throw WorkerFailure.lostClient }
+
+    let child = Process()
+    child.executableURL = executable
+    child.currentDirectoryURL = directory
+    child.arguments = (check ? ["-t"] : []) + ["-d", directory.path, "-f", config.path]
+    var environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": directory.path]
+    if !offline && !check && args.count == 2 { environment["SKIP_SYSTEM_IPV6_CHECK"] = "1" }
+    child.environment = environment
+    child.standardInput = FileHandle.nullDevice
+    child.standardOutput = FileHandle.nullDevice
+    child.standardError = FileHandle.nullDevice
+    try child.run()
+    defer {
+        if child.isRunning {
+            child.terminate()
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while child.isRunning && ContinuousClock.now < deadline { usleep(20_000) }
+            if child.isRunning { _ = kill(child.processIdentifier, SIGKILL) }
+        }
+        child.waitUntilExit()
+    }
+    if check {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while child.isRunning && stopping == 0 && ContinuousClock.now < deadline { usleep(20_000) }
+        guard !child.isRunning, child.terminationStatus == 0 else { throw WorkerFailure.engineExited }
+        return
+    }
+    if offline { print("child \(child.processIdentifier)"); fflush(stdout) }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(35))
+    while stopping == 0 && ContinuousClock.now < deadline {
+        guard child.isRunning else { throw WorkerFailure.engineExited }
+        if poll(&client, 1, 100) != 0 { return }
+    }
+}
+
+do {
+    try supervise()
+} catch {
+    FileHandle.standardError.write(Data("Hide worker rejected the request or could not run the pinned engine.\n".utf8))
+    exit(1)
+}

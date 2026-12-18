@@ -72,9 +72,3 @@ struct MihomoNativeTUNPreflight {
         }
     }
 }
-
-enum MihomoPreflightError: Error, Equatable {
-    case unverifiedBinary
-    case timedOut
-    case configurationRejected
-}
