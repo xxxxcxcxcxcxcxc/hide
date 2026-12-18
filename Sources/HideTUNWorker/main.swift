@@ -7,8 +7,32 @@ enum WorkerFailure: Error { case invalidRequest, lostClient, engineExited }
 
 nonisolated(unsafe) private var stopping: sig_atomic_t = 0
 
+// Keep the engine owner alive long enough to clean up even if the public
+// worker is killed. Only this process holds the write end of the second lease.
+func relayLease(_ args: [String]) throws {
+    guard let executable = Bundle.main.executableURL else { throw WorkerFailure.invalidRequest }
+    let lease = Pipe()
+    let owner = Process()
+    owner.executableURL = executable
+    owner.arguments = ["--lease-owner"] + args
+    owner.standardInput = lease
+    owner.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+    try owner.run()
+    var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    while stopping == 0 && owner.isRunning {
+        if poll(&client, 1, 100) != 0 { break }
+    }
+    try lease.fileHandleForWriting.close()
+    owner.waitUntilExit()
+    guard owner.terminationReason == .exit, owner.terminationStatus == 0 else {
+        throw WorkerFailure.engineExited
+    }
+}
+
 func supervise() throws {
-    let args = Array(CommandLine.arguments.dropFirst())
+    var args = Array(CommandLine.arguments.dropFirst())
+    let ownsEngine = args.first == "--lease-owner"
+    if ownsEngine { args.removeFirst() }
     let offline = args.first == "--offline"
     let check = args.first == "--check"
     let engine: URL
@@ -39,6 +63,7 @@ func supervise() throws {
     signal(SIGHUP) { _ in stopping = 1 }
     signal(SIGPIPE, SIG_IGN)
     umask(0o077)
+    if !check && !ownsEngine { return try relayLease(args) }
     let directory = URL(fileURLWithPath: "/private/var/tmp/hide-worker-" + UUID().uuidString)
     let files = FileManager.default
     try files.createDirectory(at: directory, withIntermediateDirectories: false,

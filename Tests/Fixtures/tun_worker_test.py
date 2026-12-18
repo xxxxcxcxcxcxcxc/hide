@@ -4,6 +4,7 @@ import os
 import runpy
 from pathlib import Path
 import select
+import signal
 import subprocess
 import time
 import unittest
@@ -43,8 +44,29 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertFalse(result.stdout)
 
+    def test_worker_crash_retires_engine_and_private_directory(self):
+        with subprocess.Popen([WORKER, "--offline", ENGINE], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as worker:
+            self.assertTrue(select.select([worker.stdout], [], [], 5)[0])
+            label, pid = worker.stdout.readline().split()
+            self.assertEqual(label, b"child")
+            pid = int(pid)
+            command = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "command="], text=True)
+            directory = Path(command.split()[0]).parent
+            self.assertTrue(directory.name.startswith("hide-worker-"))
+            self.assertTrue((directory / "config.json").is_file())
+            worker.kill()
+            self.assertEqual(worker.wait(timeout=5), -9)
+            # Keep our original input pipe open so only the worker's death
+            # can trigger cleanup. The owner inherits stdout until it exits.
+            self.assertTrue(select.select([worker.stdout], [], [], 5)[0])
+            self.assertEqual(worker.stdout.read(1), b"")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+            self.assertFalse(directory.exists())
+
     def test_lease(self):
-        for action in ("eof", "signal", "child-exit"):
+        for action in ("eof", "signal", "child-exit", "stalled-engine", "stop-byte"):
             with self.subTest(action=action), subprocess.Popen(
                 [WORKER, "--offline", ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE
             ) as worker:
@@ -59,7 +81,13 @@ class WorkerTests(unittest.TestCase):
                     if action == "signal":
                         worker.terminate()
                     elif action == "child-exit":
-                        os.kill(pid, 9)
+                        os.kill(pid, signal.SIGKILL)
+                    elif action == "stalled-engine":
+                        os.kill(pid, signal.SIGSTOP)
+                        worker.stdin.close()
+                    elif action == "stop-byte":
+                        worker.stdin.write(b"x")
+                        worker.stdin.flush()
                     else:
                         worker.stdin.close()
                     self.assertEqual(worker.wait(timeout=5), 1 if action == "child-exit" else 0)
