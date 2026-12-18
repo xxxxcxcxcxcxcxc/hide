@@ -55,6 +55,14 @@ final class Workspace {
         preferences.activeIndex.map { preferences.identities[$0] } ?? Identity(name: "Personal")
     }
 
+    var tunnelSettings: TunnelSettings {
+        get { identity.tunnelSettings }
+        set {
+            guard let index = preferences.activeIndex else { return }
+            preferences.identities[index].tunnel = newValue
+        }
+    }
+
     var identityBinding: Binding<UUID> {
         Binding(get: { self.identity.id }, set: { self.selectIdentity($0) })
     }

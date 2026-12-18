@@ -2,7 +2,8 @@ import Foundation
 
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
 struct MihomoNativeTUNPreflight {
-    static func configuration(vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil) throws -> Data {
+    static func configuration(vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
+                              tunnel: TunnelSettings = .init()) throws -> Data {
         var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
@@ -10,11 +11,11 @@ struct MihomoNativeTUNPreflight {
             "dns": ["enable": false, "fake-ip-range": "198.18.25.1/16"],
             "tun": [
                 "enable": true,
-                "stack": "gvisor",
+                "stack": tunnel.stack.rawValue.lowercased(),
                 "auto-route": true,
                 "auto-detect-interface": false,
                 "dns-mode": "disabled",
-                "mtu": 1380,
+                "mtu": tunnel.mtu.rawValue,
                 "inet6-address": ["fd7d:25ca:3510:90::1/126"],
                 "route-address": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
             ],
@@ -42,7 +43,8 @@ struct MihomoNativeTUNPreflight {
     }
 
     /// The caller can cancel verification. The checker always runs against a private executable copy.
-    static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil) async throws {
+    static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
+                              tunnel: TunnelSettings = .init()) async throws {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Mihomo-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -50,7 +52,7 @@ struct MihomoNativeTUNPreflight {
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = try PinnedMihomo.stage(binary: binary, in: directory)
         let config = directory.appendingPathComponent("config.json")
-        try configuration(vpn: vpn, protectedDNS: protectedDNS).write(to: config)
+        try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel).write(to: config)
         try Task.checkCancellation()
 
         let worker = WorkerLifetime()

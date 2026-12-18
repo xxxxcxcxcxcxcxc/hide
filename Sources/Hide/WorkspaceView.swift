@@ -318,6 +318,8 @@ struct WorkspaceView: View {
                 }
                 .disabled(!model.identity.profile.policy.tcp.usesTor)
             }.padding(18).hidePanel()
+            TunnelSettingsPanel(settings: $model.tunnelSettings)
+                .id(model.identity.id).padding(18).hidePanel()
             CustomDNSSettings(identity: model.identity).id(model.identity.id)
             SubscriptionSettings(identity: model.identity).id(model.identity.id)
         }
@@ -331,6 +333,39 @@ struct WorkspaceView: View {
         .padding(16).hidePanel()
     }
 
+}
+
+private struct TunnelSettingsPanel: View {
+    @Binding var settings: TunnelSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Mihomo TUN", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
+                Spacer()
+                Button("Reset") { settings = TunnelSettings() }
+                    .disabled(settings == TunnelSettings())
+                    .accessibilityLabel("Reset tunnel settings")
+            }
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
+                GridRow {
+                    Text("Network stack")
+                    Picker("Network stack", selection: $settings.stack) {
+                        ForEach(TunnelSettings.Stack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
+                GridRow {
+                    Text("MTU (bytes)")
+                    Picker("MTU in bytes", selection: $settings.mtu) {
+                        ForEach(TunnelSettings.MTU.allCases, id: \.self) { Text(String($0.rawValue)).tag($0) }
+                    }
+                }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            Text("Inspector uses these values when checking this identity’s configuration. System routes stay unchanged.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
 }
 
 private extension View {

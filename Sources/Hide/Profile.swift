@@ -89,10 +89,26 @@ enum ProfileImportError: LocalizedError {
     }
 }
 
+struct TunnelSettings: Codable, Equatable {
+    enum Stack: String, Codable, CaseIterable {
+        case gvisor = "gVisor", system = "System", mixed = "Mixed"
+    }
+
+    enum MTU: Int, Codable, CaseIterable {
+        case minimum = 1280, standard = 1380, medium = 1400, large = 1500
+    }
+
+    var stack = Stack.gvisor
+    var mtu = MTU.standard
+}
+
 struct Identity: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var profile = ConnectionProfile()
+    // Older identities omit this local preference. Imported profiles cannot change it.
+    var tunnel: TunnelSettings? = nil
+    var tunnelSettings: TunnelSettings { tunnel ?? TunnelSettings() }
 }
 
 struct Preferences: Codable {

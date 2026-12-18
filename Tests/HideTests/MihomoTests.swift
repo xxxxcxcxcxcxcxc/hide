@@ -233,7 +233,10 @@ func pinnedMihomoAcceptsInitialBlockingNativeTUNConfig() async throws {
     await #expect(throws: MihomoPreflightError.unverifiedBinary) {
         try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: "/usr/bin/true"))
     }
-    try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path))
+    for stack in TunnelSettings.Stack.allCases {
+        let tunnel = TunnelSettings(stack: stack, mtu: stack == .mixed ? .minimum : .standard)
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), tunnel: tunnel)
+    }
     let node = ImportedNode(name: "Local fixture", kind: .hysteria2, server: "127.0.0.1", port: 18080, options: [:])
     let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: VPNCandidates(nodes: [node]),
                                       verified: .init(tcp: [node.id], udp: [node.id]),
@@ -310,5 +313,33 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
             )
         }
         #expect(await !runtime.isRunning)
+    }
+}
+
+@Test func tunnelSettingsStayLocalToEachIdentity() throws {
+    var preferences = Preferences()
+    let old = try JSONEncoder().encode(preferences)
+    #expect(!String(decoding: old, as: UTF8.self).contains("\"tunnel\""))
+    preferences = try JSONDecoder().decode(Preferences.self, from: old)
+    #expect(preferences.identities[0].tunnelSettings == TunnelSettings(stack: .gvisor, mtu: .standard))
+    preferences.identities.append(Identity(name: "Travel"))
+    let custom = TunnelSettings(stack: .system, mtu: .medium)
+    preferences.identities[1].tunnel = custom
+    let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
+    #expect(restored.identities[0].tunnelSettings == TunnelSettings())
+    #expect(restored.identities[1].tunnelSettings == custom)
+}
+
+@Test func tunnelOptionsPreserveBlockingRules() throws {
+    for stack in TunnelSettings.Stack.allCases {
+        for mtu in TunnelSettings.MTU.allCases {
+            let data = try MihomoNativeTUNPreflight.configuration(tunnel: .init(stack: stack, mtu: mtu))
+            let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let tun = try #require(config["tun"] as? [String: Any])
+            #expect(tun["mtu"] as? Int == mtu.rawValue)
+            #expect(tun["stack"] as? String == stack.rawValue.lowercased())
+            #expect(tun["route-address"] as? [String] == ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"])
+            #expect(config["rules"] as? [String] == ["MATCH,REJECT"])
+        }
     }
 }
