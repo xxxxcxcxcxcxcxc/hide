@@ -60,6 +60,16 @@ package enum PacketFilterPolicy {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// pfctl -s labels prints the outbound packet count in column seven.
+    /// Missing, malformed and duplicate labels cannot establish a block.
+    package static func outboundPackets(_ report: String, label: String) -> UInt64? {
+        let rows = report.split(separator: "\n").map { $0.split(whereSeparator: { $0.isWhitespace }) }
+        let matching = rows.filter { $0.first == Substring(label) }
+        guard matching.count == 1, let row = matching.first, row.count >= 8,
+              row[1...7].allSatisfy({ UInt64($0) != nil }) else { return nil }
+        return UInt64(row[6])
+    }
+
     package static func supportsUplink(_ name: String) -> Bool {
         valid(name, prefix: "en") || valid(name, prefix: "utun")
     }

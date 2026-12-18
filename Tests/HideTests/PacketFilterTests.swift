@@ -52,3 +52,12 @@ private typealias PF = PacketFilterPolicy
     #expect(throws: PF.Failure.self) { try PF.render(.connected(tunnel: "utun2"), uplink: "utun2", uid: 501, endpoints: [endpoint]) }
     #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "en0", uid: 501, endpoints: []) }
 }
+
+@Test func packetFilterRequiresDistinctOutboundCounters() {
+    let rows = "hide-lab-4 29 13 902 10 800 3 102\nhide-lab-6 12 10 720 10 720 0 0\n"
+    #expect(PF.outboundPackets(rows, label: "hide-lab-4") == 3)
+    #expect(PF.outboundPackets(rows, label: "hide-lab-6") == 0)
+    #expect(PF.outboundPackets(rows + rows, label: "hide-lab-4") == nil)
+    #expect(PF.outboundPackets(rows, label: "hide-lab") == nil)
+    #expect(PF.outboundPackets("hide-lab-4 1 1 1 1 1 x 1", label: "hide-lab-4") == nil)
+}

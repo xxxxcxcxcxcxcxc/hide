@@ -25,6 +25,25 @@ class NativeTunTargets(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 reader(process, None)
 
+    def test_guard_witness_requires_blocked_packet_and_counter(self):
+        targets = worker_targets(["192.0.2.23", "2001:db8:14::14"])
+        witness = lab["witness_blocks"]
+        with patch.dict(witness.__globals__, {"route": lambda *_: {"interface": "utun7"}, "print": Mock()}), \
+                patch("socket.if_nametoindex", return_value=17), patch("socket.socket") as make_socket:
+            probe = make_socket.return_value.__enter__.return_value
+            probe.recv.side_effect = socket.timeout()
+            commands = []
+            witness(targets, "utun7", lambda *args: commands.append(args))
+            self.assertEqual(commands, [(-4, b"C"), (-4, b"D"), (-6, b"C"), (-6, b"D")])
+            probe.recv.side_effect = None
+            probe.recv.return_value = b"unexpected"
+            with self.assertRaisesRegex(RuntimeError, "received a reply"):
+                witness(targets, "utun7", Mock())
+            probe.recv.side_effect = socket.timeout()
+            check = Mock(side_effect=[None, RuntimeError("no PF counter")])
+            with self.assertRaisesRegex(RuntimeError, "no PF counter"):
+                witness(targets, "utun7", check)
+
     def test_live_launcher_refuses_root(self):
         with patch("os.geteuid", return_value=0), patch("subprocess.run") as run:
             with self.assertRaisesRegex(RuntimeError, "normal user"):

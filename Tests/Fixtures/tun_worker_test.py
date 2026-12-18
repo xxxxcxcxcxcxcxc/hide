@@ -5,6 +5,7 @@ import runpy
 from pathlib import Path
 import select
 import signal
+import struct
 import subprocess
 import time
 import tempfile
@@ -24,6 +25,35 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(args=args):
                 with subprocess.Popen([WORKER, *args], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
                     self.assertEqual(worker.wait(timeout=5), 1)
+
+    def test_pf_lifetime_across_packet_reader_shutdown(self):
+        lab = runpy.run_path(str(ROOT / "scripts/native-tun-lab.py"))
+        targets = lab["worker_targets"](["192.0.2.14", "2001:db8:14::14"])
+        with lab["packet_guard"](targets, offline=True) as change:
+            change(17)
+            with subprocess.Popen([WORKER, "--offline", ENGINE], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as worker:
+                self.assertTrue(select.select([worker.stdout], [], [], 5)[0])
+                child = int(worker.stdout.readline().split()[1])
+                os.kill(child, signal.SIGKILL)
+                self.assertEqual(worker.wait(timeout=5), 1)
+            change(0)
+
+    def test_pf_rejects_bad_targets_and_state_transitions(self):
+        good = ["192.0.2.23", "2001:db8:14::14"]
+        for addresses, request in [(["0.0.0.0/0", good[1]], b""),
+                                   ([good[0], "::/0"], b""),
+                                   (good, struct.pack("!i", -1)),
+                                   (good, struct.pack("!ii", 17, 18)),
+                                   (good, struct.pack("!iii", 17, 0, 17)),
+                                   (good, b"x")]:
+            with self.subTest(addresses=addresses, request=request):
+                result = subprocess.run([WORKER, "--check-guard", *addresses], input=request,
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 1)
+        live = subprocess.run([WORKER, "--guard-lab", *good], input=b"", capture_output=True, timeout=5)
+        self.assertEqual(live.returncode, 1)
+        self.assertFalse(live.stdout)
 
     def test_local_handoff_to_pinned_engine(self):
         result = subprocess.run([WORKER, "--verify-local-handoff", ENGINE],

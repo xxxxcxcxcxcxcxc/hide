@@ -76,15 +76,23 @@ enum LabInterface {
     }
 
     @discardableResult
-    private static func run(_ path: String, _ arguments: [String], allowMissing: Bool = false) throws -> String {
+    static func run(_ path: String, _ arguments: [String], allowMissing: Bool = false,
+                    input: String? = nil) throws -> String {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: path)
         task.arguments = arguments
         task.environment = ["LC_ALL": "C"]
         let pipe = Pipe()
         task.standardOutput = pipe
-        task.standardError = pipe
-        task.standardInput = FileHandle.nullDevice
+        if path == "/sbin/pfctl" { task.standardError = FileHandle.nullDevice }
+        else { task.standardError = pipe }
+        let source = Pipe()
+        if let input {
+            guard input.utf8.count <= 1024 else { throw WorkerFailure.invalidRequest }
+            try source.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try source.fileHandleForWriting.close()
+            task.standardInput = source
+        } else { task.standardInput = FileHandle.nullDevice }
         try task.run()
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         var bytes = Data()

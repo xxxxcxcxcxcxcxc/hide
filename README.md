@@ -10,7 +10,7 @@
 
 The macOS preview provides the interface, local identities and profile editing. It can import supported configuration fields and save server credentials and bridge entries in Keychain. Its globe and connection status use illustrative data.
 
-The [Swift worker](docs/NATIVE_TUN.md#diagnose-interface-setup-separately) runs the pinned engine as the normal user during temporary interface and scoped packet tests. A separate privileged helper creates the test interface and passes its descriptor to the worker. Its offline lifecycle and configuration checks pass. Privileged execution with the new worker is unverified.
+The [Swift worker](docs/NATIVE_TUN.md#diagnose-interface-setup-separately) runs the pinned engine as the normal user during temporary interface and scoped packet tests. A separate privileged helper creates the test interface and passes its descriptor to the worker. The scoped test also requires an already active PF firewall and checks two temporary destination blocks before allowing probes through the test interface. Its offline lifecycle and configuration checks pass. Privileged execution with the new worker is unverified.
 
 The native TUN research has passed a scoped IPv4 test using TCP and UDP and a local relay on one Mac with another VPN disconnected. The IPv6 live test stopped before traffic probes because the test interface had no IPv6 address. This result does not verify system-wide protection.
 

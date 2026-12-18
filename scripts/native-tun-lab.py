@@ -2,14 +2,18 @@
 """Verify the scoped Hide! TUN lab. Live mode needs a local sudo session."""
 
 import argparse
+import contextlib
 import ctypes
+import errno
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -346,6 +350,65 @@ def check_unlisted_process(log, target, interface):
     print(f"{family.name} TCP from an unlisted process: Mihomo rejected the connection.", flush=True)
 
 
+def witness_blocks(targets, interface, change):
+    # A timeout alone proves nothing. Require the exact PF rule's outbound
+    # counter to increase while the local packet reader is still running.
+    index = socket.if_nametoindex(interface)
+    for kind, family, address in targets:
+        if route(kind, address).get("interface") != interface:
+            raise RuntimeError("Guard witness route changed.")
+        command = -4 if family == socket.AF_INET else -6
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            level, option = DARWIN_BOUND_IF[family]
+            probe.setsockopt(level, option, index)
+            probe.bind((LAB_ADDRESSES[kind], 0))
+            probe.settimeout(.25)
+            change(command, b"C")
+            try:
+                probe.sendto(b"Hide guard witness", (address, CONTROL_PORT))
+                probe.recv(1024)
+            except socket.timeout:
+                pass
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+            else:
+                raise RuntimeError("A blocked test datagram received a reply.")
+            change(command, b"D")
+        print(f"PF counted a blocked {family.name} datagram.", flush=True)
+
+
+@contextlib.contextmanager
+def packet_guard(targets, *, offline=False):
+    if not targets:
+        yield None
+        return
+    # Keep the control pipe outside the engine process tree. An engine crash
+    # cannot release the destination blocks while the launcher is cleaning up.
+    command = ([TUN_WORKER, "--check-guard"] if offline else
+               [SUDO, "-n", "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker", "--guard-lab"])
+    command.extend(address for _, _, address in targets)
+    guard = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+
+    def change(index, expected=None):
+        if index is not None:
+            if guard.stdin.write(struct.pack("!i", index)) != 4:
+                raise RuntimeError("Incomplete guard request.")
+        expected = expected or (b"T" if index else b"B")
+        if not select.select([guard.stdout], [], [], 10)[0] or guard.stdout.read(1) != expected:
+            raise RuntimeError("PF did not confirm the scoped rules. Check PF status and the active anchor.")
+
+    try:
+        change(None)
+        yield change
+    finally:
+        guard.stdin.close()
+        guard.stdout.close()
+        # Never kill the privileged owner while it is removing its private rules.
+        if guard.wait(timeout=12) != 0:
+            raise RuntimeError("PF guard failed. Check PF status and private anchor cleanup.")
+
+
 def run_live(probe_family, interface_only):
     if os.geteuid() == 0:
         raise RuntimeError("Run the launcher as your normal user.")
@@ -372,7 +435,8 @@ def run_live(probe_family, interface_only):
     if existing_tunnels:
         print("A pre-existing tunnel already serves a default route: " + ", ".join(existing_tunnels), flush=True)
 
-    with tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
+    with packet_guard([] if interface_only else targets) as guard, \
+            tempfile.TemporaryFile(mode="w+") as log, serve(Relay, REPLY) as relay:
         command = [TUN_WORKER, "--run-lab", ENGINE]
         if interface_only:
             command.append("--interface-only")
@@ -381,6 +445,7 @@ def run_live(probe_family, interface_only):
                             *(address for _, _, address in targets), executable_path()])
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         problems = []
+        active = False
         try:
             reader = wait_for_reader(process, log)
             interface = wait_for_tunnel(process, previous, defaults, probes, interface_only, reader)
@@ -393,6 +458,10 @@ def run_live(probe_family, interface_only):
             if dns_state() != dns:
                 raise RuntimeError("System DNS changed during this test.")
             if not interface_only:
+                witness_blocks(probes, interface, guard)
+                guard(socket.if_nametoindex(interface))
+                active = True
+                print("PF loaded destination blocks outside the verified test interface.", flush=True)
                 problems.extend(send_probes(probes, interface))
                 if not problems:
                     for target in probes:
@@ -402,6 +471,13 @@ def run_live(probe_family, interface_only):
         except KeyboardInterrupt:
             problems.append("Probe stopped by the user.")
         finally:
+            if guard:
+                try:
+                    guard(0)
+                    if active and process.poll() is None:
+                        witness_blocks(probes, interface, guard)
+                except (OSError, RuntimeError) as error:
+                    problems.append(f"PF shutdown check failed: {error}")
             try:
                 process.stdin.close()
                 try:
