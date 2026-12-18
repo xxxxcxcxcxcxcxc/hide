@@ -7,6 +7,7 @@ import select
 import signal
 import subprocess
 import time
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,30 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(args=args):
                 with subprocess.Popen([WORKER, *args], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
                     self.assertEqual(worker.wait(timeout=5), 1)
+
+    def test_private_profile_input(self):
+        profile = {"mode": "rule", "ipv6": True, "allow-lan": False, "rules": ["MATCH,REJECT"],
+                   "tun": {"enable": True, "route-address": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]}}
+        command = [WORKER, "--check-profile", ENGINE]
+        data = json.dumps(profile).encode()
+        with tempfile.TemporaryFile() as source:
+            for body, expected in [(data, 0), (b"", 1), (b" " * 524289, 1),
+                                   (json.dumps(dict(profile, listeners=[])).encode(), 1),
+                                   (json.dumps(dict(profile, rules=["MATCH,DIRECT"])).encode(), 1)]:
+                source.seek(0)
+                source.truncate()
+                source.write(body)
+                source.seek(0)
+                result = subprocess.run(command, stdin=source, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected)
+                self.assertFalse(result.stdout)
+                if body:
+                    self.assertNotIn(body[:15], result.stderr)
+        with tempfile.NamedTemporaryFile() as linked:
+            linked.write(data)
+            linked.seek(0)
+            self.assertEqual(subprocess.run(command, stdin=linked, capture_output=True, timeout=5).returncode, 1)
+        self.assertEqual(subprocess.run(command, input=data, capture_output=True, timeout=5).returncode, 1)
 
     def test_scoped_config_matches_packet_lab(self):
         lab = runpy.run_path(str(ROOT / "scripts/native-tun-lab.py"))

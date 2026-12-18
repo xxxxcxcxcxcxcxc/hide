@@ -4,6 +4,12 @@ Hide! is evaluating Mihomo's native `utun` backend. The preview stays unprivileg
 
 Inspector can validate the initial blocking configuration against the pinned Apple Silicon engine. Hide! checks the binary digest and runs a private copy in configuration test mode. The configuration declares IPv4 and IPv6 default coverage, rejects all routed traffic, and exposes no proxy or controller listener. The live test still needs to confirm which traffic macOS captures and whether a separate guard prevents egress if the engine exits.
 
+## Profile handoff
+
+The preview embeds `HideTUNWorker` in `Contents/Helpers`. Inspector and Overview pass the generated profile to its unprivileged `--check-profile` mode on standard input. The app opens a private file and unlinks it before writing profile contents. The worker accepts only an unlinked, owner-only regular file of at most 512 KiB. It checks the input shape and runs the pinned Mihomo copy with `-t` in a temporary private directory. The profile is never passed in command arguments or printed. An abrupt loss of the checker can still leave its temporary directory on disk.
+
+This input is for syntax checks only. The privileged lab refuses this mode and continues to generate its own fixed settings. A successful exit confirms that the engine accepted the configuration. It does not indicate a running tunnel.
+
 ## Application routing
 
 Mihomo can match the executable path of a connection's owning process. A TUN interface receives IP packets and has no built-in application selection. Select actual executable paths and account for separate helper processes. Test TCP and UDP individually. A matching name or path is routing metadata and does not establish a code-signing identity.

@@ -1,3 +1,4 @@
+import Darwin
 import HideEngine
 import Foundation
 
@@ -51,12 +52,25 @@ struct MihomoNativeTUNPreflight {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let executable = try PinnedMihomo.stage(binary: binary, in: directory)
-        let config = directory.appendingPathComponent("config.json")
-        try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel).write(to: config)
+        let data = try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel)
+        let path = directory.appendingPathComponent("profile").path
+        let fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw MihomoPreflightError.configurationRejected }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        guard unlink(path) == 0 else { throw MihomoPreflightError.configurationRejected }
+        try input.write(contentsOf: data)
+        try input.seek(toOffset: 0)
         try Task.checkCancellation()
+        try await check(workerURL, ["--check-profile", binary.path], in: directory, input: input)
+    }
 
-        try await check(executable, ["-t", "-d", directory.path, "-f", config.path], in: directory)
+    private static var workerURL: URL {
+        let bundle = Bundle(for: WorkerLifetime.self)
+        if bundle.bundleURL.pathExtension == "xctest" {
+            return bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("HideTUNWorker")
+        }
+        return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/HideTUNWorker")
     }
 
     enum FilterCheck: String {
@@ -88,10 +102,11 @@ struct MihomoNativeTUNPreflight {
         return .numeric
     }
 
-    private static func check(_ executable: URL, _ arguments: [String], in directory: URL) async throws {
+    private static func check(_ executable: URL, _ arguments: [String], in directory: URL,
+                              input: FileHandle? = nil) async throws {
         let worker = WorkerLifetime()
         try await worker.start(executable: executable, arguments: arguments,
-                               directory: directory, output: .nullDevice)
+                               directory: directory, output: .nullDevice, input: input ?? .nullDevice)
         do {
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by: .seconds(5))
@@ -100,6 +115,9 @@ struct MihomoNativeTUNPreflight {
                 try await clock.sleep(for: .milliseconds(50))
             }
             try Task.checkCancellation()
+            if input != nil, await worker.terminationStatus == EX_DATAERR {
+                throw MihomoPreflightError.unverifiedBinary
+            }
             guard await worker.terminationStatus == 0 else { throw MihomoPreflightError.configurationRejected }
             try await worker.stop()
         } catch {

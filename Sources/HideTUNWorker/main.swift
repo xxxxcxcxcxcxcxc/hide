@@ -3,7 +3,7 @@ import Foundation
 import HideEngine
 
 // The caller owns the write end of stdin. EOF or any byte ends the lease.
-enum WorkerFailure: Error { case invalidRequest, lostClient, engineExited }
+enum WorkerFailure: Error { case invalidRequest, lostClient, engineExited, unverifiedProfileEngine }
 
 nonisolated(unsafe) private var stopping: sig_atomic_t = 0
 
@@ -34,7 +34,9 @@ func supervise() throws {
     let ownsEngine = args.first == "--lease-owner"
     if ownsEngine { args.removeFirst() }
     let offline = args.first == "--offline"
-    let check = args.first == "--check"
+    let profile = args.first == "--check-profile"
+    let check = profile || args.first == "--check"
+    if profile && (ownsEngine || args.count != 2) { throw WorkerFailure.invalidRequest }
     let engine: URL
     var scope: PacketScope?
     var skipIPv6Check = false
@@ -69,7 +71,10 @@ func supervise() throws {
     try files.createDirectory(at: directory, withIntermediateDirectories: false,
                               attributes: [.posixPermissions: 0o700])
     defer { try? files.removeItem(at: directory) }
-    let executable = try PinnedMihomo.stage(binary: engine, in: directory)
+    let input = profile ? try ProfileInput.read() : nil
+    let executable: URL
+    do { executable = try PinnedMihomo.stage(binary: engine, in: directory) }
+    catch MihomoPreflightError.unverifiedBinary where profile { throw WorkerFailure.unverifiedProfileEngine }
     let config = directory.appendingPathComponent("config.json")
     var settings: [String: Any] = [
         "mode": "rule", "log-level": "silent", "ipv6": true, "allow-lan": false,
@@ -80,7 +85,7 @@ func supervise() throws {
         "rules": ["MATCH,REJECT"]
     ]
     try scope?.apply(to: &settings)
-    let data = try JSONSerialization.data(withJSONObject: settings, options: .withoutEscapingSlashes)
+    let data = try input ?? JSONSerialization.data(withJSONObject: settings, options: .withoutEscapingSlashes)
     try data.write(to: config)
     if !check { try scope?.checkRoutes() }
     var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
@@ -123,6 +128,8 @@ func supervise() throws {
 
 do {
     try supervise()
+} catch WorkerFailure.unverifiedProfileEngine {
+    exit(EX_DATAERR)
 } catch {
     FileHandle.standardError.write(Data("Hide worker rejected the request or could not run the pinned engine.\n".utf8))
     exit(1)

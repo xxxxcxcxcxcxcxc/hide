@@ -4,13 +4,19 @@ set -euo pipefail
 cd "${0:A:h:h}"
 swift build
 products="$(swift build --show-bin-path)"
-bundle="$PWD/.build/Hide Preview.app"
-ps -ax -o pid=,comm= | while read -r pid executable; do
-    if [[ "$executable" == "$bundle/Contents/MacOS/Hide" ]]; then
-        kill "$pid" 2>/dev/null || true
-    fi
-done
-mkdir -p "$bundle/Contents/"{MacOS,Resources}
+if [[ ${1:-} == --package-only ]]; then
+    bundle="$PWD/.build/packaged/Hide Preview.app"
+else
+    bundle="$PWD/.build/Hide Preview.app"
+    ps -ax -o pid=,comm= | while read -r pid executable; do
+        if [[ "$executable" == "$bundle/Contents/MacOS/Hide" ]]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+fi
+mkdir -p "$bundle/Contents/"{MacOS,Resources,Helpers}
+cp "$products/HideTUNWorker" "$bundle/Contents/Helpers/HideTUNWorker"
+codesign --force --sign - "$bundle/Contents/Helpers/HideTUNWorker"
 
 cp "$products/Hide" "$bundle/Contents/MacOS/Hide"
 ditto "$products/Hide_Hide.bundle" "$bundle/Contents/Resources/Hide_Hide.bundle"
@@ -35,4 +41,5 @@ PLIST
 
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign - "$bundle"
-open -n "$bundle"
+codesign --verify --deep --strict "$bundle"
+if [[ ${1:-} != --package-only ]]; then open -n "$bundle"; fi

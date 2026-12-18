@@ -6,6 +6,10 @@ enum LocalListenerPort {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw VPNReachabilityError.upstreamStopped }
         defer { close(descriptor) }
+        return try bindLoopback(descriptor)
+    }
+
+    static func bindLoopback(_ descriptor: Int32) throws -> UInt16 {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)

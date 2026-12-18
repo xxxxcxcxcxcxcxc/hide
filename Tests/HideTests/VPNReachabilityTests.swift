@@ -157,24 +157,14 @@ func udpProbeThroughPinnedMihomo() async throws {
 }
 
 @Test func udpProbeCancelsWhileWaitingForSOCKS() async throws {
-    let port = try LocalListenerPort.reserve()
     let socketFD = socket(AF_INET, SOCK_STREAM, 0)
     try #require(socketFD >= 0)
     defer { close(socketFD) }
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = in_addr_t(INADDR_LOOPBACK).bigEndian
-    address.sin_port = port.bigEndian
-    let bound = withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-        }
-    }
-    try #require(bound == 0 && listen(socketFD, 1) == 0)
+    let port = try LocalListenerPort.bindLoopback(socketFD)
+    try #require(listen(socketFD, 1) == 0)
     let task = Task {
         try await UDPReachability.probe(proxy: port, username: "test", password: "secret",
-            address: address.sin_addr.s_addr, port: 12345)
+            address: in_addr_t(INADDR_LOOPBACK).bigEndian, port: 12345)
     }
     defer { task.cancel() }
     var listener = pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)

@@ -18,14 +18,14 @@ actor WorkerLifetime {
         return process.terminationStatus
     }
 
-    func start(executable: URL, arguments: [String], directory: URL, output: FileHandle) throws {
+    func start(executable: URL, arguments: [String], directory: URL, output: FileHandle, input: FileHandle = .nullDevice) throws {
         guard process == nil else { throw WorkerLifetimeError.alreadyStarted }
         let child = Process()
         child.executableURL = executable
         child.arguments = arguments
         child.currentDirectoryURL = directory
         child.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-        child.standardInput = FileHandle.nullDevice
+        child.standardInput = input
         child.standardOutput = output
         child.standardError = output
         try child.run()
