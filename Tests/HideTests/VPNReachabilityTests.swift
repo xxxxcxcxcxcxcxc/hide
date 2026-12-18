@@ -25,7 +25,7 @@ import Testing
     let openssl = Process()
     openssl.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
     openssl.arguments = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+                         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,DNS:vpn.test,DNS:v6.test",
                          "-keyout", key.path, "-out", certificate.path]
     openssl.standardOutput = FileHandle.nullDevice
     openssl.standardError = FileHandle.nullDevice
@@ -73,7 +73,27 @@ import Testing
         #expect(try query.addresses(answer) == [kind == .a ? "192.0.2.9" : "2001:db8::9"])
     }
 
+    // The proxy rejects vpn.test by name. TLS rejects the documentation IP by address.
+    let named = try #require(URL(string: "https://vpn.test:\(ports[1])/ok"))
+    #expect(try await VPNReachability.request(endpoint: named, port: ports[0], username: "test", password: "secret",
+        certificateAuthority: certificate, resolver: resolver, isRunning: { true }))
+    let v6only = try #require(URL(string: "https://v6.test:\(ports[1])/ok"))
+    #expect(try await VPNReachability.request(endpoint: v6only, port: ports[0], username: "test", password: "secret",
+        certificateAuthority: certificate, resolver: resolver, isRunning: { true }))
+    let namedSubscription = try #require(URL(string: "https://vpn.test:\(ports[1])/subscription"))
+    let protected = try await SubscriptionDownload.request(url: namedSubscription, port: ports[0],
+        username: "test", password: "secret", certificateAuthority: certificate, resolver: resolver, isRunning: { true })
+    #expect(try MihomoImport.decode(protected).nodes.count == 1)
+    // localhost would succeed if a failed DoH lookup silently retried the original hostname.
+    await #expect(throws: SubscriptionDownloadError.failed) {
+        try await VPNReachability.request(endpoint: ok, port: ports[0], username: "test", password: "secret",
+            certificateAuthority: certificate, resolver: resolver, isRunning: { true })
+    }
     let subscription = try #require(URL(string: "https://localhost:\(ports[1])/subscription"))
+    await #expect(throws: SubscriptionDownloadError.failed) {
+        try await SubscriptionDownload.request(url: subscription, port: ports[0], username: "test", password: "secret",
+            certificateAuthority: certificate, resolver: resolver, isRunning: { true })
+    }
     let data = try await SubscriptionDownload.request(
         url: subscription, port: ports[0], username: "test", password: "secret",
         certificateAuthority: certificate, isRunning: { true }

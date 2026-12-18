@@ -11,13 +11,17 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/dns-query?dns=") and self.headers.get("Accept") == "application/dns-message":
             question = base64.urlsafe_b64decode(self.path.split("=", 1)[1] + "===")[12:]
-            if question not in (b"\x03vpn\x04test\x00\x00\x01\x00\x01", b"\x03vpn\x04test\x00\x00\x1c\x00\x01"):
+            v6_only = question.startswith(b"\x02v6\x04test\x00")
+            if not v6_only and question not in (b"\x03vpn\x04test\x00\x00\x01\x00\x01", b"\x03vpn\x04test\x00\x00\x1c\x00\x01"):
                 self.send_error(400)
                 return
             address = socket.inet_pton(socket.AF_INET, "192.0.2.9") if question[-3] == 1 else socket.inet_pton(socket.AF_INET6, "2001:db8::9")
             self.send_response(200)
             self.send_header("Content-Type", "application/dns-message")
             self.end_headers()
+            if v6_only and question[-3] == 1:
+                self.wfile.write(bytes.fromhex("000081800001000000000000") + question)
+                return
             self.wfile.write(bytes.fromhex("000081800001000100000000") + question +
                              b"\xc0\x0c" + question[-4:] + bytes.fromhex("0000003c00") + bytes([len(address)]) + address)
             return
@@ -61,10 +65,12 @@ class Proxy(socketserver.BaseRequestHandler):
                 host = read(read(1)[0]).decode()
             elif head[3] == 1:
                 host = socket.inet_ntoa(read(4))
+            elif head[3] == 4:
+                host = socket.inet_ntop(socket.AF_INET6, read(16))
             else:
                 return
             port = int.from_bytes(read(2), "big")
-            if host not in ("localhost", "127.0.0.1") or port != self.server.target:
+            if host not in ("localhost", "127.0.0.1", "192.0.2.9", "2001:db8::9") or port != self.server.target:
                 return
             with socket.create_connection(("127.0.0.1", port), timeout=4) as upstream:
                 sock.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")

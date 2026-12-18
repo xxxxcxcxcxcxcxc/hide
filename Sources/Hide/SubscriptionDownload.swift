@@ -1,15 +1,20 @@
+import HideEngine
 import Darwin
 import Foundation
 
 enum SubscriptionDownload {
-    static func fetch(address: String, node: ImportedNode, engine: URL) async throws -> MihomoImport {
+    static func fetch(address: String, node: ImportedNode, engine: URL,
+                      route: TransportRoute?, resolver: CustomDNS?) async throws -> MihomoImport {
         let url = try validatedURL(address)
         let port = try LocalListenerPort.reserve()
-        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port)
+        let dns = try resolver.map {
+            try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(node).outbound)
+        }
+        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port, route: route)
         try await runtime.launch(binary: engine)
         do {
             let data = try await request(url: url, port: runtime.port, username: runtime.username,
-                                         password: runtime.password, isRunning: { await runtime.isRunning })
+                                         password: runtime.password, resolver: dns, isRunning: { await runtime.isRunning })
             try await runtime.stop()
             return try decode(data)
         } catch {
@@ -40,7 +45,7 @@ enum SubscriptionDownload {
     /// This layer accepts an injected trust root only for local tests.
     static func request(url: URL, port: UInt16, username: String, password: String,
                         certificateAuthority: URL? = nil, dnsMessage: Bool = false,
-                        isRunning: @Sendable () async -> Bool) async throws -> Data {
+                        resolver: ProtectedDNS? = nil, isRunning: @Sendable () async -> Bool) async throws -> Data {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
@@ -68,6 +73,9 @@ enum SubscriptionDownload {
         fail
         """
         if dnsMessage { config += "\nheader = \"Accept: application/dns-message\"" }
+        config += try await ServerDNS.connectionOverride(
+            url: url, resolver: resolver, port: port, username: username, password: password,
+            certificateAuthority: certificateAuthority, isRunning: isRunning)
         if let certificateAuthority {
             config += "\ncacert = \"\(escaped(certificateAuthority.path))\""
         }

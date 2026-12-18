@@ -97,18 +97,22 @@ struct VPNReachabilityView: View {
                 if !Task.isCancelled { request = nil }
             }
             do {
+                let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 let candidates = VPNCandidates(nodes: servers)
                 let result = try await candidates.firstSuccess(for: udp ? .udp : .tcp, selected: selected) { node -> Bool? in
-                    let passed: Bool
-                    if udp {
-                        guard let target else { throw UDPProbeError.invalidAddress }
-                        passed = try await UDPReachability.verify(node: node, engine: binary, target: target)
-                    } else {
-                        guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
-                        passed = try await VPNReachability.verifyTCP(node: node, engine: binary,
-                            port: LocalListenerPort.reserve(), endpoint: url)
+                    try await candidates.withServerRoute(node: node, selected: selected,
+                                                         resolver: resolver, engine: binary) { server, route in
+                        let passed: Bool
+                        if udp {
+                            guard let target else { throw UDPProbeError.invalidAddress }
+                            passed = try await UDPReachability.verify(node: server, engine: binary, target: target, route: route)
+                        } else {
+                            guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                            passed = try await VPNReachability.verifyTCP(node: server, engine: binary,
+                                port: LocalListenerPort.reserve(), endpoint: url, route: route, resolver: resolver)
+                        }
+                        return passed ? true : nil
                     }
-                    return passed ? true : nil
                 }
                 try Task.checkCancellation()
                 if let result {
@@ -116,6 +120,8 @@ struct VPNReachabilityView: View {
                 } else {
                     status = "No server passed"
                 }
+            } catch ServerDNS.Failure.missingBootstrap {
+                if !Task.isCancelled { status = "Custom DNS needs a numeric VPN server or Auto." }
             } catch {
                 if !Task.isCancelled { status = "Failed" }
             }

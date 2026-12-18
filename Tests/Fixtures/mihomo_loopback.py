@@ -3,6 +3,7 @@ import contextlib
 import http.server
 import json
 import pathlib
+import select
 import socket
 import socketserver
 import struct
@@ -31,20 +32,25 @@ class Relay(socketserver.StreamRequestHandler):
         if header[1] == 3:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as incoming:
                 incoming.bind(("127.0.0.1", 0))
-                incoming.settimeout(4)
                 self.wfile.write(udp_address(incoming.getsockname(), reply=True))
-                packet, sender = incoming.recvfrom(1024)
-                header_length = {1: 10, 4: 22}.get(packet[3])
-                if header_length is None:
-                    return
-                incoming.sendto(packet[:header_length] + self.server.response, sender)
-                # The SOCKS control connection owns the UDP association.
-                self.connection.settimeout(8)
-                try:
-                    self.rfile.read(1)
-                except TimeoutError:
-                    pass
-            return
+                # Keep the association usable for retransmissions until TCP closes.
+                peer = None
+                while True:
+                    readable, _, _ = select.select([incoming, self.connection], [], [], 8)
+                    if self.connection in readable or incoming not in readable:
+                        return
+                    packet, sender = incoming.recvfrom(65535)
+                    if len(packet) < 4 or packet[:3] != b"\x00\x00\x00":
+                        return
+                    header_length = {1: 10, 4: 22}.get(packet[3])
+                    if header_length is None or len(packet) < header_length:
+                        return
+                    if peer is None:
+                        peer = sender
+                        if getattr(self.server, "drop_first", False):
+                            continue
+                    if peer == sender:
+                        incoming.sendto(packet[:header_length] + self.server.response, sender)
         if header[1] != 1:
             return
         self.wfile.write(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")

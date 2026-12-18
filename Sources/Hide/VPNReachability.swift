@@ -4,7 +4,8 @@ import Foundation
 
 /// Tests a single candidate against an HTTPS endpoint without installing any system routes.
 enum VPNReachability {
-    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL, route: TransportRoute? = nil) async throws -> Bool {
+    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL,
+                          route: TransportRoute? = nil, resolver: CustomDNS? = nil) async throws -> Bool {
         guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
               components.user == nil, components.password == nil, components.fragment == nil,
@@ -12,11 +13,14 @@ enum VPNReachability {
               !endpoint.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw VPNReachabilityError.invalidEndpoint
         }
+        let dns = try resolver.map {
+            try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(node).outbound)
+        }
         let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port, route: route)
         try await runtime.launch(binary: engine)
         do {
             let passed = try await request(endpoint: endpoint, port: runtime.port, username: runtime.username,
-                                           password: runtime.password, isRunning: { await runtime.isRunning })
+                                           password: runtime.password, resolver: dns, isRunning: { await runtime.isRunning })
             try await runtime.stop()
             return passed
         } catch {
@@ -27,7 +31,7 @@ enum VPNReachability {
 
     static func request(endpoint: URL, port: UInt16, username: String, password: String,
                         certificateAuthority: URL? = nil,
-                        isRunning: @Sendable () async -> Bool) async throws -> Bool {
+                        resolver: ProtectedDNS? = nil, isRunning: @Sendable () async -> Bool) async throws -> Bool {
         let process = Process()
         let pipe = Pipe()
         let output = Pipe()
@@ -46,6 +50,7 @@ enum VPNReachability {
         proxy = "socks5h://127.0.0.1:\(port)"
         proxy-user = "\(username):\(password)"
         noproxy = ""
+        globoff
         max-time = "10"
         connect-timeout = "5"
         max-filesize = "65536"
@@ -54,6 +59,9 @@ enum VPNReachability {
         silent
         fail
         """
+        config += try await ServerDNS.connectionOverride(
+            url: endpoint, resolver: resolver, port: port, username: username, password: password,
+            certificateAuthority: certificateAuthority, isRunning: isRunning)
         if let certificateAuthority {
             config += "\ncacert = \"\(escaped(certificateAuthority.path))\""
         }

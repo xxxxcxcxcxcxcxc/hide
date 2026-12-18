@@ -146,7 +146,11 @@ actor MihomoTorUpstreamRuntime {
             if kill(process.processIdentifier, SIGKILL) != 0, errno != ESRCH {
                 throw MihomoTorUpstreamError.cleanupFailed
             }
-            process.waitUntilExit()
+            // Foundation can keep spinning a worker-thread run loop in
+            // waitUntilExit after the child is gone. Never wait indefinitely.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while process.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+            guard !process.isRunning else { throw MihomoTorUpstreamError.cleanupFailed }
         }
         try FileManager.default.removeItem(at: session.directory)
     }

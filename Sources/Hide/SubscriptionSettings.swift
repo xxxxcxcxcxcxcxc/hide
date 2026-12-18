@@ -119,14 +119,21 @@ struct SubscriptionSettings: View {
                 guard let address = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) else {
                     throw SubscriptionDownloadError.invalidURL
                 }
+                let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 let candidates = VPNCandidates(nodes: servers)
                 guard let result = try await candidates.firstSuccess(for: .tcp, selected: selectedServer, perform: { node in
-                    try await SubscriptionDownload.fetch(address: address, node: node, engine: engine)
+                    try await candidates.withServerRoute(node: node, selected: selectedServer,
+                                                         resolver: resolver, engine: engine) { server, route in
+                        try await SubscriptionDownload.fetch(address: address, node: server, engine: engine,
+                                                             route: route, resolver: resolver)
+                    }
                 }) else { throw SubscriptionDownloadError.upstreamUnavailable }
                 try Task.checkCancellation()
                 downloaded = result.value
                 downloadedVia = result.node.name
                 error = nil
+            } catch ServerDNS.Failure.missingBootstrap {
+                if !Task.isCancelled { error = "Custom DNS needs a VPN server with a numeric address. Choose one or use Auto." }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "Subscription download or validation failed. Saved servers were kept."

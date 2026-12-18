@@ -169,3 +169,60 @@ extension ImportedNode {
         return Self(id: id, name: name, kind: kind, server: address, port: port, options: values)
     }
 }
+
+extension ServerDNS {
+    /// Keep the original URL for TLS and HTTP. Only the SOCKS destination changes.
+    static func connectionOverride(url: URL, resolver: ProtectedDNS?, port: UInt16,
+                                   username: String, password: String, certificateAuthority: URL?,
+                                   isRunning: @Sendable () async -> Bool) async throws -> String {
+        guard let resolver else { return "" }
+        guard let host = url.host, !host.isEmpty else { throw Failure.invalid }
+        if TransportRoute.isNumeric(host) { return "" }
+        if host.first == "[", host.last == "]", TransportRoute.isNumeric(String(host.dropFirst().dropLast())) {
+            return ""
+        }
+        for type in [Record.a, .aaaa] {
+            let query = try ServerDNS(host: host, type: type, resolver: resolver)
+            let data = try await SubscriptionDownload.request(
+                url: query.url, port: port, username: username, password: password,
+                certificateAuthority: certificateAuthority, dnsMessage: true, isRunning: isRunning)
+            if let address = try query.addresses(data).first {
+                let target = type == .aaaa ? "[\(address)]" : address
+                return "\nconnect-to = \"::\(target):\""
+            }
+        }
+        throw Failure.noAnswer
+    }
+}
+
+extension VPNCandidates {
+    /// A manual choice never borrows another provider for bootstrap DNS.
+    func withServerRoute<Value: Sendable>(
+        node: ImportedNode, selected: UUID?, resolver: CustomDNS?, engine: URL,
+        lookup: (String) async throws -> TransportRoute = TransportRoute.lookup,
+        isolation: isolated (any Actor)? = #isolation,
+        perform: (ImportedNode, TransportRoute?) async throws -> Value?
+    ) async throws -> Value? {
+        guard selected == nil || selected == node.id else { throw ServerDNS.Failure.invalid }
+        var pinned = node
+        if let resolver {
+            guard ProtectedDNS.supports(resolver.address) else { throw ServerDNS.Failure.invalid }
+            if !TransportRoute.isNumeric(node.server) {
+                guard selected == nil else { throw ServerDNS.Failure.missingBootstrap }
+                let ip = try await ServerDNS.resolve(host: node.server, resolver: resolver,
+                                                     candidates: self, engine: engine)
+                pinned = try node.pinningServer(to: ip)
+            }
+        }
+        guard TransportRoute.isNumeric(pinned.server) else { return try await perform(pinned, nil) }
+        let route: TransportRoute
+        do { route = try await lookup(pinned.server) }
+        catch TransportRoute.Failure.unavailable { return nil }
+        guard PacketFilterPolicy.supportsUplink(route.interface) else { return nil }
+        try Task.checkCancellation()
+        let value = try await perform(pinned, route)
+        try Task.checkCancellation()
+        guard try await lookup(pinned.server) == route else { throw TransportRoute.Failure.changed }
+        return value
+    }
+}

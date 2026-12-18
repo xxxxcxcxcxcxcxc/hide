@@ -109,3 +109,33 @@ func profileChecksCombinedTunAndFilterSyntax() async throws {
         }
     #expect(plan.tcp == c.name)
 }
+
+@Test func manualCustomDNSCannotBorrowAnotherServerForBootstrap() async throws {
+    let named = ImportedNode(name: "Named", kind: .vless, server: "vpn.test", port: 443, options: [:])
+    let candidates = VPNCandidates(nodes: [server(1), named])
+    let resolver = try CustomDNS("https://192.0.2.53/dns-query")
+    await #expect(throws: ServerDNS.Failure.missingBootstrap) {
+        try await candidates.withServerRoute(node: named, selected: named.id, resolver: resolver,
+            engine: URL(fileURLWithPath: "/unused"), lookup: fixtureRoute) { _, _ -> Bool? in
+                Issue.record("A manual hostname must not use an implicit DNS path")
+                return nil
+            }
+    }
+}
+
+@Test func subscriptionDiscardsResponseOnRouteChange() async throws {
+    let numeric = server(1)
+    let candidates = VPNCandidates(nodes: [numeric])
+    var calls = 0
+    await #expect(throws: TransportRoute.Failure.changed) {
+        try await candidates.withServerRoute(node: numeric, selected: numeric.id, resolver: nil,
+            engine: URL(fileURLWithPath: "/unused"), lookup: { _ in
+                calls += 1
+                return TransportRoute(interface: "en0", index: UInt32(calls))
+            }) { _, route -> Data? in
+                #expect(route?.index == 1)
+                return Data([42])
+            }
+    }
+    #expect(calls == 2)
+}

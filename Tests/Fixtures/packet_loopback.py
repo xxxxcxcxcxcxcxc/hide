@@ -76,6 +76,7 @@ def process(args, log, **kwargs):
 def run(core, adapter, file):
     config = json.loads(file.read_text())
     with serve(Relay, b"Hide packet relay") as relay:
+        relay.drop_first = True
         config["proxies"][0]["port"] = relay.server_address[1]
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))

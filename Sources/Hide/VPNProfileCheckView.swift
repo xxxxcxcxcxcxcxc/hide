@@ -117,7 +117,7 @@ struct VPNProfileCheckView: View {
                     case .tcp:
                         message = "Checking HTTPS through " + node.name
                         return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                            port: LocalListenerPort.reserve(), endpoint: url, route: route)
+                            port: LocalListenerPort.reserve(), endpoint: url, route: route, resolver: dns)
                     case .udp:
                         message = "Checking a UDP packet through " + node.name
                         guard let target else { throw VPNProfileCheck.Failure.noUDP }

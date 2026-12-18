@@ -16,7 +16,7 @@ struct CustomDNSSettings: View {
                 Spacer()
                 Text(saved ? "Custom" : "Automatic").foregroundStyle(.secondary)
             }
-            Text("Profile checks resolve server names through a saved VPN with a numeric address. Use a numeric HTTPS resolver. System DNS stays unchanged.")
+            Text("Profile checks and subscription refresh use this resolver through VPN. Use a numeric HTTPS address. System DNS stays unchanged.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 SecureField("https://192.0.2.53/dns-query", text: $address)
@@ -68,6 +68,10 @@ struct CustomDNSSettings: View {
     private func save() {
         do {
             let resolver = try CustomDNS(address)
+            guard ProtectedDNS.supports(resolver.address) else {
+                error = "Use an HTTPS address with an IP instead of a hostname and no dns query parameter."
+                return
+            }
             try IdentityVault.save(resolver, secret: .dns, identity: identity.id)
             saved = true
             editing = false

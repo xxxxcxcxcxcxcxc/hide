@@ -15,3 +15,10 @@ import Testing
     #expect(throws: MihomoPreflightError.self) { try ProtectedDNS(address: "https://example.test/dns-query", outbound: outbound) }
     #expect(throws: MihomoPreflightError.self) { try MihomoNativeTUNPreflight.configuration(protectedDNS: dns) }
 }
+
+@Test func savedResolverMustSupportProtectedQueries() {
+    #expect(ProtectedDNS.supports("https://192.0.2.53/dns-query?token=example"))
+    #expect(ProtectedDNS.supports("https://[2001:db8::53]/dns-query"))
+    #expect(!ProtectedDNS.supports("https://resolver.test/dns-query"))
+    #expect(!ProtectedDNS.supports("https://192.0.2.53/dns-query?%64ns=duplicate"))
+}
