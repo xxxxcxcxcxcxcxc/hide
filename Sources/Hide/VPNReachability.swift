@@ -4,8 +4,7 @@ import Foundation
 
 /// Tests a single candidate against an HTTPS endpoint without installing any system routes.
 enum VPNReachability {
-    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL,
-                          route: TransportRoute? = nil, resolver: CustomDNS? = nil) async throws -> Bool {
+    static func validate(_ endpoint: URL) throws {
         guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
               components.user == nil, components.password == nil, components.fragment == nil,
@@ -13,6 +12,11 @@ enum VPNReachability {
               !endpoint.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw VPNReachabilityError.invalidEndpoint
         }
+    }
+
+    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL,
+                          route: TransportRoute? = nil, resolver: CustomDNS? = nil) async throws -> Bool {
+        try validate(endpoint)
         let dns = try resolver.map {
             try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(node).outbound)
         }
@@ -32,6 +36,32 @@ enum VPNReachability {
     static func request(endpoint: URL, port: UInt16, username: String, password: String,
                         certificateAuthority: URL? = nil,
                         resolver: ProtectedDNS? = nil, isRunning: @Sendable () async -> Bool) async throws -> Bool {
+        let override = try await ServerDNS.connectionOverride(
+            url: endpoint, resolver: resolver, port: port, username: username, password: password,
+            certificateAuthority: certificateAuthority, isRunning: isRunning)
+        let settings = """
+        proxy = "socks5h://127.0.0.1:\(port)"
+        proxy-user = "\(username):\(password)"
+        """ + override
+        return try await https(endpoint, settings: settings, certificateAuthority: certificateAuthority,
+                               isRunning: isRunning)
+    }
+
+    static func throughTor(_ endpoint: URL, socket: URL, certificateAuthority: URL? = nil,
+                           isRunning: @Sendable () async -> Bool) async throws -> Bool {
+        try validate(endpoint)
+        var info = stat()
+        guard socket.isFileURL, socket.path.hasPrefix("/private/tmp/Hide-Tor-"),
+              socket.path.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || $0 == 45 || $0 == 47 }),
+              lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(),
+              await isRunning() else { throw VPNReachabilityError.upstreamStopped }
+        return try await https(endpoint, settings: "proxy = \"socks5h://localhost\(socket.path)\"",
+                               certificateAuthority: certificateAuthority, isRunning: isRunning)
+    }
+
+    private static func https(_ endpoint: URL, settings: String, certificateAuthority: URL?,
+                              isRunning: @Sendable () async -> Bool) async throws -> Bool {
         let process = Process()
         let pipe = Pipe()
         let output = Pipe()
@@ -47,8 +77,7 @@ enum VPNReachability {
         }
         var config = """
         url = "\(escaped(endpoint.absoluteString))"
-        proxy = "socks5h://127.0.0.1:\(port)"
-        proxy-user = "\(username):\(password)"
+        \(settings)
         noproxy = ""
         globoff
         max-time = "10"
@@ -59,9 +88,6 @@ enum VPNReachability {
         silent
         fail
         """
-        config += try await ServerDNS.connectionOverride(
-            url: endpoint, resolver: resolver, port: port, username: username, password: password,
-            certificateAuthority: certificateAuthority, isRunning: isRunning)
         if let certificateAuthority {
             config += "\ncacert = \"\(escaped(certificateAuthority.path))\""
         }

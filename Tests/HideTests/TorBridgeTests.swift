@@ -148,7 +148,7 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     let config = TorClientConfiguration(
         bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil
     )
-    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 0)
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, listener: false)
     #expect(await runtime.isRunning)
     await #expect(throws: TorRuntimeError.bootstrapUnavailable) {
         try await runtime.waitForBootstrap(timeout: .milliseconds(100))
@@ -156,7 +156,7 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     try await runtime.stop()
     #expect(await !runtime.isRunning)
     // DisableNetwork prevents Tor from opening sockets, including the configured local listener.
-    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 19052,
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, listener: true,
                              networkEnabled: false)
     await #expect(throws: TorRuntimeError.bootstrapTimedOut) {
         try await runtime.waitForBootstrap(timeout: .milliseconds(500))
@@ -164,7 +164,7 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     #expect(await !runtime.isRunning)
 
     // Cancelling a pending bootstrap must retire the owned Tor process as well.
-    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, socksPort: 19052,
+    try await runtime.launch(binary: URL(fileURLWithPath: path), configuration: config, listener: true,
                              networkEnabled: false)
     let waiting = Task { try await runtime.waitForBootstrap(timeout: .seconds(30)) }
     waiting.cancel()
@@ -174,8 +174,54 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     let bridges = try TorBridge.parseList("192.0.2.20:9001 \(fingerprint)\n192.0.2.21:9001 \(fingerprint)")
     await #expect(throws: TorConfigurationError.bootstrapFailed) {
         try await TorDirectRuntime.startBridgeSession(
-            binary: URL(fileURLWithPath: path), saved: bridges, bundled: [], socksPort: 19052,
+            binary: URL(fileURLWithPath: path), saved: bridges, bundled: [],
             attemptTimeout: .milliseconds(500), networkEnabled: false
         )
+    }
+}
+
+@Test func torRouteCheckKeepsBridgeAndEntryPolicies() async throws {
+    let url = try #require(URL(string: "https://check.invalid/"))
+    let binary = URL(fileURLWithPath: "/unused")
+    let bridges = try TorBridge.parseList("192.0.2.20:9001 \(fingerprint)\n192.0.2.21:9001 \(fingerprint)")
+    var profile = ConnectionProfile()
+    profile.policy = Preset.chained.policy
+    func plan(_ saved: [TorBridge]) -> TorProfileCheck {
+        TorProfileCheck(profile: profile, bridges: saved, tor: binary, endpoint: url)
+    }
+    #expect(throws: TorConfigurationError.bridgesUnavailable) { try plan([]).configurations() }
+    let configs = try plan(bridges).configurations()
+    #expect(configs.map(\.savedBridges) == bridges.map { [$0] })
+    #expect(configs.allSatisfy { $0.bridgePolicy == .manual })
+    profile.bridges = .manual
+    #expect(try plan(bridges).configurations().map(\.savedBridges) == [bridges])
+    profile.bridges = .off
+    #expect(try plan(bridges).configurations().first?.savedBridges.isEmpty == true)
+    await #expect(throws: TorProfileCheck.Failure.missingVPN) {
+        try await plan([]).run(engine: nil, candidates: .init(nodes: []), resolver: nil, networkEnabled: false)
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+func privateTorProfileStopsAfterDisabledBootstrap() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    let url = try #require(URL(string: "https://check.invalid/"))
+    var profile = ConnectionProfile()
+    profile.policy = Preset.tor.policy
+    profile.bridges = .off
+    let plan = TorProfileCheck(profile: profile, bridges: [], tor: binary, endpoint: url)
+    let runtime = TorDirectRuntime()
+    try await runtime.launch(binary: binary, configuration: try #require(plan.configurations().first),
+                             listener: true, networkEnabled: false)
+    let socket = try #require(await runtime.socket)
+    let directory = socket.deletingLastPathComponent()
+    let contents = try String(contentsOf: directory.appendingPathComponent("torrc"), encoding: .utf8)
+    #expect(contents.contains("SocksPort unix:" + socket.path))
+    #expect(!contents.contains("SocksPort 127.0.0.1"))
+    try await runtime.stop()
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+    await #expect(throws: TorProfileCheck.Failure.noRoute) {
+        try await plan.run(engine: nil, candidates: .init(nodes: []), resolver: nil,
+                           timeout: .milliseconds(400), networkEnabled: false)
     }
 }

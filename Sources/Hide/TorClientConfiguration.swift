@@ -6,7 +6,8 @@ struct TorClientConfiguration {
     let bundledBridges: [TorBridge]
     let transportExecutable: URL?
 
-    func render(dataDirectory: URL, socksPort: UInt16, upstream: TorSOCKSUpstream? = nil) throws -> String {
+    func render(dataDirectory: URL, socksPort: UInt16, upstream: TorSOCKSUpstream? = nil,
+                socket: URL? = nil) throws -> String {
         guard dataDirectory.isFileURL, dataDirectory.path.hasPrefix("/") else {
             throw TorConfigurationError.invalidPath
         }
@@ -25,13 +26,23 @@ struct TorClientConfiguration {
             ).bridges
         }
 
+        let listener: String
+        if let socket {
+            guard socksPort == 0, socket.isFileURL, socket.path.hasPrefix("/"), socket.path.utf8.count < 104,
+                  !socket.path.contains(where: { $0.isWhitespace || $0 == "#" || $0 == "\"" || $0 == "\\" }),
+                  !socket.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            else { throw TorConfigurationError.invalidPath }
+            listener = "unix:" + socket.path
+        } else {
+            listener = socksPort == 0 ? "0" : "127.0.0.1:\(socksPort)"
+        }
         var lines = [
             "ClientOnly 1",
             "DataDirectory \(try quoted(dataDirectory.path))",
-            "SocksPort \(socksPort == 0 ? "0" : "127.0.0.1:\(socksPort)")",
+            "SocksPort " + listener,
             "UseBridges \(bridges.isEmpty ? 0 : 1)"
         ]
-        if socksPort == 0 { lines.append("DisableNetwork 1") }
+        if socksPort == 0 && socket == nil { lines.append("DisableNetwork 1") }
 
         let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {

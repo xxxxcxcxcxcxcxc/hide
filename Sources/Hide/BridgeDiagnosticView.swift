@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct BridgeDiagnosticView: View {
     let identity: Identity
     @State private var choosing = false
+    @State private var checkingChain = false
     @State private var binary: URL?
     @State private var status = "Not tested"
 
@@ -11,13 +12,20 @@ struct BridgeDiagnosticView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Bridge connection check", systemImage: "network")
                 .font(.headline)
-            Text("Tests up to four saved vanilla bridges using the current network. This exposes Tor connections to your current network provider and does not check system protection. obfs4 and WebTunnel are not tested.")
-                .font(.callout).foregroundStyle(.secondary)
-            Text(status).foregroundStyle(.secondary)
-            if binary == nil {
-                Button("Choose Tor and test…") { choosing = true }
+            if identity.profile.policy.tcp == .chained {
+                Text("Check the selected bridge policy through a saved VPN. Tor will not retry on the current network.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("Check Tor over VPN…") { checkingChain = true }
+                    .sheet(isPresented: $checkingChain) { TorProfileCheckView(identity: identity) }
             } else {
-                Button("Cancel") { binary = nil; status = "Cancelled" }
+                Text("Tests up to four saved vanilla bridges using the current network. This exposes Tor connections to your current network provider and does not check system protection. obfs4 and WebTunnel are not tested.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(status).foregroundStyle(.secondary)
+                if binary == nil {
+                    Button("Choose Tor and test…") { choosing = true }
+                } else {
+                    Button("Cancel") { binary = nil; status = "Cancelled" }
+                }
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { result in
@@ -32,9 +40,8 @@ struct BridgeDiagnosticView: View {
             }
             do {
                 let saved = try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
-                let port = try LocalListenerPort.reserve()
                 let result = try await TorDirectRuntime.startBridgeSession(binary: binary, saved: saved,
-                    bundled: [], socksPort: port, attemptTimeout: .seconds(20))
+                    bundled: [], attemptTimeout: .seconds(20))
                 try await result.runtime.stop()
                 try Task.checkCancellation()
                 status = "A saved vanilla bridge completed Tor bootstrap."

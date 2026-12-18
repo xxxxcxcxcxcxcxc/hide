@@ -39,7 +39,12 @@ import Testing
     let stdin = Pipe()
     let stdout = Pipe()
     fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-    fixture.arguments = ["-B", script.path, certificate.path, key.path]
+    let socketDirectory = URL(fileURLWithPath: "/private/tmp/Hide-Tor-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: socketDirectory, withIntermediateDirectories: false,
+                                            attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: socketDirectory) }
+    let socket = socketDirectory.appendingPathComponent("socks")
+    fixture.arguments = ["-B", script.path, certificate.path, key.path, socket.path]
     fixture.standardInput = stdin
     fixture.standardOutput = stdout
     fixture.standardError = FileHandle.nullDevice
@@ -75,6 +80,11 @@ import Testing
 
     // The proxy rejects vpn.test by name. TLS rejects the documentation IP by address.
     let named = try #require(URL(string: "https://vpn.test:\(ports[1])/ok"))
+    #expect(try await VPNReachability.throughTor(named, socket: socket,
+        certificateAuthority: certificate, isRunning: { true }))
+    await #expect(throws: VPNReachabilityError.upstreamStopped) {
+        try await VPNReachability.throughTor(named, socket: socket, isRunning: { false })
+    }
     #expect(try await VPNReachability.request(endpoint: named, port: ports[0], username: "test", password: "secret",
         certificateAuthority: certificate, resolver: resolver, isRunning: { true }))
     let v6only = try #require(URL(string: "https://v6.test:\(ports[1])/ok"))

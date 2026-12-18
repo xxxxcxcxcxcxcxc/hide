@@ -14,7 +14,7 @@ The [Swift worker](docs/NATIVE_TUN.md#diagnose-interface-setup-separately) runs 
 
 The native TUN research has passed a scoped IPv4 test using TCP and UDP and a local relay on one Mac with another VPN disconnected. The IPv6 live test stopped before traffic probes because the test interface had no IPv6 address. This result does not verify system-wide protection.
 
-Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, system-wide routing and DNS enforcement, a verified kill switch, real server connections, Tor integration and bridge discovery, and failure and recovery testing. Distribution also requires a licensing decision and a verified installer.
+Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, system-wide routing and DNS enforcement, a verified kill switch, verified server connections, system routing through Tor and bridge discovery, and failure and recovery testing. Distribution also requires a licensing decision and a verified installer.
 
 ![Hide! overview with an illustrative route across Europe, a New identity button and automatic Tor bridge selection](.design/globe.png)
 
@@ -27,6 +27,12 @@ For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endp
 The UDP profile check sends a synthetic IPv4 packet through the pinned Mihomo native packet engine on a private socket pair. It uses gVisor for this isolated exchange because System and Mixed require an assigned interface address. The selected profile stack is still checked separately for configuration syntax. Inspector retains the independent SOCKS echo check.
 
 The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo checks the same descriptor-based configuration used by the packet reader. PF checks rules for the current user. Neither check installs routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
+
+## Check a Tor route
+
+With Homebrew Tor installed, select a Tor profile and open **Overview → Check Tor route**. Enter an HTTPS endpoint that returns 204. The direct mode contacts Tor over the current network. Tor over VPN requires the pinned Mihomo binary and tries up to three saved servers without a direct retry. Both modes send the destination hostname through a private Tor SOCKS socket. The processes stop after the check. This action leaves UDP and system routes unchanged.
+
+**Automatic** tries up to four saved vanilla bridges per entry path. **Manual** uses the saved vanilla list together. Both require suitable entries. **Off** lets Tor choose its normal entry. Local tests cover network-disabled Tor startup and shutdown and a separate synthetic HTTPS exchange through a private socket. Public Tor bootstrap and exit connectivity remain unverified.
 
 ## One place to manage your connection
 
@@ -83,7 +89,7 @@ Review the accepted and skipped counts before saving. Hide! stores imported node
 
 ### Tor bridge settings
 
-Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. Bridge discovery and connection checks require a live Tor integration.
+Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. The route check supports vanilla bridges. Automatic retrieval, obfs4 and WebTunnel connections are pending.
 
 ## Contributing
 

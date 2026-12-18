@@ -50,16 +50,22 @@ class Proxy(socketserver.BaseRequestHandler):
         try:
             head = read(2)
             methods = read(head[1])
-            if 2 not in methods:
-                return
-            sock.sendall(b"\x05\x02")
-            auth = read(2)
-            user = read(auth[1])
-            password = read(read(1)[0])
-            if user != b"test" or password != b"secret":
-                sock.sendall(b"\x01\x01")
-                return
-            sock.sendall(b"\x01\x00")
+            local_tor = self.server.address_family == socket.AF_UNIX
+            if local_tor:
+                if 0 not in methods:
+                    return
+                sock.sendall(b"\x05\x00")
+            else:
+                if 2 not in methods:
+                    return
+                sock.sendall(b"\x05\x02")
+                auth = read(2)
+                user = read(auth[1])
+                password = read(read(1)[0])
+                if user != b"test" or password != b"secret":
+                    sock.sendall(b"\x01\x01")
+                    return
+                sock.sendall(b"\x01\x00")
             head = read(4)
             if head[3] == 3:
                 host = read(read(1)[0]).decode()
@@ -70,7 +76,8 @@ class Proxy(socketserver.BaseRequestHandler):
             else:
                 return
             port = int.from_bytes(read(2), "big")
-            if host not in ("localhost", "127.0.0.1", "192.0.2.9", "2001:db8::9") or port != self.server.target:
+            allowed = ("vpn.test",) if local_tor else ("localhost", "127.0.0.1", "192.0.2.9", "2001:db8::9")
+            if host not in allowed or port != self.server.target:
                 return
             with socket.create_connection(("127.0.0.1", port), timeout=4) as upstream:
                 sock.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
@@ -90,11 +97,15 @@ with socketserver.ThreadingTCPServer(("127.0.0.1", 0), HTTPS) as server:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(sys.argv[1], sys.argv[2])
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy, \
+            socketserver.ThreadingUnixStreamServer(sys.argv[3], Proxy) as tor:
+        tor.target = server.server_address[1]
+        threading.Thread(target=tor.serve_forever, daemon=True).start()
         proxy.target = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         threading.Thread(target=proxy.serve_forever, daemon=True).start()
         print(proxy.server_address[1], server.server_address[1], flush=True)
         sys.stdin.read(1)
+        tor.shutdown()
         proxy.shutdown()
         server.shutdown()

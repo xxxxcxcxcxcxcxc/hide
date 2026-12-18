@@ -5,12 +5,17 @@ final class TorOverVPNSession: Sendable {
     private let mihomo: MihomoTorUpstreamRuntime
     private let tor: TorDirectRuntime
     private let monitor: Task<Void, Never>
-    let socksPort: UInt16
+    var socket: URL? { get async { await tor.socket } }
+    var isRunning: Bool {
+        get async {
+            guard await mihomo.isRunning else { return false }
+            return await tor.isRunning
+        }
+    }
 
-    private init(mihomo: MihomoTorUpstreamRuntime, tor: TorDirectRuntime, socksPort: UInt16) {
+    private init(mihomo: MihomoTorUpstreamRuntime, tor: TorDirectRuntime) {
         self.mihomo = mihomo
         self.tor = tor
-        self.socksPort = socksPort
         monitor = Task {
             do {
                 while !Task.isCancelled {
@@ -43,20 +48,19 @@ final class TorOverVPNSession: Sendable {
     }
 
     static func start(mihomoBinary: URL, torBinary: URL, mihomo: MihomoTorUpstreamRuntime,
-                      torConfiguration: TorClientConfiguration, socksPort: UInt16,
+                      torConfiguration: TorClientConfiguration,
                       bootstrapTimeout: Duration, networkEnabled: Bool = true) async throws -> TorOverVPNSession {
-        guard socksPort >= 1024, socksPort != mihomo.port else { throw MihomoTorUpstreamError.invalidPort }
         let tor = TorDirectRuntime()
         let upstream = try TorSOCKSUpstream(port: mihomo.port, username: mihomo.username, password: mihomo.password)
         try await mihomo.launch(binary: mihomoBinary)
         do {
             try await tor.launchThroughVPN(binary: torBinary, configuration: torConfiguration, upstream: upstream,
-                                           socksPort: socksPort, networkEnabled: networkEnabled)
+                                           listener: true, networkEnabled: networkEnabled)
         } catch {
             try await mihomo.stop()
             throw error
         }
-        let session = TorOverVPNSession(mihomo: mihomo, tor: tor, socksPort: socksPort)
+        let session = TorOverVPNSession(mihomo: mihomo, tor: tor)
         do {
             try await tor.waitForBootstrap(timeout: bootstrapTimeout)
             let upstreamRunning = await mihomo.isRunning

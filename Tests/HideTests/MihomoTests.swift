@@ -309,7 +309,7 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
         await #expect(throws: TorRuntimeError.bootstrapTimedOut) {
             try await TorOverVPNSession.start(
                 mihomoBinary: URL(fileURLWithPath: path), torBinary: URL(fileURLWithPath: torPath),
-                mihomo: runtime, torConfiguration: configuration, socksPort: ports[1],
+                mihomo: runtime, torConfiguration: configuration,
                 bootstrapTimeout: .milliseconds(500), networkEnabled: false
             )
         }

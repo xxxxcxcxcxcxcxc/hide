@@ -67,7 +67,7 @@ struct TorOfflineCheckView: View {
 
     private func check() async {
         defer { request = nil }
-        guard let binary = homebrewTor() else {
+        guard let binary = TorDirectRuntime.homebrewTor() else {
             status = .unavailable
             return
         }
@@ -77,17 +77,5 @@ struct TorOfflineCheckView: View {
         } catch {
             status = Task.isCancelled ? .ready : .failed(.now)
         }
-    }
-
-    private func homebrewTor() -> URL? {
-        for prefix in ["/opt/homebrew", "/usr/local"] {
-            let binary = URL(fileURLWithPath: prefix + "/bin/tor").resolvingSymlinksInPath()
-            if binary.path.hasPrefix(prefix + "/Cellar/tor/"),
-               binary.lastPathComponent == "tor",
-               FileManager.default.isExecutableFile(atPath: binary.path) {
-                return binary
-            }
-        }
-        return nil
     }
 }

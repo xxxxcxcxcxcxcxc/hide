@@ -244,7 +244,7 @@ struct WorkspaceView: View {
             Label("Bridge discovery is inactive in the preview", systemImage: "network.slash")
                 .font(.callout).foregroundStyle(.secondary)
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
-            BridgeDiagnosticView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+            BridgeDiagnosticView(identity: model.identity).id(model.identity.id.uuidString + model.identity.profile.policy.tcp.rawValue).padding(18).hidePanel()
         case .inspector:
             #if HIDE_PACKET_LAB
             PacketLabView()
@@ -449,15 +449,19 @@ private struct Overview: View {
             detail("Kill switch", "Not tested") { model.destination = .inspector }
         }
         HStack {
-            if profile.policy.tcp == .vpn {
-                Button("Check VPN profile…") { checkingProfile = true }
+            Button(profile.policy.tcp.usesTor ? "Check Tor route…" : "Check VPN profile…") {
+                checkingProfile = true
             }
             Button("View checks") { model.destination = .inspector }
                 .buttonStyle(.link)
                 .foregroundStyle(model.preferences.appearance.accent)
         }
         .sheet(isPresented: $checkingProfile) {
-            VPNProfileCheckView(identity: model.identity).id(model.identity.id)
+            if profile.policy.tcp.usesTor {
+                TorProfileCheckView(identity: model.identity).id(model.identity.id)
+            } else {
+                VPNProfileCheckView(identity: model.identity).id(model.identity.id)
+            }
         }
         .onChange(of: model.identity) { checkingProfile = false }
     }
