@@ -18,11 +18,16 @@ ENGINE = ROOT / ".build/mihomo-check/mihomo"
 @unittest.skipIf(os.geteuid() == 0, "Run as a normal user")
 class WorkerTests(unittest.TestCase):
     def test_refuses_untrusted_inputs(self):
-        for args in (["--offline", "/usr/bin/true"], ["--interface-only"],
+        for args in (["--offline", "/usr/bin/true"], ["--interface-only"], ["--lend-utun"], ["--lend-fixture"],
                      ["--offline", ENGINE, "--config", "/dev/null"]):
             with self.subTest(args=args):
                 with subprocess.Popen([WORKER, *args], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
                     self.assertEqual(worker.wait(timeout=5), 1)
+
+    def test_local_handoff_to_pinned_engine(self):
+        result = subprocess.run([WORKER, "--verify-local-handoff", ENGINE],
+                                capture_output=True, timeout=15, check=True)
+        self.assertIn(b"Verified local descriptor handoff", result.stdout)
 
     def test_private_profile_input(self):
         profile = {"mode": "rule", "ipv6": True, "allow-lan": False, "rules": ["MATCH,REJECT"],

@@ -180,24 +180,34 @@ extension UDPReachability {
         guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw UDPProbeError.failed }
         defer { close(pair[0]); close(pair[1]) }
         guard fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0 else { throw UDPProbeError.failed }
+        // A family prefix without an IP header cannot become network traffic.
+        // Queue it before launch so only the engine can drain it.
+        var marker = UInt32(AF_INET).bigEndian
+        guard send(pair[0], &marker, 4, 0) == 4 else { throw UDPProbeError.failed }
         let worker = try NativePacketEngine(binary: engine, profile: profile, packetSocket: pair[1])
         let passed: Bool
         do {
             try Task.checkCancellation()
-            // sing-tun sets O_NONBLOCK on the shared socket when it takes
-            // ownership. Do not send the probe while the engine is loading.
+            // O_NONBLOCK alone precedes the packet reader. Wait for the
+            // marker to disappear without consuming it from this process.
             let startup = ContinuousClock.now.advanced(by: .seconds(5))
             while true {
                 let flags = fcntl(pair[1], F_GETFL)
                 guard flags >= 0, worker.running, ContinuousClock.now < startup else {
                     throw UDPProbeError.failed
                 }
-                if flags & O_NONBLOCK != 0 { break }
+                if flags & O_NONBLOCK != 0 {
+                    let pending = recv(pair[1], &marker, 4, MSG_PEEK | MSG_DONTWAIT)
+                    if pending < 0 && errno == EAGAIN { break }
+                    guard pending == 4 || (pending < 0 && errno == EINTR) else { throw UDPProbeError.failed }
+                }
                 try await Task.sleep(for: .milliseconds(20))
             }
             let packet = EchoPacket(target: target)
             try packet.send(to: pair[0])
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            let start = ContinuousClock.now
+            var retries = [start.advanced(by: .seconds(1)), start.advanced(by: .seconds(3))][...]
             var received = false
             while worker.running && ContinuousClock.now < deadline {
                 var response = [UInt8](repeating: 0, count: 2048)
@@ -207,6 +217,11 @@ extension UDPReachability {
                     break
                 }
                 guard count == -1, errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
+                if let retry = retries.first, ContinuousClock.now >= retry {
+                    try Task.checkCancellation()
+                    try packet.send(to: pair[0])
+                    retries = retries.dropFirst()
+                }
                 try await Task.sleep(for: .milliseconds(25))
             }
             passed = received && worker.running

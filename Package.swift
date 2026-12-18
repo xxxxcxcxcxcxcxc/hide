@@ -7,7 +7,8 @@ let package = Package(
     dependencies: [.package(url: "https://github.com/jpsim/Yams.git", exact: "6.3.0")],
     targets: [
         .target(name: "HideTunnelLab"),
-        .target(name: "HideEngine"),
+        .target(name: "HideDarwin"),
+        .target(name: "HideEngine", dependencies: ["HideDarwin"]),
         .executableTarget(name: "HideTUNWorker", dependencies: ["HideEngine"]),
         .executableTarget(name: "Hide", dependencies: ["HideEngine", .product(name: "Yams", package: "Yams")], resources: [.process("Resources")]),
         .testTarget(name: "HideTests", dependencies: ["Hide", "HideTunnelLab", "HideEngine"])

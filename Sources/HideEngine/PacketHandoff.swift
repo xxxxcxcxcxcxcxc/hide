@@ -1,0 +1,78 @@
+import Darwin
+import Foundation
+import HideDarwin
+
+package enum PacketHandoff {
+    package enum Failure: Error { case invalidChannel, invalidPacketSocket, timeout, senderFailed }
+
+    /// The installed helper creates a new interface only. It never accepts a
+    /// profile, interface name, executable path or network configuration.
+    package static func sendNewTunnel() throws {
+        let fd = hide_open_utun(STDIN_FILENO)
+        guard fd >= 0 else { throw Failure.invalidChannel }
+        defer { close(fd) }
+        guard hide_send_packet_fd(STDIN_FILENO, fd) == 0 else { throw Failure.senderFailed }
+    }
+
+    package static func sendFixture() throws {
+        var sockets: [Int32] = [-1, -1]
+        guard geteuid() != 0, socketpair(AF_UNIX, SOCK_DGRAM, 0, &sockets) == 0 else {
+            throw Failure.invalidChannel
+        }
+        defer { close(sockets[0]); close(sockets[1]) }
+        var byte: UInt8 = 42
+        guard send(sockets[0], &byte, 1, 0) == 1,
+              hide_send_packet_fd(STDIN_FILENO, sockets[1]) == 0 else { throw Failure.senderFailed }
+        var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        guard poll(&client, 1, 3000) > 0 else { throw Failure.timeout }
+    }
+
+    package static func receive(channel: Int32, fixture: Bool) throws -> FileHandle {
+        let fd = hide_receive_packet_fd(channel)
+        guard fd >= 0 else { throw Failure.invalidPacketSocket }
+        let socket = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard (hide_utun_index(fd) > 0) != fixture else {
+            try socket.close()
+            throw Failure.invalidPacketSocket
+        }
+        return socket
+    }
+
+    package static func index(_ socket: FileHandle) -> Int32 {
+        hide_utun_index(socket.fileDescriptor)
+    }
+
+    /// Use the installed helper only after the external launcher authorizes it.
+    package static func request(fixtureWorker: URL? = nil) throws -> FileHandle {
+        var pair: [Int32] = [-1, -1]
+        guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
+            throw Failure.invalidChannel
+        }
+        let channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+        let sender = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+        defer { try? channel.close(); try? sender.close() }
+        let process = Process()
+        process.executableURL = fixtureWorker ?? URL(fileURLWithPath: "/usr/bin/sudo")
+        process.arguments = fixtureWorker == nil
+            ? ["-n", "/Library/PrivilegedHelperTools/org.hideclient.lab/HideTUNWorker", "--lend-utun"]
+            : ["--lend-fixture"]
+        process.standardInput = sender
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try sender.close()
+        var pending = pollfd(fd: pair[0], events: Int16(POLLIN), revents: 0)
+        guard poll(&pending, 1, 5000) > 0 else { throw Failure.timeout }
+        let socket = try receive(channel: pair[0], fixture: fixtureWorker != nil)
+        try channel.close()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while process.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        guard !process.isRunning, process.terminationReason == .exit, process.terminationStatus == 0 else {
+            try socket.close()
+            throw Failure.senderFailed
+        }
+        return socket
+    }
+}

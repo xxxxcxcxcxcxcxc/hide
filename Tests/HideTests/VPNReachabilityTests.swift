@@ -1,3 +1,4 @@
+import HideEngine
 import Darwin
 import Foundation
 import Testing
@@ -118,9 +119,10 @@ import Testing
 func udpProbeThroughPinnedMihomo() async throws {
     try await exerciseUDP(stack: nil)
     try await exerciseUDP(stack: .gvisor)
+    try await exerciseUDP(stack: .gvisor, dropFirst: true)
 }
 
-private func exerciseUDP(stack: TunnelSettings.Stack?) async throws {
+private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false) async throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -131,7 +133,7 @@ private func exerciseUDP(stack: TunnelSettings.Stack?) async throws {
     let child = Process()
     let output = Pipe()
     child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-    child.arguments = ["-B", fixture.path]
+    child.arguments = ["-B", fixture.path] + (dropFirst ? ["--drop-first"] : [])
     child.standardOutput = output
     try child.run()
     defer { if child.isRunning { child.terminate(); child.waitUntilExit() } }
@@ -153,7 +155,7 @@ private func exerciseUDP(stack: TunnelSettings.Stack?) async throws {
         profile["rules"] = config["rules"]
         let data = try JSONSerialization.data(withJSONObject: profile)
         let passed = try await UDPReachability.packetExchange(engine: engine, profile: data, target: target)
-        #expect(passed, "Native packet stack \(stack.rawValue)")
+        #expect(passed, "Native packet stack \(stack.rawValue), dropped first \(dropFirst)")
         return
     }
     let file = directory.appendingPathComponent("config.json")

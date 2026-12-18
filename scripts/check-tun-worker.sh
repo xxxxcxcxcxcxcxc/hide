@@ -2,14 +2,14 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 lab_args=(--run --skip-system-ipv6-check)
-if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped ]]; then
+if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped || $1 == --handoff ]]; then
     if [[ $1 == --interface-only ]]; then
         lab_args+=(--interface-only)
     fi
 elif (( EUID != 0 && $# == 3 )) && [[ $1 == --scoped && $2 == --probe-family && ( $3 == ipv4 || $3 == ipv6 ) ]]; then
     lab_args+=(--probe-family "$3")
 else
-    print -u2 'Run as a normal user with --offline, --interface-only or --scoped [--probe-family ipv4|ipv6].'
+    print -u2 'Run as a normal user with --offline, --handoff, --interface-only or --scoped [--probe-family ipv4|ipv6].'
     exit 2
 fi
 swift build --product HideTUNWorker
@@ -30,6 +30,8 @@ cleanup() {
         }
 }
 trap cleanup EXIT
-/usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 600 .build/mihomo-check/mihomo "$lab/mihomo"
 /usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 700 .build/debug/HideTUNWorker "$lab/HideTUNWorker"
+.build/debug/HideTUNWorker --verify-handoff .build/mihomo-check/mihomo
+[[ $1 != --handoff ]] || exit 0
+/usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 600 .build/mihomo-check/mihomo "$lab/mihomo"
 /usr/bin/python3 -B scripts/native-tun-lab.py "${lab_args[@]}"

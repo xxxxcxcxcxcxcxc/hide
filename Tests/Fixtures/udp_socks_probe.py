@@ -1,5 +1,7 @@
 """Echo one synthetic SOCKS datagram without forwarding it."""
 import socket
+import sys
+import select
 
 
 def exact(stream, count):
@@ -29,5 +31,14 @@ with socket.socket() as listener, socket.socket(socket.AF_INET, socket.SOCK_DGRA
         client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01" + relay.getsockname()[1].to_bytes(2, "big"))
         packet, peer = relay.recvfrom(512)
         assert packet[:10] == b"\x00\x00\x00\x01\xc0\x00\x02\x01\x30\x39"
-        relay.sendto(packet, peer)
-        stream.read(1)
+        if "--drop-first" not in sys.argv:
+            relay.sendto(packet, peer)
+        for _ in range(2):
+            readable, _, _ = select.select([client, relay], [], [], 5)
+            if relay not in readable:
+                break
+            retry, sender = relay.recvfrom(512)
+            assert retry == packet and sender == peer
+            relay.sendto(retry, sender)
+        else:
+            stream.read(1)

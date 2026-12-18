@@ -3,11 +3,11 @@ import Foundation
 
 /// Runs the pinned core as the current user. Interface setup, routes and OS DNS
 /// belong to the interface owner, never to this process.
-final class NativePacketEngine {
+package final class NativePacketEngine {
     private let directory: URL
     private var pid: pid_t = 0
 
-    init(binary: URL, profile: Data, packetSocket: Int32) throws {
+    package init(binary: URL, profile: Data, packetSocket: Int32) throws {
         var type: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         guard geteuid() != 0, packetSocket >= 3,
@@ -67,14 +67,14 @@ final class NativePacketEngine {
         return child
     }
 
-    var running: Bool {
+    package var running: Bool {
         guard pid > 0 else { return false }
         let result = waitpid(pid, nil, WNOHANG)
         if result == pid || (result < 0 && errno == ECHILD) { pid = 0 }
         return pid > 0
     }
 
-    func stop() async throws {
+    package func stop() async throws {
         if running {
             kill(pid, SIGTERM)
             let deadline = ContinuousClock.now.advanced(by: .seconds(2))

@@ -127,7 +127,13 @@ func supervise() throws {
 }
 
 do {
-    try supervise()
+    switch Array(CommandLine.arguments.dropFirst()) {
+    case ["--lend-utun"]: try PacketHandoff.sendNewTunnel()
+    case ["--lend-fixture"]: try PacketHandoff.sendFixture()
+    case let args where args.count == 2 && ["--verify-handoff", "--verify-local-handoff"].contains(args[0]):
+        try await checkHandoff(binary: URL(fileURLWithPath: args[1]), offline: args[0] == "--verify-local-handoff")
+    default: try supervise()
+    }
 } catch WorkerFailure.unverifiedProfileEngine {
     exit(EX_DATAERR)
 } catch {

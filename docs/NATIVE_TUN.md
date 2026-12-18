@@ -6,9 +6,15 @@ Inspector can validate the initial blocking configuration against the pinned App
 
 ## Native packet engine
 
-The Overview UDP check launches the pinned Mihomo binary as the current user. The launcher passes the packet socket on descriptor 3 and closes unrelated descriptors on exec. It disables automatic route installation, DNS changes and Darwin batched socket operations. The isolated socket pair has no assigned interface address, so this check uses gVisor and the profile MTU. The launcher waits for the core to set the socket nonblocking before sending a single IPv4 datagram with a random payload. A reply must match the reversed addresses, ports, lengths and payload. The pinned engine runs without a SOCKS inbound or a separate packet adapter on this path.
+The Overview UDP check launches the pinned Mihomo binary as the current user. The launcher passes the packet socket on descriptor 3 and closes unrelated descriptors on exec. It disables automatic route installation, DNS changes and Darwin batched socket operations. The isolated socket pair has no assigned interface address, so this check uses gVisor and the profile MTU. The launcher waits for the core to set the socket nonblocking and consume an empty local frame. It sends a random IPv4 UDP echo and can retry the same datagram at one and three seconds within the five-second deadline. A reply must match the reversed addresses, ports, lengths and payload. The pinned engine runs without a SOCKS inbound or a separate packet adapter on this path.
 
-The socket pair emulates the four-byte Darwin address family prefix. It does not create an operating system tunnel. The live path still needs an owned utun descriptor, a guarded handoff, independent interface and route verification, and cleanup on process loss. The separate privileged lab remains unchanged.
+The socket pair emulates the four-byte Darwin address family prefix. It does not create an operating system tunnel. The privileged lab can now test handoff separately. System traffic still requires guarded route installation and independent verification of DNS, interface ownership and recovery on process loss.
+
+### Descriptor handoff
+
+The offline suite passes a local datagram descriptor between processes on a private Unix socket using SCM_RIGHTS. It checks the marker, launches the pinned core as the ordinary user, and observes its descriptor setup. The live receiver rejects local datagram substitutes.
+
+The combined `--scoped` lab runs the interface handoff before its packet tests. The standalone `--handoff` diagnostic performs only the handoff stage after offline checks. The privileged sender creates a new utun without assigning addresses or routes and exits after passing it to the caller. It accepts no profile or interface name. The unprivileged receiver checks the kernel interface index, starts the pinned engine with blocking rules, closes its own descriptor and checks interface lifetime before and after engine shutdown. This live step has not been verified. A failed transfer stops the lab before any packet routes are installed.
 
 ## Profile handoff
 
