@@ -7,7 +7,7 @@ package enum PacketFilterPolicy {
     package enum Carrier: String { case tcp, udp }
 
     package struct Endpoint: Hashable {
-        private let address: String
+        package let address: String
         private let family: String
         private let port: Int
         private let carrier: Carrier
@@ -47,16 +47,20 @@ package enum PacketFilterPolicy {
         if case .blocked = phase {
             // Deliberately discard every prior transport and tunnel exception.
         } else {
-            guard valid(uplink, prefix: "en") else { throw Failure.invalidInterface }
+            guard supportsUplink(uplink) else { throw Failure.invalidInterface }
             guard (1...2).contains(endpoints.count) else { throw Failure.invalidEndpoint }
             lines += endpoints.map { $0.rule(on: uplink, uid: uid) }.sorted()
             if case .connected(let tunnel) = phase {
-                guard valid(tunnel, prefix: "utun") else { throw Failure.invalidInterface }
+                guard tunnel != uplink, valid(tunnel, prefix: "utun") else { throw Failure.invalidInterface }
                 lines.append("pass out quick on \(tunnel) all no state")
             }
         }
         lines.append("block drop out quick all")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    package static func supportsUplink(_ name: String) -> Bool {
+        valid(name, prefix: "en") || valid(name, prefix: "utun")
     }
 
     private static func valid(_ name: String, prefix: String) -> Bool {

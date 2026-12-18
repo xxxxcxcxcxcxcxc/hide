@@ -29,6 +29,39 @@ struct MihomoVPNConfiguration {
         })
     }
 
+    /// Only the selected numeric carriers need a route. Never resolve a name
+    /// through the system resolver just to produce a firewall preview.
+    func withObservedRoutes<T: Sendable>(
+        lookup: (String) async throws -> TransportRoute,
+        validate: (Self) async throws -> T
+    ) async throws -> T {
+        let addresses: [String]
+        do { addresses = try Set(filterEndpoints().map(\.address)).sorted() }
+        catch PacketFilterPolicy.Failure.requiresNumericAddress { return try await validate(self) }
+        guard !addresses.isEmpty else { throw TransportRoute.Failure.unavailable }
+        var routes: [String: TransportRoute] = [:]
+        for address in addresses {
+            try Task.checkCancellation()
+            routes[address] = try await lookup(address)
+        }
+        guard let route = routes.values.first,
+              PacketFilterPolicy.supportsUplink(route.interface) else {
+            throw TransportRoute.Failure.unavailable
+        }
+        guard routes.values.allSatisfy({ $0.interface == route.interface && $0.index == route.index }) else {
+            throw TransportRoute.Failure.differentInterfaces
+        }
+        var bound = self
+        bound.transportInterface = route.interface
+        let result = try await validate(bound)
+        for address in addresses {
+            try Task.checkCancellation()
+            guard try await lookup(address) == routes[address] else { throw TransportRoute.Failure.changed }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
     func encode() throws -> Data {
         if let name = transportInterface {
             let bytes = name.utf8

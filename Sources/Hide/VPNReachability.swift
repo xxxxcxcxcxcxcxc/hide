@@ -1,9 +1,10 @@
+import HideEngine
 import Darwin
 import Foundation
 
 /// Tests a single candidate against an HTTPS endpoint without installing any system routes.
 enum VPNReachability {
-    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL) async throws -> Bool {
+    static func verifyTCP(node: ImportedNode, engine: URL, port: UInt16, endpoint: URL, route: TransportRoute? = nil) async throws -> Bool {
         guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
               components.user == nil, components.password == nil, components.fragment == nil,
@@ -11,7 +12,7 @@ enum VPNReachability {
               !endpoint.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw VPNReachabilityError.invalidEndpoint
         }
-        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port)
+        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port, route: route)
         try await runtime.launch(binary: engine)
         do {
             let passed = try await request(endpoint: endpoint, port: runtime.port, username: runtime.username,

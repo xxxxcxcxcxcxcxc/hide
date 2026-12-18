@@ -9,7 +9,7 @@ private typealias PF = PacketFilterPolicy
     let hy = ImportedNode(name: "UDP", kind: .hysteria2, server: "2001:db8::1", port: 8443, options: [:])
     let unused = ImportedNode(name: "Other", kind: .wireguard, server: "192.0.2.98", port: 51820, options: [:])
     let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: .init(nodes: [vless, hy, unused]),
-                                      verified: .init(tcp: [vless.id, unused.id], udp: [hy.id]))
+                                      verified: .init(tcp: [vless.id, unused.id], udp: [hy.id]), transportInterface: "en0")
     let selected = try vpn.filterEndpoints()
     #expect(selected.count == 2)
     let blocked = try PF.render(.blocked, uplink: "en0", uid: 0, endpoints: selected)
@@ -26,7 +26,7 @@ private typealias PF = PacketFilterPolicy
         #expect(rules.hasSuffix("block drop out quick all\n"))
     }
     let result = try await MihomoNativeTUNPreflight.validateFilter(vpn: vpn)
-    #expect(result == .numeric)
+    #expect(result == .numeric("en0"))
 }
 
 @Test func filterDoesNotResolveServerNamesOrTrustRuleFragments() async throws {
@@ -44,6 +44,6 @@ private typealias PF = PacketFilterPolicy
             try PF.render(.connected(tunnel: name), uplink: "en0", uid: 0, endpoints: [endpoint])
         }
     }
-    #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "utun2", uid: 0, endpoints: [endpoint]) }
+    #expect(throws: PF.Failure.self) { try PF.render(.connected(tunnel: "utun2"), uplink: "utun2", uid: 0, endpoints: [endpoint]) }
     #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "en0", uid: 0, endpoints: []) }
 }

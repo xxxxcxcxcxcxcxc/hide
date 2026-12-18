@@ -1,3 +1,4 @@
+import HideEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -63,7 +64,7 @@ struct VPNProfileCheckView: View {
                                    value: report.udp ?? "Block · no probe sent")
                     LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
                 }.lineLimit(1)
-                Text("Mihomo accepted the configuration. " + report.filter.rawValue)
+                Text("Mihomo accepted the configuration. " + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if !message.isEmpty {
@@ -101,17 +102,17 @@ struct VPNProfileCheckView: View {
                 let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 let target = echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: .init(nodes: nodes), resolver: dns) { transport, node in
+                    candidates: .init(nodes: nodes), resolver: dns, lookup: TransportRoute.lookup) { transport, node, route in
                     try Task.checkCancellation()
                     switch transport {
                     case .tcp:
                         message = "Checking HTTPS through " + node.name
                         return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                            port: LocalListenerPort.reserve(), endpoint: url)
+                            port: LocalListenerPort.reserve(), endpoint: url, route: route)
                     case .udp:
                         message = "Checking UDP through " + node.name
                         guard let target else { throw VPNProfileCheck.Failure.noUDP }
-                        return try await UDPReachability.verify(node: node, engine: engine, target: target)
+                        return try await UDPReachability.verify(node: node, engine: engine, target: target, route: route)
                     }
                 }
                 message = "Checking TUN and firewall syntax…"
@@ -122,6 +123,7 @@ struct VPNProfileCheckView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 message = switch error {
+                case let route as TransportRoute.Failure: route.localizedDescription
                 case VPNProfileCheck.Failure.noTCP: "No server returned HTTPS 204."
                 case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP echo."
                 case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."

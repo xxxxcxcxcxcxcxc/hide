@@ -1,3 +1,4 @@
+import HideEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,7 +11,7 @@ struct NativeTUNPreflightView: View {
             switch self {
             case .idle: "Choose the pinned Mihomo binary to validate a TUN configuration."
             case .running: "Checking the binary and configuration…"
-            case .passed(let filter): "Mihomo accepted the configuration. \(filter.rawValue) No rules were installed."
+            case .passed(let filter): "Mihomo accepted the configuration. \(filter.description) No rules were installed."
             case .failed(let reason): reason
             }
         }
@@ -113,17 +114,10 @@ struct NativeTUNPreflightView: View {
                 } else {
                     configuration = nil
                 }
-                try await MihomoNativeTUNPreflight.validate(binary: binary, vpn: configuration, protectedDNS: dns,
-                                                            tunnel: identity.tunnelSettings)
+                let filter = try await MihomoNativeTUNPreflight.validateProfile(
+                    binary: binary, vpn: configuration, dns: dns, tunnel: identity.tunnelSettings)
                 try Task.checkCancellation()
-                do {
-                    let filter = try await MihomoNativeTUNPreflight.validateFilter(vpn: configuration)
-                    try Task.checkCancellation()
-                    result = .passed(filter)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    result = .failed("Mihomo accepted the configuration. PF validation failed. No rules were installed.")
-                }
+                result = .passed(filter)
             } catch {
                 guard !Task.isCancelled else { return }
                 result = .failed(message(for: error))
@@ -133,12 +127,13 @@ struct NativeTUNPreflightView: View {
 
     private func message(for error: Error) -> String {
         switch error {
+        case let route as TransportRoute.Failure: route.localizedDescription
         case MihomoPreflightError.unverifiedBinary:
             "Select the pinned Mihomo v1.19.35 Apple Silicon binary."
         case MihomoPreflightError.timedOut:
             "Mihomo did not finish the configuration check in time."
         case MihomoPreflightError.configurationRejected:
-            "Mihomo rejected the configuration."
+            "Mihomo or PF rejected the configuration."
         default:
             "The binary could not be opened or checked."
         }

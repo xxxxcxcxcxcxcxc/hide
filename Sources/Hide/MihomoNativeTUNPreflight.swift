@@ -73,10 +73,29 @@ struct MihomoNativeTUNPreflight {
         return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/HideTUNWorker")
     }
 
-    enum FilterCheck: String {
-        case blocked = "PF accepted the blocking rules."
-        case numeric = "PF accepted all three rule sets with sample interfaces."
-        case hostname = "PF checked blocking only. Server names need a verified IP address."
+    static func validateProfile(binary: URL, vpn: MihomoVPNConfiguration?, dns: ProtectedDNS?,
+                                tunnel: TunnelSettings,
+                                lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> FilterCheck {
+        guard let vpn else {
+            try await validate(binary: binary, protectedDNS: dns, tunnel: tunnel)
+            return try await validateFilter(vpn: nil)
+        }
+        return try await vpn.withObservedRoutes(lookup: lookup) { bound in
+            try await validate(binary: binary, vpn: bound, protectedDNS: dns, tunnel: tunnel)
+            return try await validateFilter(vpn: bound)
+        }
+    }
+
+    enum FilterCheck: Equatable {
+        case blocked, numeric(String), hostname
+
+        var description: String {
+            switch self {
+            case .blocked: "PF accepted the blocking rules."
+            case .numeric(let name): "PF accepted all three rule sets using \(name) and a sample tunnel."
+            case .hostname: "PF checked blocking only. Server names need a verified IP address."
+            }
+        }
     }
 
     static func validateFilter(vpn: MihomoVPNConfiguration?) async throws -> FilterCheck {
@@ -87,7 +106,7 @@ struct MihomoNativeTUNPreflight {
         let file = directory.appendingPathComponent("anchor.conf")
         func validatePhase(_ phase: PacketFilterPolicy.Phase, endpoints: Set<PacketFilterPolicy.Endpoint>) async throws {
             try Task.checkCancellation()
-            let rules = try PacketFilterPolicy.render(phase, uplink: "en0", uid: 0, endpoints: endpoints)
+            let rules = try PacketFilterPolicy.render(phase, uplink: vpn?.transportInterface ?? "", uid: 0, endpoints: endpoints)
             try Data(rules.utf8).write(to: file)
             try await check(URL(fileURLWithPath: "/sbin/pfctl"),
                             ["-n", "-a", "org.hideclient.check", "-f", file.path], in: directory)
@@ -97,9 +116,10 @@ struct MihomoNativeTUNPreflight {
         let endpoints: Set<PacketFilterPolicy.Endpoint>
         do { endpoints = try vpn.filterEndpoints() }
         catch PacketFilterPolicy.Failure.requiresNumericAddress { return .hostname }
+        guard let uplink = vpn.transportInterface else { throw TransportRoute.Failure.unavailable }
         try await validatePhase(.starting, endpoints: endpoints)
-        try await validatePhase(.connected(tunnel: "utun999"), endpoints: endpoints)
-        return .numeric
+        try await validatePhase(.connected(tunnel: uplink == "utun999" ? "utun998" : "utun999"), endpoints: endpoints)
+        return .numeric(uplink)
     }
 
     private static func check(_ executable: URL, _ arguments: [String], in directory: URL,

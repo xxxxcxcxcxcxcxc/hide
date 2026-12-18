@@ -1,3 +1,4 @@
+import HideEngine
 import Darwin
 import Foundation
 
@@ -21,11 +22,11 @@ struct UDPEchoTarget {
 }
 
 enum UDPReachability {
-    static func verify(node: ImportedNode, engine: URL, target: UDPEchoTarget) async throws -> Bool
+    static func verify(node: ImportedNode, engine: URL, target: UDPEchoTarget, route: TransportRoute? = nil) async throws -> Bool
     {
         let localPort = try LocalListenerPort.reserve()
         let runtime = try MihomoTorUpstreamRuntime(
-            probeNode: node, port: localPort, udpProbe: target)
+            probeNode: node, port: localPort, udpProbe: target, route: route)
         try await runtime.launch(binary: engine)
         do {
             let result = try await probe(

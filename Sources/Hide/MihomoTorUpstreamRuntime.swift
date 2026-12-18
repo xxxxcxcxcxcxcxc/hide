@@ -1,12 +1,14 @@
+import HideEngine
 import Darwin
 import Foundation
 
-/// A temporary SOCKS listener used only for the Tor entry connection.
+/// A private SOCKS listener for a Tor entry or a single scoped check.
 actor MihomoTorUpstreamRuntime {
     nonisolated let port: UInt16
     nonisolated let username = UUID().uuidString
     nonisolated let password = UUID().uuidString
     private let node: ImportedNode
+    private let route: TransportRoute?
     private let udpProbe: UDPEchoTarget?
     private var session: Session?
 
@@ -22,15 +24,17 @@ actor MihomoTorUpstreamRuntime {
         }
         self.port = port
         self.node = node
+        self.route = nil
         self.udpProbe = nil
     }
 
     /// The probe listener never implies a verified or system-protected connection.
-    init(probeNode: ImportedNode, port: UInt16, udpProbe: UDPEchoTarget? = nil) throws {
+    init(probeNode: ImportedNode, port: UInt16, udpProbe: UDPEchoTarget? = nil, route: TransportRoute? = nil) throws {
         guard port >= 1024 else { throw MihomoTorUpstreamError.invalidPort }
         guard udpProbe == nil || probeNode.supportsUDP else { throw MihomoTorUpstreamError.noVerifiedVPN }
         self.port = port
         node = probeNode
+        self.route = route
         self.udpProbe = udpProbe
     }
 
@@ -42,6 +46,8 @@ actor MihomoTorUpstreamRuntime {
 
     func configuration() throws -> Data {
         let name = VPNSelection.server(node).outbound
+        var proxy = node.config(named: name)
+        if let route { proxy["interface-name"] = route.interface }
         return try JSONSerialization.data(withJSONObject: [
             "mode": "rule",
             "allow-lan": false,
@@ -50,7 +56,7 @@ actor MihomoTorUpstreamRuntime {
                 "port": Int(port), "udp": udpProbe != nil, "users": [["username": username, "password": password]]
             ]],
             "log-level": "silent",
-            "proxies": [node.config(named: name)],
+            "proxies": [proxy],
             "rules": udpProbe.map { target in
                 ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(IP-CIDR,\(target.host)/32,no-resolve)),\(name)",
                  "MATCH,REJECT"]
