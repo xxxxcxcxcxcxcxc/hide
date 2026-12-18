@@ -1,5 +1,7 @@
 """Run the actual worker and pinned engine without privileges or a TUN."""
+import json
 import os
+import runpy
 from pathlib import Path
 import select
 import subprocess
@@ -19,6 +21,27 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(args=args):
                 with subprocess.Popen([WORKER, *args], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
                     self.assertEqual(worker.wait(timeout=5), 1)
+
+    def test_scoped_config_matches_packet_lab(self):
+        lab = runpy.run_path(str(ROOT / "scripts/native-tun-lab.py"))
+        path = lab["executable_path"]()
+        addresses = ["192.0.2.23", "2001:db8:14::14"]
+        expected = lab["config"](18080, path, lab["worker_targets"](addresses))
+        result = subprocess.run([WORKER, "--check", ENGINE, "--scoped", "18080", *addresses, path],
+                                check=True, capture_output=True, timeout=10)
+        self.assertEqual(json.loads(result.stdout), expected)
+
+    def test_scope_cannot_widen_routes_or_inject_rules(self):
+        valid = ["18080", "192.0.2.14", "2001:db8:14::14", "/usr/bin/python3"]
+        for index, value in [(0, "0"), (0, "65536"), (1, "0.0.0.0/0"), (2, "::/0"),
+                             (3, "/tmp/test),DIRECT"), (3, "relative")]:
+            args = valid.copy()
+            args[index] = value
+            with self.subTest(value=value):
+                result = subprocess.run([WORKER, "--check", ENGINE, "--scoped", *args],
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(result.stdout)
 
     def test_lease(self):
         for action in ("eof", "signal", "child-exit"):

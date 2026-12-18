@@ -27,7 +27,7 @@ Start with the unprivileged configuration check:
 In a local Terminal, authenticate and launch the live test as your normal user. The password prompt belongs to macOS.
 
 ```sh
-sudo -v && /usr/bin/python3 -B scripts/native-tun-lab.py --run
+./scripts/check-tun-worker.sh --scoped
 ```
 
 The launcher starts a loopback test relay and a temporary root worker. The launcher picks an unused documentation address in each family. It skips any candidate with an existing host route, and the worker checks again before it starts. It verifies both documentation-address routes resolve to a newly created `utun`, checks that the default routes and DNS match their initial state, and sends TCP and UDP probes from selected executables. For each selected IP family it also checks that Mihomo logs its rejection of a TCP connection from an unlisted process to that family's test address. The lab has no default route, external test target or persistent privileged service. The worker stops after the launcher disconnects or after 35 seconds, whichever comes first. The launcher checks cleanup before reporting success.
@@ -45,9 +45,9 @@ Use the interface-only mode if the combined test cannot find the correct route. 
 
 Run either command as a normal user. The offline check builds the Swift worker, validates the fixed interface configuration with the pinned engine and tests child shutdown with TUN disabled. The second command repeats these checks, requests administrator authorization and creates a temporary root-only directory under `/Library/PrivilegedHelperTools/org.hideclient.lab`. It refuses an existing directory and removes its own files on normal exit.
 
-The interface worker accepts a fixed command with an optional IPv6 check override. The launcher enables that override for hosts without an IPv6 default route. The worker verifies the installed engine digest before running its private copy. It stops the engine on pipe closure, a termination signal or a 35-second deadline. Abrupt loss of the worker itself can leave the child or temporary files behind. This mode has no PF guard. The scoped packet lab still uses the Python worker.
+The interface worker accepts a fixed command with an optional IPv6 check override. The launcher enables that override for hosts without an IPv6 default route. The worker verifies the installed engine digest before running its private copy. It stops the engine on pipe closure, a termination signal or a 35-second deadline. Abrupt loss of the worker itself can leave the child or temporary files behind. Neither mode has a PF guard. In scoped mode the Swift worker validates the reserved addresses, checks for conflicting host routes and builds the engine configuration. Python only runs as the normal user.
 
-If interface setup succeeds, use `--run --probe-family ipv4` or `--run --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
+If interface setup succeeds, use `--scoped --probe-family ipv4` or `--scoped --probe-family ipv6` to check packet delivery for one family at a time. Both reserved host routes remain in the config, because sing-tun may install broad routes for an enabled IP family when its explicit route list is missing. The launcher checks both default routes and DNS in each mode. A packet is sent only after the selected test route resolves to the new interface with the expected lab addresses.
 
 A successful lab establishes only scoped interception, the selected process rules and route cleanup. Full-system coverage, DNS interception and kill-switch behavior still require separate tests.
 

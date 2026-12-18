@@ -1,15 +1,22 @@
 #!/bin/zsh
 set -euo pipefail
 cd "${0:A:h:h}"
-if (( EUID == 0 )) || [[ $# != 1 || ( $1 != --offline && $1 != --interface-only ) ]]; then
-    print -u2 'Run as a normal user with --offline or --interface-only.'
+lab_args=(--run --skip-system-ipv6-check)
+if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped ]]; then
+    if [[ $1 == --interface-only ]]; then
+        lab_args+=(--interface-only)
+    fi
+elif (( EUID != 0 && $# == 3 )) && [[ $1 == --scoped && $2 == --probe-family && ( $3 == ipv4 || $3 == ipv6 ) ]]; then
+    lab_args+=(--probe-family "$3")
+else
+    print -u2 'Run as a normal user with --offline, --interface-only or --scoped [--probe-family ipv4|ipv6].'
     exit 2
 fi
 swift build --product HideTUNWorker
 /usr/bin/python3 -B Tests/Fixtures/tun_worker_test.py
 /usr/bin/python3 -B Tests/Fixtures/native_tun_targets.py
 .build/debug/HideTUNWorker --check .build/mihomo-check/mihomo
-[[ $1 == --interface-only ]] || exit 0
+[[ $1 != --offline ]] || exit 0
 
 # Only this explicit mode installs a temporary, non-setuid worker.
 lab=/Library/PrivilegedHelperTools/org.hideclient.lab
@@ -25,4 +32,4 @@ cleanup() {
 trap cleanup EXIT
 /usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 600 .build/mihomo-check/mihomo "$lab/mihomo"
 /usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 700 .build/debug/HideTUNWorker "$lab/HideTUNWorker"
-/usr/bin/python3 -B scripts/native-tun-lab.py --run --interface-only --skip-system-ipv6-check
+/usr/bin/python3 -B scripts/native-tun-lab.py "${lab_args[@]}"

@@ -12,14 +12,20 @@ func supervise() throws {
     let offline = args.first == "--offline"
     let check = args.first == "--check"
     let engine: URL
+    var scope: PacketScope?
+    var skipIPv6Check = false
     if offline || check {
-        guard geteuid() != 0, args.count == 2 else { throw WorkerFailure.invalidRequest }
+        guard geteuid() != 0, args.count >= 2 else { throw WorkerFailure.invalidRequest }
         engine = URL(fileURLWithPath: args[1])
-    } else {
-        guard geteuid() == 0, args == ["--interface-only"] ||
-              args == ["--interface-only", "--skip-system-ipv6-check"] else {
-            throw WorkerFailure.invalidRequest
+        if args.count > 2 {
+            guard check else { throw WorkerFailure.invalidRequest }
+            scope = try PacketScope(Array(args.dropFirst(2)))
         }
+    } else {
+        guard geteuid() == 0 else { throw WorkerFailure.invalidRequest }
+        skipIPv6Check = args.last == "--skip-system-ipv6-check"
+        let request = skipIPv6Check ? Array(args.dropLast()) : args
+        if request != ["--interface-only"] { scope = try PacketScope(request) }
         engine = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/org.hideclient.lab/mihomo")
     }
     if !check {
@@ -40,7 +46,7 @@ func supervise() throws {
     defer { try? files.removeItem(at: directory) }
     let executable = try PinnedMihomo.stage(binary: engine, in: directory)
     let config = directory.appendingPathComponent("config.json")
-    let settings: [String: Any] = [
+    var settings: [String: Any] = [
         "mode": "rule", "log-level": "silent", "ipv6": true, "allow-lan": false,
         "dns": ["enable": false, "fake-ip-range": "198.18.25.1/16"],
         "tun": ["enable": !offline, "auto-route": false, "auto-detect-interface": false,
@@ -48,7 +54,10 @@ func supervise() throws {
                 "inet6-address": ["fd7d:25ca:3510:90::1/126"]],
         "rules": ["MATCH,REJECT"]
     ]
-    try JSONSerialization.data(withJSONObject: settings, options: .withoutEscapingSlashes).write(to: config)
+    try scope?.apply(to: &settings)
+    let data = try JSONSerialization.data(withJSONObject: settings, options: .withoutEscapingSlashes)
+    try data.write(to: config)
+    if !check { try scope?.checkRoutes() }
     var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
     guard stopping == 0, check || poll(&client, 1, 0) == 0 else { throw WorkerFailure.lostClient }
 
@@ -57,10 +66,10 @@ func supervise() throws {
     child.currentDirectoryURL = directory
     child.arguments = (check ? ["-t"] : []) + ["-d", directory.path, "-f", config.path]
     var environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": directory.path]
-    if !offline && !check && args.count == 2 { environment["SKIP_SYSTEM_IPV6_CHECK"] = "1" }
+    if skipIPv6Check { environment["SKIP_SYSTEM_IPV6_CHECK"] = "1" }
     child.environment = environment
     child.standardInput = FileHandle.nullDevice
-    child.standardOutput = FileHandle.nullDevice
+    child.standardOutput = scope != nil && !check ? FileHandle.standardOutput : FileHandle.nullDevice
     child.standardError = FileHandle.nullDevice
     try child.run()
     defer {
@@ -76,6 +85,7 @@ func supervise() throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while child.isRunning && stopping == 0 && ContinuousClock.now < deadline { usleep(20_000) }
         guard !child.isRunning, child.terminationStatus == 0 else { throw WorkerFailure.engineExited }
+        if scope != nil { try FileHandle.standardOutput.write(contentsOf: data) }
         return
     }
     if offline { print("child \(child.processIdentifier)"); fflush(stdout) }
