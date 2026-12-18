@@ -118,6 +118,7 @@ import Testing
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
 func udpProbeThroughPinnedMihomo() async throws {
     try await exerciseUDP(stack: nil)
+    try await exerciseUDP(stack: nil, dropFirst: true)
     try await exerciseUDP(stack: .gvisor)
     try await exerciseUDP(stack: .gvisor, dropFirst: true)
 }

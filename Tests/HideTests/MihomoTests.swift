@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 import Testing
 @testable import Hide
 
@@ -340,6 +341,17 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
             #expect(tun["stack"] as? String == stack.rawValue.lowercased())
             #expect(tun["route-address"] as? [String] == ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"])
             #expect(config["rules"] as? [String] == ["MATCH,REJECT"])
+            let native = try NativePacketEngine.configuration(profile: data)
+            let actual = try #require(JSONSerialization.jsonObject(with: native) as? [String: Any])
+            let reader = try #require(actual["tun"] as? [String: Any])
+            #expect(reader["file-descriptor"] as? Int == 3)
+            #expect(reader["route-address"] == nil)
+            #expect(reader["dns-hijack"] == nil)
+            #expect(reader["auto-route"] as? Bool == false)
+            #expect(reader["mtu"] as? Int == mtu.rawValue)
+            #expect(reader["stack"] as? String == stack.rawValue.lowercased())
+            #expect(actual["rules"] as? [String] == ["MATCH,REJECT"])
+            #expect(try NativePacketEngine.configuration(profile: native) == native)
         }
     }
 }

@@ -146,15 +146,25 @@ enum UDPReachability {
         let ipBytes = withUnsafeBytes(of: &ip) { Array($0) }
         let packet = [UInt8](
             [0, 0, 0, 1] + ipBytes + [UInt8(port >> 8), UInt8(port & 255)] + nonce)
-        try await ready(udp, Int32(POLLOUT))
-        guard
-            packet.withUnsafeBytes({ Darwin.send(udp, $0.baseAddress, $0.count, 0) })
-                == packet.count
-        else { throw UDPProbeError.failed }
+        // Keep the association and nonce across retries. A second handshake
+        // would test a different relay and discard late replies.
+        let start = ContinuousClock.now
+        var sends = [start, start.advanced(by: .seconds(1)), start.advanced(by: .seconds(3))][...]
         var received = [UInt8](repeating: 0, count: 512)
-        try await ready(udp, Int32(POLLIN))
-        let count = Darwin.recv(udp, &received, received.count, 0)
-        return count == packet.count && Array(received.prefix(max(count, 0))) == packet
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            if let next = sends.first, ContinuousClock.now >= next {
+                try await ready(udp, Int32(POLLOUT))
+                guard packet.withUnsafeBytes({ Darwin.send(udp, $0.baseAddress, $0.count, 0) }) == packet.count
+                else { throw UDPProbeError.failed }
+                sends = sends.dropFirst()
+            }
+            let count = Darwin.recv(udp, &received, received.count, 0)
+            if count >= 0 { return count == packet.count && received.prefix(count).elementsEqual(packet) }
+            guard errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw UDPProbeError.failed
     }
 }
 

@@ -3,7 +3,7 @@ import Darwin
 /// Standalone anchor contents. The caller must independently verify anchor
 /// reachability, state handling, interface ownership and the engine UID.
 package enum PacketFilterPolicy {
-    package enum Failure: Error { case invalidInterface, invalidEndpoint, requiresNumericAddress }
+    package enum Failure: Error { case invalidInterface, invalidEndpoint, requiresNumericAddress, invalidUser }
     package enum Carrier: String { case tcp, udp }
 
     package struct Endpoint: Hashable {
@@ -47,6 +47,7 @@ package enum PacketFilterPolicy {
         if case .blocked = phase {
             // Deliberately discard every prior transport and tunnel exception.
         } else {
+            guard uid != 0, uid != uid_t.max else { throw Failure.invalidUser }
             guard supportsUplink(uplink) else { throw Failure.invalidInterface }
             guard (1...2).contains(endpoints.count) else { throw Failure.invalidEndpoint }
             lines += endpoints.map { $0.rule(on: uplink, uid: uid) }.sorted()

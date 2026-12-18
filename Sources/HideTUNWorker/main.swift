@@ -83,13 +83,22 @@ func supervise() async throws {
         try await waitForReader(core, fd: socket.fileDescriptor)
         let index = PacketHandoff.index(socket)
         try socket.close()
+        if let scope {
+            try await TransportRoute.verifyTunnel(index: index, ipv4: scope.v4, ipv6: scope.v6)
+            guard core.running else { throw WorkerFailure.engineExited }
+        }
         if offline { print("child \(core.processIdentifier)") }
         else { print("Hide packet reader ready \(index)") }
         fflush(stdout)
         let deadline = ContinuousClock.now.advanced(by: .seconds(35))
+        var nextRouteCheck = ContinuousClock.now.advanced(by: .milliseconds(500))
         while stopping == 0 && ContinuousClock.now < deadline {
             guard core.running else { throw WorkerFailure.engineExited }
             if poll(&client, 1, 100) != 0 { break }
+            if let scope, ContinuousClock.now >= nextRouteCheck {
+                try await TransportRoute.verifyTunnel(index: index, ipv4: scope.v4, ipv6: scope.v6)
+                nextRouteCheck = ContinuousClock.now.advanced(by: .milliseconds(500))
+            }
         }
         try await core.stop()
         return
@@ -140,6 +149,9 @@ do {
     case let args where args.first == "--lend-lab": try LabInterface.lend(Array(args.dropFirst()))
     default: try await supervise()
     }
+} catch is TransportRoute.Failure {
+    FileHandle.standardError.write(Data("Worker: cannot verify both lab routes on the leased interface.\n".utf8))
+    exit(1)
 } catch WorkerFailure.unverifiedProfileEngine {
     exit(EX_DATAERR)
 } catch {

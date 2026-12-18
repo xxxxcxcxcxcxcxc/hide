@@ -26,7 +26,7 @@ For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endp
 
 The UDP profile check sends a synthetic IPv4 packet through the pinned Mihomo native packet engine on a private socket pair. It uses gVisor for this isolated exchange because System and Mixed require an assigned interface address. The selected profile stack is still checked separately for configuration syntax. Inspector retains the independent SOCKS echo check.
 
-The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo and PF validate syntax without installing routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
+The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo checks the same descriptor-based configuration used by the packet reader. PF checks rules for the current user. Neither check installs routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
 
 ## One place to manage your connection
 

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HideEngine
 
 /// Only the unprivileged syntax checker accepts app-generated profiles.
 /// The live worker always constructs its own settings from fixed inputs.
@@ -22,7 +23,7 @@ enum ProfileInput {
               let rules = profile["rules"] as? [String], rules.last == "MATCH,REJECT",
               rules.allSatisfy({ !$0.uppercased().contains("DIRECT") })
         else { throw WorkerFailure.invalidRequest }
-        // Re-encode the parsed object so the engine sees the same keys we checked.
-        return try JSONSerialization.data(withJSONObject: profile, options: .withoutEscapingSlashes)
+        // The helper owns the requested routes. Check exactly what the unprivileged core receives.
+        return try NativePacketEngine.configuration(profile: data)
     }
 }

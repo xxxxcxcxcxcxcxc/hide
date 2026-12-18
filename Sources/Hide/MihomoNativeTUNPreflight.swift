@@ -106,7 +106,7 @@ struct MihomoNativeTUNPreflight {
         let file = directory.appendingPathComponent("anchor.conf")
         func validatePhase(_ phase: PacketFilterPolicy.Phase, endpoints: Set<PacketFilterPolicy.Endpoint>) async throws {
             try Task.checkCancellation()
-            let rules = try PacketFilterPolicy.render(phase, uplink: vpn?.transportInterface ?? "", uid: 0, endpoints: endpoints)
+            let rules = try PacketFilterPolicy.render(phase, uplink: vpn?.transportInterface ?? "", uid: geteuid(), endpoints: endpoints)
             try Data(rules.utf8).write(to: file)
             try await check(URL(fileURLWithPath: "/sbin/pfctl"),
                             ["-n", "-a", "org.hideclient.check", "-f", file.path], in: directory)

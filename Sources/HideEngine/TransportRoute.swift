@@ -44,6 +44,19 @@ package struct TransportRoute: Equatable, Sendable {
         return nil
     }
 
+    /// Recheck both families against the descriptor owner, even during a single-family probe.
+    package static func verifyTunnel(index: Int32, ipv4: String, ipv6: String,
+                                     lookup: (String) async throws -> Self = Self.lookup) async throws {
+        guard index > 0, !ipv4.contains(":"), ipv6.contains(":"),
+              isNumeric(ipv4), isNumeric(ipv6) else { throw Failure.unavailable }
+        let v4 = try await lookup(ipv4)
+        let v6 = try await lookup(ipv6)
+        guard v4.index == UInt32(index), v6.index == v4.index, v4.interface == v6.interface,
+              v4.interface.hasPrefix("utun"), PacketFilterPolicy.supportsUplink(v4.interface) else {
+            throw Failure.changed
+        }
+    }
+
     package static func lookup(_ address: String) async throws -> Self {
         try Task.checkCancellation()
         guard let destination = destinationBytes(address) else { throw Failure.unavailable }

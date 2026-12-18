@@ -11,8 +11,28 @@ package final class NativePacketEngine {
         var type: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         guard geteuid() != 0, packetSocket >= 3,
-              getsockopt(packetSocket, SOL_SOCKET, SO_TYPE, &type, &size) == 0, type == SOCK_DGRAM,
-              var config = try JSONSerialization.jsonObject(with: profile) as? [String: Any],
+              getsockopt(packetSocket, SOL_SOCKET, SO_TYPE, &type, &size) == 0, type == SOCK_DGRAM else {
+            throw MihomoPreflightError.configurationRejected
+        }
+        let data = try Self.configuration(profile: profile, labDiagnostics: labDiagnostics)
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            let core = try PinnedMihomo.stage(binary: binary, in: directory)
+            let file = directory.appendingPathComponent("config.json")
+            try data.write(to: file)
+            try Task.checkCancellation()
+            pid = try Self.spawn(core: core, file: file, socket: packetSocket, diagnostics: labDiagnostics)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    /// Both the syntax checker and the packet reader consume this representation.
+    package static func configuration(profile: Data, labDiagnostics: Bool = false) throws -> Data {
+        guard var config = try JSONSerialization.jsonObject(with: profile) as? [String: Any],
               var tun = config["tun"] as? [String: Any], tun["enable"] as? Bool == true,
               let rules = config["rules"] as? [String], rules.last == "MATCH,REJECT",
               !rules.contains(where: { $0.uppercased().contains("DIRECT") }) else {
@@ -22,24 +42,17 @@ package final class NativePacketEngine {
         tun["auto-route"] = false
         tun["auto-detect-interface"] = false
         tun["dns-mode"] = "disabled"
+        if let dns = config["dns"] as? [String: Any], dns["enable"] as? Bool == true {
+            tun["dns-hijack"] = ["any:53", "tcp://any:53"]
+        } else {
+            tun.removeValue(forKey: "dns-hijack")
+        }
         tun["recvmsgx"] = false
         tun["sendmsgx"] = false
         tun.removeValue(forKey: "route-address")
         config["tun"] = tun
         config["log-level"] = labDiagnostics ? "info" : "silent"
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        do {
-            let core = try PinnedMihomo.stage(binary: binary, in: directory)
-            let file = directory.appendingPathComponent("config.json")
-            try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: file)
-            try Task.checkCancellation()
-            pid = try Self.spawn(core: core, file: file, socket: packetSocket, diagnostics: labDiagnostics)
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            throw error
-        }
+        return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     private static func spawn(core: URL, file: URL, socket: Int32, diagnostics: Bool) throws -> pid_t {

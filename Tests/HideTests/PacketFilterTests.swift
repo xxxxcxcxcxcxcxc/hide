@@ -12,15 +12,20 @@ private typealias PF = PacketFilterPolicy
                                       verified: .init(tcp: [vless.id, unused.id], udp: [hy.id]), transportInterface: "en0")
     let selected = try vpn.filterEndpoints()
     #expect(selected.count == 2)
-    let blocked = try PF.render(.blocked, uplink: "en0", uid: 0, endpoints: selected)
+    let blocked = try PF.render(.blocked, uplink: "en0", uid: 501, endpoints: selected)
     #expect(!blocked.contains("en0"))
     #expect(!blocked.contains("utun"))
-    let starting = try PF.render(.starting, uplink: "en0", uid: 0, endpoints: selected)
-    #expect(starting.contains("on en0 inet proto tcp to 192.0.2.23 port = 443 user = 0 no state"))
-    #expect(starting.contains("on en0 inet6 proto udp to 2001:db8::1 port = 8443 user = 0 no state"))
+    for invalid in [UInt32(0), UInt32.max] {
+        #expect(throws: PF.Failure.invalidUser) {
+            try PF.render(.starting, uplink: "en0", uid: invalid, endpoints: selected)
+        }
+    }
+    let starting = try PF.render(.starting, uplink: "en0", uid: 501, endpoints: selected)
+    #expect(starting.contains("on en0 inet proto tcp to 192.0.2.23 port = 443 user = 501 no state"))
+    #expect(starting.contains("on en0 inet6 proto udp to 2001:db8::1 port = 8443 user = 501 no state"))
     #expect(!starting.contains("192.0.2.98"))
     #expect(!starting.contains("utun"))
-    let active = try PF.render(.connected(tunnel: "utun4"), uplink: "en0", uid: 0, endpoints: selected)
+    let active = try PF.render(.connected(tunnel: "utun4"), uplink: "en0", uid: 501, endpoints: selected)
     #expect(active.contains("pass out quick on utun4 all no state"))
     for rules in [blocked, starting, active] {
         #expect(rules.hasSuffix("block drop out quick all\n"))
@@ -41,9 +46,9 @@ private typealias PF = PacketFilterPolicy
     let endpoint = try PF.Endpoint(address: "192.0.2.1", port: 443, carrier: .tcp)
     for name in ["lo0", "utun", "utun0\npass all", "en0", "utun1:network"] {
         #expect(throws: PF.Failure.self) {
-            try PF.render(.connected(tunnel: name), uplink: "en0", uid: 0, endpoints: [endpoint])
+            try PF.render(.connected(tunnel: name), uplink: "en0", uid: 501, endpoints: [endpoint])
         }
     }
-    #expect(throws: PF.Failure.self) { try PF.render(.connected(tunnel: "utun2"), uplink: "utun2", uid: 0, endpoints: [endpoint]) }
-    #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "en0", uid: 0, endpoints: []) }
+    #expect(throws: PF.Failure.self) { try PF.render(.connected(tunnel: "utun2"), uplink: "utun2", uid: 501, endpoints: [endpoint]) }
+    #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "en0", uid: 501, endpoints: []) }
 }

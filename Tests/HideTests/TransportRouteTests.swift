@@ -80,3 +80,30 @@ func systemRouteMatchesKernelUtility() async throws {
         #expect(filter == .numeric(observed.interface))
     }
 }
+
+@Test func tunnelReaderRequiresBothRoutesOnItsOwnInterface() async throws {
+    let v4 = "192.0.2.23"
+    let v6 = "2001:db8:14::14"
+    let owned = TransportRoute(interface: "utun7", index: 17)
+    try await TransportRoute.verifyTunnel(index: 17, ipv4: v4, ipv6: v6) { _ in owned }
+    for other in [TransportRoute(interface: "utun7", index: 18),
+                  TransportRoute(interface: "utun6", index: 17),
+                  TransportRoute(interface: "en0", index: 3)] {
+        for changed in [v4, v6] {
+            await #expect(throws: TransportRoute.Failure.changed) {
+                try await TransportRoute.verifyTunnel(index: 17, ipv4: v4, ipv6: v6) {
+                    $0 == changed ? other : owned
+                }
+            }
+        }
+    }
+    await #expect(throws: TransportRoute.Failure.unavailable) {
+        try await TransportRoute.verifyTunnel(index: 17, ipv4: v4, ipv6: v4) { _ in owned }
+    }
+    await #expect(throws: TransportRoute.Failure.unavailable) {
+        try await TransportRoute.verifyTunnel(index: 17, ipv4: v4, ipv6: v6) { address in
+            if address == v6 { throw TransportRoute.Failure.unavailable }
+            return owned
+        }
+    }
+}

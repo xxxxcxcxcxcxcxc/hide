@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import HideEngine
+@testable import Hide
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
                "Set HIDE_TEST_PINNED_MIHOMO to exercise the local DNS proxy fixture."))
@@ -20,6 +22,26 @@ func dnsUsesSOCKSAndDoesNotFallBackToDirect() throws {
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
                "Set HIDE_TEST_PINNED_MIHOMO to exercise the local DoH proxy fixture."))
 func dohUsesSOCKSAndDoesNotFallBackToDirect() throws {
+    try runDoHFixture(tunnel: nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
+               "Set HIDE_TEST_PINNED_MIHOMO to check DNS interception through the native packet reader."))
+func nativePacketDNSUsesProtectedDoHAndRejectsDirectFallback() throws {
+    let node = ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.14", port: 443, options: [:])
+    let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: .init(nodes: [node]),
+                                     verified: .init(tcp: [node.id]))
+    let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: VPNSelection.server(node).outbound)
+    let intent = try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns)
+    let profile = try NativePacketEngine.configuration(profile: intent)
+    let config = try #require(JSONSerialization.jsonObject(with: profile) as? [String: Any])
+    let tunnel = try #require(config["tun"] as? [String: Any])
+    #expect(tunnel["dns-hijack"] as? [String] == ["any:53", "tcp://any:53"])
+    #expect(tunnel["stack"] as? String == "gvisor")
+    try runDoHFixture(tunnel: JSONSerialization.data(withJSONObject: tunnel))
+}
+
+private func runDoHFixture(tunnel: Data?) throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/doh_proxy_probe.py")
@@ -28,7 +50,16 @@ func dohUsesSOCKSAndDoesNotFallBackToDirect() throws {
     process.arguments = ["-B", fixture.path, binary]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
+    let input = Pipe()
+    if tunnel != nil {
+        process.arguments?.append("--packet")
+        process.standardInput = input
+    }
     try process.run()
+    if let tunnel {
+        try input.fileHandleForWriting.write(contentsOf: tunnel)
+        try input.fileHandleForWriting.close()
+    }
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
 }
