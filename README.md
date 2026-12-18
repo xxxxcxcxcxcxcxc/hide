@@ -24,6 +24,8 @@ Before a usable VPN release, Hide! still needs a privileged tunnel lifecycle, sy
 
 For a VPN profile, open **Overview → Check VPN profile**. Supply an HTTPS endpoint that returns 204 and, when UDP is enabled, an IPv4 echo server you control. Choose the pinned Mihomo binary. Hide! checks up to three eligible servers per protocol and uses the first successful result for each. A failed required check stops preparation.
 
+The UDP profile check sends a synthetic IPv4 packet through the pinned Mihomo native packet engine on a private socket pair. It uses gVisor for this isolated exchange because System and Mixed require an assigned interface address. The selected profile stack is still checked separately for configuration syntax. Inspector retains the independent SOCKS echo check.
+
 The resulting TUN configuration uses the identity’s stack, MTU and optional numeric DoH endpoint. Mihomo and PF validate syntax without installing routes or firewall rules. A successful check does not establish system DNS coverage or activate protection. Tor profiles are excluded from this VPN-only check.
 
 ## One place to manage your connection

@@ -43,7 +43,7 @@ struct VPNProfileCheckView: View {
                 TextField("HTTPS endpoint returning 204", text: $endpoint)
                 if identity.profile.policy.udp {
                     HStack {
-                        Text("UDP · Echo").font(.callout.weight(.semibold))
+                        Text("UDP · gVisor echo").font(.callout.weight(.semibold))
                         Spacer()
                         Text("Use a server you control").font(.callout).foregroundStyle(.secondary)
                     }.padding(.top, 4)
@@ -119,9 +119,10 @@ struct VPNProfileCheckView: View {
                         return try await VPNReachability.verifyTCP(node: node, engine: engine,
                             port: LocalListenerPort.reserve(), endpoint: url, route: route)
                     case .udp:
-                        message = "Checking UDP through " + node.name
+                        message = "Checking a UDP packet through " + node.name
                         guard let target else { throw VPNProfileCheck.Failure.noUDP }
-                        return try await UDPReachability.verify(node: node, engine: engine, target: target, route: route)
+                        return try await UDPReachability.verifyPacket(node: node, engine: engine,
+                            target: target, route: route, tunnel: identity.tunnelSettings)
                     }
                 }
                 message = "Checking TUN and firewall syntax…"

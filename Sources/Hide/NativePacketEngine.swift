@@ -1,0 +1,100 @@
+import Darwin
+import Foundation
+
+/// Runs the pinned core as the current user. Interface setup, routes and OS DNS
+/// belong to the interface owner, never to this process.
+final class NativePacketEngine {
+    private let directory: URL
+    private var pid: pid_t = 0
+
+    init(binary: URL, profile: Data, packetSocket: Int32) throws {
+        var type: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        guard geteuid() != 0, packetSocket >= 3,
+              getsockopt(packetSocket, SOL_SOCKET, SO_TYPE, &type, &size) == 0, type == SOCK_DGRAM,
+              var config = try JSONSerialization.jsonObject(with: profile) as? [String: Any],
+              var tun = config["tun"] as? [String: Any], tun["enable"] as? Bool == true,
+              let rules = config["rules"] as? [String], rules.last == "MATCH,REJECT",
+              !rules.contains(where: { $0.uppercased().contains("DIRECT") }) else {
+            throw MihomoPreflightError.configurationRejected
+        }
+        tun["file-descriptor"] = 3
+        tun["auto-route"] = false
+        tun["auto-detect-interface"] = false
+        tun["dns-mode"] = "disabled"
+        tun["recvmsgx"] = false
+        tun["sendmsgx"] = false
+        tun.removeValue(forKey: "route-address")
+        config["tun"] = tun
+        config["log-level"] = "silent"
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            let core = try PinnedMihomo.stage(binary: binary, in: directory)
+            let file = directory.appendingPathComponent("config.json")
+            try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: file)
+            try Task.checkCancellation()
+            pid = try Self.spawn(core: core, file: file, socket: packetSocket)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    private static func spawn(core: URL, file: URL, socket: Int32) throws -> pid_t {
+        func check(_ code: Int32) throws {
+            if code != 0 { throw MihomoPreflightError.configurationRejected }
+        }
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        try check(posix_spawn_file_actions_init(&actions))
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        try check(posix_spawnattr_init(&attributes))
+        defer { posix_spawnattr_destroy(&attributes) }
+        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)))
+        for fd in 0...2 {
+            try check(posix_spawn_file_actions_addopen(&actions, Int32(fd), "/dev/null", O_RDWR, 0))
+        }
+        try check(posix_spawn_file_actions_adddup2(&actions, socket, 3))
+        let home = file.deletingLastPathComponent().path
+        let args = [core.path, "-d", home, "-f", file.path].map { strdup($0) }
+        let env = ["PATH=/usr/bin:/bin", "HOME=" + home].map { strdup($0) }
+        defer { (args + env).forEach { free($0) } }
+        guard !args.contains(nil), !env.contains(nil) else { throw MihomoPreflightError.configurationRejected }
+        var child: pid_t = 0
+        try check(posix_spawn(&child, core.path, &actions, &attributes, args + [nil], env + [nil]))
+        return child
+    }
+
+    var running: Bool {
+        guard pid > 0 else { return false }
+        let result = waitpid(pid, nil, WNOHANG)
+        if result == pid || (result < 0 && errno == ECHILD) { pid = 0 }
+        return pid > 0
+    }
+
+    func stop() async throws {
+        if running {
+            kill(pid, SIGTERM)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while running && ContinuousClock.now < deadline {
+                await Task.detached { try? await Task.sleep(for: .milliseconds(20)) }.value
+            }
+        }
+        reap()
+        try FileManager.default.removeItem(at: directory)
+    }
+
+    private func reap() {
+        guard running else { return }
+        kill(pid, SIGKILL)
+        while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
+        pid = 0
+    }
+
+    deinit {
+        reap()
+        try? FileManager.default.removeItem(at: directory)
+    }
+}

@@ -159,3 +159,99 @@ enum UDPReachability {
 }
 
 enum UDPProbeError: Error { case invalidAddress, failed }
+
+extension UDPReachability {
+    /// Exercise the native Darwin packet path with a private datagram pair.
+    /// No system interface, listener or route is installed for this check.
+    static func verifyPacket(node: ImportedNode, engine: URL, target: UDPEchoTarget,
+                             route: TransportRoute?, tunnel: TunnelSettings) async throws -> Bool {
+        guard node.supportsUDP else { throw UDPProbeError.failed }
+        let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: .init(nodes: [node]),
+            verified: .init(udp: [node.id]), transportInterface: route?.interface)
+        // System and Mixed require an assigned interface address. The local
+        // datagram pair uses gVisor regardless of the live profile stack.
+        let profile = try MihomoNativeTUNPreflight.configuration(
+            vpn: vpn, tunnel: .init(stack: .gvisor, mtu: tunnel.mtu))
+        return try await packetExchange(engine: engine, profile: profile, target: target)
+    }
+
+    static func packetExchange(engine: URL, profile: Data, target: UDPEchoTarget) async throws -> Bool {
+        var pair: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw UDPProbeError.failed }
+        defer { close(pair[0]); close(pair[1]) }
+        guard fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0 else { throw UDPProbeError.failed }
+        let worker = try NativePacketEngine(binary: engine, profile: profile, packetSocket: pair[1])
+        let passed: Bool
+        do {
+            try Task.checkCancellation()
+            // sing-tun sets O_NONBLOCK on the shared socket when it takes
+            // ownership. Do not send the probe while the engine is loading.
+            let startup = ContinuousClock.now.advanced(by: .seconds(5))
+            while true {
+                let flags = fcntl(pair[1], F_GETFL)
+                guard flags >= 0, worker.running, ContinuousClock.now < startup else {
+                    throw UDPProbeError.failed
+                }
+                if flags & O_NONBLOCK != 0 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let packet = EchoPacket(target: target)
+            try packet.send(to: pair[0])
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            var received = false
+            while worker.running && ContinuousClock.now < deadline {
+                var response = [UInt8](repeating: 0, count: 2048)
+                let count = recv(pair[0], &response, response.count, 0)
+                if count > 0 {
+                    received = packet.matches(Array(response.prefix(count)))
+                    break
+                }
+                guard count == -1, errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            passed = received && worker.running
+        } catch {
+            try await worker.stop()
+            throw error
+        }
+        try await worker.stop()
+        try Task.checkCancellation()
+        return passed
+    }
+}
+
+private struct EchoPacket {
+    let frame: [UInt8]
+
+    init(target: UDPEchoTarget) {
+        let payload = withUnsafeBytes(of: UUID().uuid) { Array($0) }
+        let source = UInt16.random(in: 49152...65535)
+        let port = target.port
+        let ip = withUnsafeBytes(of: target.address) { Array($0) }
+        // utun prefix, IPv4 with no options, UDP with optional checksum omitted.
+        var bytes: [UInt8] = [0,0,0,UInt8(AF_INET), 0x45,0,0,44, 0,0,0,0, 64,17,0,0, 198,18,0,2]
+        bytes += ip
+        var sum = 0
+        for i in stride(from: 4, to: 24, by: 2) { sum += Int(bytes[i]) * 256 + Int(bytes[i+1]) }
+        while sum > 65535 { sum = (sum & 65535) + (sum >> 16) }
+        bytes[14] = UInt8(truncatingIfNeeded: ~sum >> 8)
+        bytes[15] = UInt8(truncatingIfNeeded: ~sum)
+        bytes += [UInt8(source >> 8), UInt8(truncatingIfNeeded: source),
+                  UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,24,0,0]
+        frame = bytes + payload
+    }
+
+    func send(to fd: Int32) throws {
+        guard frame.withUnsafeBytes({ Darwin.send(fd, $0.baseAddress, $0.count, 0) }) == frame.count else {
+            throw UDPProbeError.failed
+        }
+    }
+
+    func matches(_ response: [UInt8]) -> Bool {
+        response.count == frame.count && response[..<5] == frame[..<5] &&
+        response[6...7] == frame[6...7] && response[13] == 17 &&
+        response[16..<20] == frame[20..<24] && response[20..<24] == frame[16..<20] &&
+        response[24..<26] == frame[26..<28] && response[26..<28] == frame[24..<26] &&
+        response[28..<30] == frame[28..<30] && response[32...] == frame[32...]
+    }
+}

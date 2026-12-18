@@ -4,6 +4,12 @@ Hide! is evaluating Mihomo's native `utun` backend. The preview stays unprivileg
 
 Inspector can validate the initial blocking configuration against the pinned Apple Silicon engine. Hide! checks the binary digest and runs a private copy in configuration test mode. The configuration declares IPv4 and IPv6 default coverage, rejects all routed traffic, and exposes no proxy or controller listener. The live test still needs to confirm which traffic macOS captures and whether a separate guard prevents egress if the engine exits.
 
+## Native packet engine
+
+The Overview UDP check launches the pinned Mihomo binary as the current user. The launcher passes the packet socket on descriptor 3 and closes unrelated descriptors on exec. It disables automatic route installation, DNS changes and Darwin batched socket operations. The isolated socket pair has no assigned interface address, so this check uses gVisor and the profile MTU. The launcher waits for the core to set the socket nonblocking before sending a single IPv4 datagram with a random payload. A reply must match the reversed addresses, ports, lengths and payload. The pinned engine runs without a SOCKS inbound or a separate packet adapter on this path.
+
+The socket pair emulates the four-byte Darwin address family prefix. It does not create an operating system tunnel. The live path still needs an owned utun descriptor, a guarded handoff, independent interface and route verification, and cleanup on process loss. The separate privileged lab remains unchanged.
+
 ## Profile handoff
 
 The preview embeds `HideTUNWorker` in `Contents/Helpers`. Inspector and Overview pass the generated profile to its unprivileged `--check-profile` mode on standard input. The app opens a private file and unlinks it before writing profile contents. The worker accepts only an unlinked, owner-only regular file of at most 512 KiB. It checks the input shape and runs the pinned Mihomo copy with `-t` in a temporary private directory. The profile is never passed in command arguments or printed. An abrupt loss of the checker can still leave its temporary directory on disk.

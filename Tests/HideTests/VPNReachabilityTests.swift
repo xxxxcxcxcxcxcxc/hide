@@ -116,6 +116,11 @@ import Testing
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
 func udpProbeThroughPinnedMihomo() async throws {
+    try await exerciseUDP(stack: nil)
+    try await exerciseUDP(stack: .gvisor)
+}
+
+private func exerciseUDP(stack: TunnelSettings.Stack?) async throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -141,6 +146,16 @@ func udpProbeThroughPinnedMihomo() async throws {
     config["proxies"] = [["name": VPNSelection.server(node).outbound, "type": "socks5",
                           "server": "127.0.0.1", "port": Int(port), "udp": true,
                           "username": "test", "password": "secret"]]
+    if let stack {
+        let base = try MihomoNativeTUNPreflight.configuration(tunnel: .init(stack: stack))
+        var profile = try #require(JSONSerialization.jsonObject(with: base) as? [String: Any])
+        profile["proxies"] = config["proxies"]
+        profile["rules"] = config["rules"]
+        let data = try JSONSerialization.data(withJSONObject: profile)
+        let passed = try await UDPReachability.packetExchange(engine: engine, profile: data, target: target)
+        #expect(passed, "Native packet stack \(stack.rawValue)")
+        return
+    }
     let file = directory.appendingPathComponent("config.json")
     try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: file)
     let worker = WorkerLifetime()
@@ -237,4 +252,24 @@ func udpProbeThroughPinnedMihomo() async throws {
         }
     }
     await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func nativePacketEngineRejectsStreamSocketAndHonorsCancellation() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let engine = URL(fileURLWithPath: path)
+    let target = try UDPEchoTarget(host: "192.0.2.1", port: 12345)
+    let profile = try MihomoNativeTUNPreflight.configuration()
+    let task = Task {
+        try await UDPReachability.packetExchange(engine: engine, profile: profile, target: target)
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    var pair: [Int32] = [-1, -1]
+    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    defer { close(pair[0]); close(pair[1]) }
+    #expect(throws: MihomoPreflightError.configurationRejected) {
+        try NativePacketEngine(binary: engine, profile: profile, packetSocket: pair[1])
+    }
 }
