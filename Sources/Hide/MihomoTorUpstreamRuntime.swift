@@ -7,6 +7,7 @@ actor MihomoTorUpstreamRuntime {
     nonisolated let username = UUID().uuidString
     nonisolated let password = UUID().uuidString
     private let node: ImportedNode
+    private let udpProbe: UDPEchoTarget?
     private var session: Session?
 
     private struct Session {
@@ -21,13 +22,16 @@ actor MihomoTorUpstreamRuntime {
         }
         self.port = port
         self.node = node
+        self.udpProbe = nil
     }
 
     /// The probe listener never implies a verified or system-protected connection.
-    init(probeNode: ImportedNode, port: UInt16) throws {
+    init(probeNode: ImportedNode, port: UInt16, udpProbe: UDPEchoTarget? = nil) throws {
         guard port >= 1024 else { throw MihomoTorUpstreamError.invalidPort }
+        guard udpProbe == nil || probeNode.supportsUDP else { throw MihomoTorUpstreamError.noVerifiedVPN }
         self.port = port
         node = probeNode
+        self.udpProbe = udpProbe
     }
 
     deinit {
@@ -43,11 +47,14 @@ actor MihomoTorUpstreamRuntime {
             "allow-lan": false,
             "listeners": [[
                 "name": "Hide-Tor-Entry", "type": "socks", "listen": "127.0.0.1",
-                "port": Int(port), "udp": false, "users": [["username": username, "password": password]]
+                "port": Int(port), "udp": udpProbe != nil, "users": [["username": username, "password": password]]
             ]],
             "log-level": "silent",
             "proxies": [node.config(named: name)],
-            "rules": ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
+            "rules": udpProbe.map { target in
+                ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(IP-CIDR,\(target.host)/32,no-resolve)),\(name)",
+                 "MATCH,REJECT"]
+            } ?? ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
         ], options: [.sortedKeys, .withoutEscapingSlashes])
     }
 

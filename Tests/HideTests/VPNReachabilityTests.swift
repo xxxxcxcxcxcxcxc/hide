@@ -1,6 +1,19 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Hide
+
+@Test func udpProbeConfigurationDoesNotEnableTCPFallback() async throws {
+    let node = ImportedNode(name: "UDP fixture", kind: .hysteria2, server: "127.0.0.1", port: 12345,
+                            options: ["password": .text("fixture")])
+    let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: 19001, udpProbe: UDPEchoTarget(host: "192.0.2.1", port: 12345))
+    let bytes = try await runtime.configuration()
+    let config = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    let rules = try #require(config["rules"] as? [String])
+    #expect(rules == ["AND,((NETWORK,udp),(DST-PORT,12345),(IP-CIDR,192.0.2.1/32,no-resolve)),\(VPNSelection.server(node).outbound)", "MATCH,REJECT"])
+    let listeners = try #require(config["listeners"] as? [[String: Any]])
+    #expect(listeners.first?["udp"] as? Bool == true)
+}
 
 @Test func controlledHTTPSRequestThroughSOCKS() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -79,4 +92,83 @@ import Testing
             try SubscriptionDownload.validatedURL(invalid)
         }
     }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func udpProbeThroughPinnedMihomo() async throws {
+    let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let engine = try PinnedMihomo.stage(binary: URL(fileURLWithPath: binary), in: directory)
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/udp_socks_probe.py")
+    let child = Process()
+    let output = Pipe()
+    child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    child.arguments = ["-B", fixture.path]
+    child.standardOutput = output
+    try child.run()
+    defer { if child.isRunning { child.terminate(); child.waitUntilExit() } }
+    var line = Data()
+    while let b = try output.fileHandleForReading.read(upToCount: 1), !b.isEmpty, b != Data([10]) { line.append(b) }
+    let port = try #require(UInt16(String(decoding: line, as: UTF8.self)))
+    let target = try UDPEchoTarget(host: "192.0.2.1", port: 12345)
+    let node = ImportedNode(name: "Fixture", kind: .hysteria2, server: "127.0.0.1", port: Int(port), options: [:])
+    let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), udpProbe: target)
+    let data = try await runtime.configuration()
+    var config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    config["proxies"] = [["name": VPNSelection.server(node).outbound, "type": "socks5",
+                          "server": "127.0.0.1", "port": Int(port), "udp": true,
+                          "username": "test", "password": "secret"]]
+    let file = directory.appendingPathComponent("config.json")
+    try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes).write(to: file)
+    let worker = WorkerLifetime()
+    try await worker.start(executable: engine, arguments: ["-d", directory.path, "-f", file.path],
+                           directory: directory, output: .nullDevice)
+    do {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while true {
+            try #require(await worker.isRunning)
+            do {
+                let passed = try await UDPReachability.probe(proxy: runtime.port, username: runtime.username,
+                    password: runtime.password, address: target.address, port: target.port)
+                #expect(passed)
+                break
+            } catch where ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        try await worker.stop()
+    } catch {
+        try await worker.stop()
+        throw error
+    }
+}
+
+@Test func udpProbeCancelsWhileWaitingForSOCKS() async throws {
+    let port = try LocalListenerPort.reserve()
+    let socketFD = socket(AF_INET, SOCK_STREAM, 0)
+    try #require(socketFD >= 0)
+    defer { close(socketFD) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = in_addr_t(INADDR_LOOPBACK).bigEndian
+    address.sin_port = port.bigEndian
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    try #require(bound == 0 && listen(socketFD, 1) == 0)
+    let task = Task {
+        try await UDPReachability.probe(proxy: port, username: "test", password: "secret",
+            address: address.sin_addr.s_addr, port: 12345)
+    }
+    defer { task.cancel() }
+    var listener = pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)
+    try #require(poll(&listener, 1, 1500) == 1)
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
 }

@@ -63,7 +63,7 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 {"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}
 ```
 
-Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback and configure UDP for VLESS nodes. An optional Inspector check can test one TCP request through a selected server; that check does not establish system-wide protection.
+Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback and configure UDP for VLESS nodes. Inspector can check an HTTPS 204 response or one UDP echo through a selected server. For UDP, enter the IPv4 address and port of an echo server you control. A matching reply confirms only that exchange.
 
 **Servers** can save one HTTPS subscription URL per identity in Keychain. To refresh it, choose an imported VPN server and the pinned Mihomo binary. Hide! downloads Mihomo YAML or plain/Base64 VLESS links through that server and shows the accepted and skipped counts before adding or replacing saved nodes. Only supported TLS or Reality VLESS options are accepted; other formats and options are skipped. Redirects are rejected, and the previous server list is retained if the download or validation fails. Automatic refresh is not implemented.
 
