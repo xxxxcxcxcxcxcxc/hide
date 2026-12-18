@@ -1,3 +1,4 @@
+import HideEngine
 import Foundation
 
 /// The tunnel owner supplies transport-specific evidence from the active session before rendering.
@@ -9,6 +10,25 @@ struct MihomoVPNConfiguration {
     /// Its continued availability and actual route still require independent runtime checks.
     var transportInterface: String? = nil
 
+    private func selections() throws -> (VPNSelection, VPNSelection) {
+        guard !policy.tcp.usesTor else { throw MihomoVPNConfigurationError.requiresTorRuntime }
+        return (candidates.route(for: .tcp, verified: verified),
+                policy.udp ? candidates.route(for: .udp, verified: verified) : .block)
+    }
+
+    func filterEndpoints() throws -> Set<PacketFilterPolicy.Endpoint> {
+        let (tcp, udp) = try selections()
+        return try Set([tcp, udp].compactMap { selection in
+            guard case .server(let node) = selection else { return nil }
+            // The outer protocol is independent of the traffic inside the VPN.
+            let carrier: PacketFilterPolicy.Carrier = switch node.kind {
+            case .vless: .tcp
+            case .hysteria2, .wireguard: .udp
+            }
+            return try PacketFilterPolicy.Endpoint(address: node.server, port: node.port, carrier: carrier)
+        })
+    }
+
     func encode() throws -> Data {
         if let name = transportInterface {
             let bytes = name.utf8
@@ -18,12 +38,7 @@ struct MihomoVPNConfiguration {
                 throw MihomoVPNConfigurationError.invalidInterface
             }
         }
-        if policy.tcp.usesTor {
-            throw MihomoVPNConfigurationError.requiresTorRuntime
-        }
-
-        let tcp = policy.tcp == .vpn ? candidates.route(for: .tcp, verified: verified) : .block
-        let udp = policy.udp ? candidates.route(for: .udp, verified: verified) : .block
+        let (tcp, udp) = try selections()
         var proxies: [[String: Any]] = []
         var emittedNames = Set<String>()
         for selection in [tcp, udp] {

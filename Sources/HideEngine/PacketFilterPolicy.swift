@@ -1,0 +1,67 @@
+import Darwin
+
+/// Standalone anchor contents. The caller must independently verify anchor
+/// reachability, state handling, interface ownership and the engine UID.
+package enum PacketFilterPolicy {
+    package enum Failure: Error { case invalidInterface, invalidEndpoint, requiresNumericAddress }
+    package enum Carrier: String { case tcp, udp }
+
+    package struct Endpoint: Hashable {
+        private let address: String
+        private let family: String
+        private let port: Int
+        private let carrier: Carrier
+
+        package init(address: String, port: Int, carrier: Carrier) throws {
+            guard (1...65535).contains(port), !address.utf8.contains(0) else { throw Failure.invalidEndpoint }
+            var v4 = in_addr()
+            var v6 = in6_addr()
+            if inet_pton(AF_INET, address, &v4) == 1 {
+                family = "inet"
+            } else if inet_pton(AF_INET6, address, &v6) == 1 {
+                family = "inet6"
+            } else {
+                throw Failure.requiresNumericAddress
+            }
+            self.address = address
+            self.port = port
+            self.carrier = carrier
+        }
+
+        fileprivate func rule(on interface: String, uid: uid_t) -> String {
+            "pass out quick on \(interface) \(family) proto \(carrier.rawValue) to \(address) port = \(port) user = \(uid) no state"
+        }
+    }
+
+    package enum Phase {
+        case blocked
+        case starting
+        case connected(tunnel: String)
+    }
+
+    package static func render(_ phase: Phase, uplink: String, uid: uid_t, endpoints: Set<Endpoint>) throws -> String {
+        var lines = [
+            "pass out quick on lo0 inet from 127.0.0.0/8 to 127.0.0.0/8 no state",
+            "pass out quick on lo0 inet6 from ::1 to ::1 no state"
+        ]
+        if case .blocked = phase {
+            // Deliberately discard every prior transport and tunnel exception.
+        } else {
+            guard valid(uplink, prefix: "en") else { throw Failure.invalidInterface }
+            guard (1...2).contains(endpoints.count) else { throw Failure.invalidEndpoint }
+            lines += endpoints.map { $0.rule(on: uplink, uid: uid) }.sorted()
+            if case .connected(let tunnel) = phase {
+                guard valid(tunnel, prefix: "utun") else { throw Failure.invalidInterface }
+                lines.append("pass out quick on \(tunnel) all no state")
+            }
+        }
+        lines.append("block drop out quick all")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func valid(_ name: String, prefix: String) -> Bool {
+        guard name.hasPrefix(prefix), name.utf8.count < IFNAMSIZ else { return false }
+        let suffix = name.dropFirst(prefix.count)
+        return !suffix.isEmpty && suffix.utf8.allSatisfy { (48...57).contains($0) }
+    }
+}

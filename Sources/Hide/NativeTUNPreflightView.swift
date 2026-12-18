@@ -4,13 +4,13 @@ import UniformTypeIdentifiers
 struct NativeTUNPreflightView: View {
     let identity: Identity
     private enum Result {
-        case idle, running, passed, failed(String)
+        case idle, running, passed(MihomoNativeTUNPreflight.FilterCheck), failed(String)
 
         var description: String {
             switch self {
             case .idle: "Choose the pinned Mihomo binary to validate a TUN configuration."
             case .running: "Checking the binary and configuration…"
-            case .passed: "Mihomo accepted the configuration. System routing is still unverified."
+            case .passed(let filter): "Mihomo accepted the configuration. \(filter.rawValue) No rules were installed."
             case .failed(let reason): reason
             }
         }
@@ -116,7 +116,14 @@ struct NativeTUNPreflightView: View {
                 try await MihomoNativeTUNPreflight.validate(binary: binary, vpn: configuration, protectedDNS: dns,
                                                             tunnel: identity.tunnelSettings)
                 try Task.checkCancellation()
-                result = .passed
+                do {
+                    let filter = try await MihomoNativeTUNPreflight.validateFilter(vpn: configuration)
+                    try Task.checkCancellation()
+                    result = .passed(filter)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    result = .failed("Mihomo accepted the configuration. PF validation failed. No rules were installed.")
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 result = .failed(message(for: error))

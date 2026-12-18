@@ -57,6 +57,10 @@ If an ordinary probe times out, the launcher continues the other transport check
 
 ## Packet filter research
 
+Inspector runs the macOS [pfctl syntax check](https://man.freebsd.org/cgi/man.cgi?manpath=macOS+26.7&query=pfctl&sektion=8) with `-n` on a private file. The blocking policy allows local loopback and ends with an outbound block. With numeric VPN endpoints, Inspector also checks the startup and connected policies using sample interfaces. Startup adds the selected outer transport addresses, ports and protocols on the example uplink. Connected adds the example TUN. Server names are never resolved by this check.
+
+These are syntax checks only. The sample UID is shared by root processes and cannot identify Mihomo. The sample interfaces do not establish device ownership. Before live use, isolate the engine transport, verify actual interfaces, account for existing PF states and earlier rules, and verify recovery on an isolated Mac. No rules are installed by Inspector.
+
 The [PF fixture](../Tests/Fixtures/pf_scoped_lab.conf) contains only reserved test destinations. Validate its syntax with `pfctl -n -f Tests/Fixtures/pf_scoped_lab.conf`. This check does not install rules or establish a kill switch. A live guard needs an anchor connected to the active ruleset, ownership of the PF enable reference, and verified recovery that preserves other software's rules. Existing states, bootstrap exceptions, DNS, IPv6 and engine termination need separate observation on an isolated host.
 
 Run `python3 scripts/pf-lab-check.py` to validate generated host-specific IPv4 and IPv6 blocking rules with `pfctl -n`. The generator accepts only documentation addresses and does not load rules.

@@ -1,0 +1,49 @@
+import HideEngine
+import Testing
+@testable import Hide
+
+private typealias PF = PacketFilterPolicy
+
+@Test func filterRulesFollowSelectedCarriers() async throws {
+    let vless = ImportedNode(name: "TCP", kind: .vless, server: "192.0.2.23", port: 443, options: [:])
+    let hy = ImportedNode(name: "UDP", kind: .hysteria2, server: "2001:db8::1", port: 8443, options: [:])
+    let unused = ImportedNode(name: "Other", kind: .wireguard, server: "192.0.2.98", port: 51820, options: [:])
+    let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: .init(nodes: [vless, hy, unused]),
+                                      verified: .init(tcp: [vless.id, unused.id], udp: [hy.id]))
+    let selected = try vpn.filterEndpoints()
+    #expect(selected.count == 2)
+    let blocked = try PF.render(.blocked, uplink: "en0", uid: 0, endpoints: selected)
+    #expect(!blocked.contains("en0"))
+    #expect(!blocked.contains("utun"))
+    let starting = try PF.render(.starting, uplink: "en0", uid: 0, endpoints: selected)
+    #expect(starting.contains("on en0 inet proto tcp to 192.0.2.23 port = 443 user = 0 no state"))
+    #expect(starting.contains("on en0 inet6 proto udp to 2001:db8::1 port = 8443 user = 0 no state"))
+    #expect(!starting.contains("192.0.2.98"))
+    #expect(!starting.contains("utun"))
+    let active = try PF.render(.connected(tunnel: "utun4"), uplink: "en0", uid: 0, endpoints: selected)
+    #expect(active.contains("pass out quick on utun4 all no state"))
+    for rules in [blocked, starting, active] {
+        #expect(rules.hasSuffix("block drop out quick all\n"))
+    }
+    let result = try await MihomoNativeTUNPreflight.validateFilter(vpn: vpn)
+    #expect(result == .numeric)
+}
+
+@Test func filterDoesNotResolveServerNamesOrTrustRuleFragments() async throws {
+    let server = ImportedNode(name: "DNS", kind: .vless, server: "vpn.invalid", port: 443, options: [:])
+    let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy, candidates: .init(nodes: [server]),
+                                      verified: .init(tcp: [server.id]))
+    let result = try await MihomoNativeTUNPreflight.validateFilter(vpn: vpn)
+    #expect(result == .hostname)
+    for address in ["0.0.0.0/0", "192.0.2.1\0bad", "::1\npass all", "vpn.invalid"] {
+        #expect(throws: PF.Failure.self) { try PF.Endpoint(address: address, port: 443, carrier: .tcp) }
+    }
+    let endpoint = try PF.Endpoint(address: "192.0.2.1", port: 443, carrier: .tcp)
+    for name in ["lo0", "utun", "utun0\npass all", "en0", "utun1:network"] {
+        #expect(throws: PF.Failure.self) {
+            try PF.render(.connected(tunnel: name), uplink: "en0", uid: 0, endpoints: [endpoint])
+        }
+    }
+    #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "utun2", uid: 0, endpoints: [endpoint]) }
+    #expect(throws: PF.Failure.self) { try PF.render(.starting, uplink: "en0", uid: 0, endpoints: []) }
+}

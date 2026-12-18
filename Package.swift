@@ -10,6 +10,6 @@ let package = Package(
         .target(name: "HideEngine"),
         .executableTarget(name: "HideTUNWorker", dependencies: ["HideEngine"]),
         .executableTarget(name: "Hide", dependencies: ["HideEngine", .product(name: "Yams", package: "Yams")], resources: [.process("Resources")]),
-        .testTarget(name: "HideTests", dependencies: ["Hide", "HideTunnelLab"])
+        .testTarget(name: "HideTests", dependencies: ["Hide", "HideTunnelLab", "HideEngine"])
     ]
 )

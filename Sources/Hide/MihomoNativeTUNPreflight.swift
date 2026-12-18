@@ -1,3 +1,4 @@
+import HideEngine
 import Foundation
 
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
@@ -55,8 +56,41 @@ struct MihomoNativeTUNPreflight {
         try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel).write(to: config)
         try Task.checkCancellation()
 
+        try await check(executable, ["-t", "-d", directory.path, "-f", config.path], in: directory)
+    }
+
+    enum FilterCheck: String {
+        case blocked = "PF accepted the blocking rules."
+        case numeric = "PF accepted all three rule sets with sample interfaces."
+        case hostname = "PF checked blocking only. Server names need a verified IP address."
+    }
+
+    static func validateFilter(vpn: MihomoVPNConfiguration?) async throws -> FilterCheck {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-PF-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("anchor.conf")
+        func validatePhase(_ phase: PacketFilterPolicy.Phase, endpoints: Set<PacketFilterPolicy.Endpoint>) async throws {
+            try Task.checkCancellation()
+            let rules = try PacketFilterPolicy.render(phase, uplink: "en0", uid: 0, endpoints: endpoints)
+            try Data(rules.utf8).write(to: file)
+            try await check(URL(fileURLWithPath: "/sbin/pfctl"),
+                            ["-n", "-a", "org.hideclient.check", "-f", file.path], in: directory)
+        }
+        try await validatePhase(.blocked, endpoints: [])
+        guard let vpn else { return .blocked }
+        let endpoints: Set<PacketFilterPolicy.Endpoint>
+        do { endpoints = try vpn.filterEndpoints() }
+        catch PacketFilterPolicy.Failure.requiresNumericAddress { return .hostname }
+        try await validatePhase(.starting, endpoints: endpoints)
+        try await validatePhase(.connected(tunnel: "utun999"), endpoints: endpoints)
+        return .numeric
+    }
+
+    private static func check(_ executable: URL, _ arguments: [String], in directory: URL) async throws {
         let worker = WorkerLifetime()
-        try await worker.start(executable: executable, arguments: ["-t", "-d", directory.path, "-f", config.path],
+        try await worker.start(executable: executable, arguments: arguments,
                                directory: directory, output: .nullDevice)
         do {
             let clock = ContinuousClock()
