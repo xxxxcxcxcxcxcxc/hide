@@ -72,10 +72,20 @@ import Testing
         try await SubscriptionDownload.request(url: redirect, port: ports[0], username: "test", password: "secret",
                                                certificateAuthority: certificate, isRunning: { true })
     }
-    await #expect(throws: SubscriptionDownloadError.failed) {
-        try await SubscriptionDownload.request(url: subscription, port: ports[0], username: "test", password: "wrong",
-                                               certificateAuthority: certificate, isRunning: { true })
+    let first = ImportedNode(name: "First", kind: .vless, server: "192.0.2.1", port: 443, options: [:])
+    let second = ImportedNode(name: "Second", kind: .vless, server: "192.0.2.2", port: 443, options: [:])
+    let pool = VPNCandidates(nodes: [first, second])
+    var tried: [UUID] = []
+    let fallback = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> Data? in
+        tried.append(node.id)
+        return try await SubscriptionDownload.request(
+            url: subscription, port: ports[0], username: "test",
+            password: node.id == first.id ? "wrong" : "secret",
+            certificateAuthority: certificate, isRunning: { true })
     }
+    #expect(tried == [first.id, second.id])
+    #expect(fallback?.node.id == second.id)
+    #expect(fallback?.value == data)
     let large = try #require(URL(string: "https://localhost:\(ports[1])/large"))
     await #expect(throws: SubscriptionDownloadError.tooLarge) {
         try await SubscriptionDownload.request(url: large, port: ports[0], username: "test", password: "secret",
@@ -170,5 +180,61 @@ func udpProbeThroughPinnedMihomo() async throws {
     var listener = pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)
     try #require(poll(&listener, 1, 1500) == 1)
     task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+@Test func orderedChecksRespectTransportManualSelectionAndLimit() async throws {
+    let nodes = (1...5).map { index in
+        ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.\(index)", port: 443,
+                     options: ["udp": .flag(index > 1)])
+    }
+    let pool = VPNCandidates(nodes: nodes)
+    #expect(pool.attempts(for: .udp, selected: nil) == Array(nodes[1...3]))
+    #expect(pool.attempts(for: .udp, selected: nodes[0].id).isEmpty)
+    #expect(pool.attempts(for: .tcp, selected: UUID()).isEmpty)
+    #expect(pool.attempts(for: .tcp, selected: nodes[4].id) == [nodes[4]])
+    var tried: [UUID] = []
+    let exhausted = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
+        tried.append(node.id)
+        return nil
+    }
+    #expect(exhausted == nil)
+    #expect(tried == nodes.prefix(3).map(\.id))
+    tried = []
+    let winner = try await pool.firstSuccess(for: .udp, selected: nil) { node -> Bool? in
+        tried.append(node.id)
+        if node.id == nodes[1].id { throw UDPProbeError.failed }
+        return true
+    }
+    #expect(winner?.node.id == nodes[2].id)
+    #expect(tried == [nodes[1].id, nodes[2].id])
+}
+
+@Test func fallbackStopsOnInvalidContentCleanupFailureOrCancellation() async throws {
+    let node = ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.1", port: 443, options: [:])
+    let pool = VPNCandidates(nodes: [node, node])
+    for failure: any Error in [SubscriptionDownloadError.tooLarge, SubscriptionDownloadError.failed,
+                               MihomoTorUpstreamError.cleanupFailed, CancellationError()] {
+        var count = 0
+        do {
+            _ = try await pool.firstSuccess(for: .tcp, selected: nil) { _ -> Bool? in
+                count += 1
+                throw failure
+            }
+            Issue.record("Unexpected fallback after a terminal error")
+        } catch {
+            #expect(count == 1)
+        }
+    }
+}
+
+@Test func cancelledCheckCannotPublishLateSuccess() async throws {
+    let node = ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.1", port: 443, options: [:])
+    let task = Task {
+        try await VPNCandidates(nodes: [node]).firstSuccess(for: .tcp, selected: nil) { _ -> Bool? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return true
+        }
+    }
     await #expect(throws: CancellationError.self) { try await task.value }
 }

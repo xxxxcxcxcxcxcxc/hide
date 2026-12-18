@@ -16,7 +16,9 @@ struct VPNReachabilityView: View {
         return try? UDPEchoTarget(host: host, port: port)
     }
 
-    private var server: ImportedNode? { servers.first { $0.id == selected } }
+    private var attempts: [ImportedNode] {
+        VPNCandidates(nodes: servers).attempts(for: udp ? .udp : .tcp, selected: selected)
+    }
 
     @State private var choosing = false
     @State private var request: URL?
@@ -25,8 +27,12 @@ struct VPNReachabilityView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("VPN server check", value: status).font(.headline)
-            Text("One request through the selected server. The server connection uses your current network. System routing is untested.")
+            LabeledContent("VPN server check") {
+                Text(status).lineLimit(1).truncationMode(.middle).help(status)
+            }.font(.headline)
+            Text(selected == nil
+                 ? "Try up to three eligible servers in order. Stop at the first successful check. System routing is untested."
+                 : "One request through the selected server using your current network. System routing is untested.")
                 .font(.callout).foregroundStyle(.secondary)
             if loadError {
                 Text("Unable to load saved servers from Keychain.").foregroundStyle(.secondary)
@@ -35,6 +41,7 @@ struct VPNReachabilityView: View {
             } else {
                 Group {
                     Picker("Server", selection: $selected) {
+                        Text("Auto · first 3 in order").tag(nil as UUID?)
                         ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
                     }
                     Picker("Protocol", selection: $udp) {
@@ -43,7 +50,7 @@ struct VPNReachabilityView: View {
                     }
                     .pickerStyle(.segmented)
                     if udp {
-                        if server?.supportsUDP == true {
+                        if !attempts.isEmpty {
                             Text("Use an IPv4 echo server you control. It must return the same random message.")
                                 .font(.callout).foregroundStyle(.secondary)
                             HStack {
@@ -57,7 +64,7 @@ struct VPNReachabilityView: View {
                         TextField("HTTPS endpoint returning 204", text: $endpoint)
                     }
                     Button("Choose Mihomo and check…") { choosing = true }
-                        .disabled(server == nil || (udp ? server?.supportsUDP != true || target == nil : endpoint.isEmpty))
+                        .disabled(attempts.isEmpty || (udp ? target == nil : endpoint.isEmpty))
                 }
                 .disabled(request != nil)
                 if request != nil {
@@ -84,28 +91,31 @@ struct VPNReachabilityView: View {
         }
         .task(id: request) {
             guard let binary = request else { return }
-            guard let server else {
-                status = "Failed"
-                request = nil
-                return
-            }
             let accessed = binary.startAccessingSecurityScopedResource()
             defer {
                 if accessed { binary.stopAccessingSecurityScopedResource() }
                 if !Task.isCancelled { request = nil }
             }
             do {
-                let result: Bool
-                if udp {
-                    guard let target else { throw UDPProbeError.invalidAddress }
-                    result = try await UDPReachability.verify(node: server, engine: binary, target: target)
-                } else {
-                    guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
-                    result = try await VPNReachability.verifyTCP(node: server, engine: binary,
-                        port: LocalListenerPort.reserve(), endpoint: url)
+                let candidates = VPNCandidates(nodes: servers)
+                let result = try await candidates.firstSuccess(for: udp ? .udp : .tcp, selected: selected) { node -> Bool? in
+                    let passed: Bool
+                    if udp {
+                        guard let target else { throw UDPProbeError.invalidAddress }
+                        passed = try await UDPReachability.verify(node: node, engine: binary, target: target)
+                    } else {
+                        guard let url = URL(string: endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                        passed = try await VPNReachability.verifyTCP(node: node, engine: binary,
+                            port: LocalListenerPort.reserve(), endpoint: url)
+                    }
+                    return passed ? true : nil
                 }
                 try Task.checkCancellation()
-                status = result ? (udp ? "Echo received" : "HTTP 204 received") : "Failed"
+                if let result {
+                    status = (udp ? "Echo received" : "HTTP 204 received") + " · " + result.node.name
+                } else {
+                    status = "No server passed"
+                }
             } catch {
                 if !Task.isCancelled { status = "Failed" }
             }

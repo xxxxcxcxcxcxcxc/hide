@@ -14,6 +14,7 @@ struct SubscriptionSettings: View {
     @State private var choosingEngine = false
     @State private var engine: URL?
     @State private var downloaded: MihomoImport?
+    @State private var downloadedVia = ""
     @State private var replacing = false
 
     var body: some View {
@@ -50,10 +51,16 @@ struct SubscriptionSettings: View {
                     Text("Import a VPN server to refresh this subscription.").foregroundStyle(.secondary)
                 } else {
                     Picker("VPN server", selection: $selectedServer) {
+                        Text("Auto · first 3 in order").tag(nil as UUID?)
                         ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
                     }
                     .disabled(engine != nil || downloaded != nil)
+                    if selectedServer == nil {
+                        Text("Try up to three saved VPN servers in order if a connection fails. No direct retry.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     if let downloaded {
+                        Text("Downloaded through \(downloadedVia)").lineLimit(1)
                         Text("\(downloaded.nodes.count) supported servers · \(downloaded.rejected) skipped")
                             .font(.headline)
                         Text("\(downloaded.omittedSections) configuration sections ignored.")
@@ -72,7 +79,6 @@ struct SubscriptionSettings: View {
                         }
                     } else {
                         Button("Refresh subscription…") { choosingEngine = true }
-                            .disabled(selectedServer == nil)
                     }
                 }
             }
@@ -103,7 +109,7 @@ struct SubscriptionSettings: View {
             }
         }
         .task(id: engine) {
-            guard let engine, let node = servers.first(where: { $0.id == selectedServer }) else { return }
+            guard let engine else { return }
             let accessed = engine.startAccessingSecurityScopedResource()
             defer {
                 if accessed { engine.stopAccessingSecurityScopedResource() }
@@ -113,9 +119,13 @@ struct SubscriptionSettings: View {
                 guard let address = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) else {
                     throw SubscriptionDownloadError.invalidURL
                 }
-                let result = try await SubscriptionDownload.fetch(address: address, node: node, engine: engine)
+                let candidates = VPNCandidates(nodes: servers)
+                guard let result = try await candidates.firstSuccess(for: .tcp, selected: selectedServer, perform: { node in
+                    try await SubscriptionDownload.fetch(address: address, node: node, engine: engine)
+                }) else { throw SubscriptionDownloadError.upstreamUnavailable }
                 try Task.checkCancellation()
-                downloaded = result
+                downloaded = result.value
+                downloadedVia = result.node.name
                 error = nil
             } catch {
                 guard !Task.isCancelled else { return }

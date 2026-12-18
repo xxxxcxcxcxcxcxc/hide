@@ -110,8 +110,14 @@ enum SubscriptionDownload {
             try await Task.sleep(for: .milliseconds(25))
         }
         try Task.checkCancellation()
-        guard await isRunning(), process.terminationStatus == 0,
-              try status.fileHandleForReading.readToEnd() == Data("200".utf8) else {
+        guard await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
+        let http = try status.fileHandleForReading.readToEnd()
+        // Retry only connection, timeout or SOCKS handshake failures before a response.
+        if process.terminationReason == .exit, [7, 28, 97].contains(process.terminationStatus),
+           http == Data("000".utf8), body.isEmpty {
+            throw SubscriptionDownloadError.upstreamUnavailable
+        }
+        guard process.terminationStatus == 0, http == Data("200".utf8) else {
             throw SubscriptionDownloadError.failed
         }
         return body

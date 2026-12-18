@@ -67,7 +67,9 @@ The script builds and opens the local preview. Try a preset from **Profiles**, s
 
 Review the accepted and skipped counts before saving. Hide! stores imported nodes in Keychain for the selected identity. When servers are already saved, choose whether to add new entries or replace the list. **Servers** lets you change their order for fallback and configure UDP for VLESS nodes. Inspector can check an HTTPS 204 response or one UDP echo through a selected server. For UDP, enter the IPv4 address and port of an echo server you control. A matching reply confirms only that exchange.
 
-**Servers** can save one HTTPS subscription URL per identity in Keychain. To refresh it, choose an imported VPN server and the pinned Mihomo binary. Hide! downloads Mihomo YAML or plain/Base64 VLESS links through that server and shows the accepted and skipped counts before adding or replacing saved nodes. Only supported TLS or Reality VLESS options are accepted; other formats and options are skipped. Redirects are rejected, and the previous server list is retained if the download or validation fails. Automatic refresh is not implemented.
+**Servers** can save one HTTPS subscription URL per identity in Keychain. To refresh it, choose an imported VPN server or Auto and the pinned Mihomo binary. Hide! downloads Mihomo YAML or plain/Base64 VLESS links through that server and shows the accepted and skipped counts before adding or replacing saved nodes. Only supported TLS or Reality VLESS options are accepted; other formats and options are skipped. Redirects are rejected, and the previous server list is retained if the download or validation fails. Scheduled refresh is not implemented.
+
+**Auto** in Inspector and subscription refresh tries up to three eligible servers in saved order. It stops on the first successful check or download. A manual selection uses only that server. This fallback applies to the requested operation only. It does not switch system traffic.
 
 **Settings** can save an HTTPS DNS resolver for each identity in Keychain. The preview does not apply the resolver to system DNS.
 

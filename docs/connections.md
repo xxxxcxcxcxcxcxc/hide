@@ -24,7 +24,9 @@ For Hybrid, offer **Reach Tor through VPN** separately and explain its effect on
 
 Support pasted text, local files and HTTPS subscriptions. Prioritize Mihomo YAML, then compatible sing-box JSON and WireGuard or AmneziaWG profiles as validated. Report exactly what was imported, changed, rejected or unsupported. Never silently reinterpret arbitrary third-party configurations. Parse locally with bounded size, nesting and references. Never execute embedded scripts or fetch nested resources without review. Keep credentials and signed URLs out of previews and exports. Treat redirects, private addresses and policy-changing updates as trust boundaries. Preserve the last working version. Offer **Duplicate and edit** for presets and remote profiles.
 
-The preview can refresh a saved HTTPS subscription through an imported VPN server using a pinned local Mihomo process. It accepts Mihomo YAML up to 128 KiB, rejects redirects, and asks the user to add or replace nodes after reviewing the counts. A failed refresh leaves saved nodes in place. The user selects the bootstrap server and its connection uses the current network. Automatic refresh and other subscription formats are still pending.
+The preview can refresh a saved HTTPS subscription through an imported VPN server using a pinned local Mihomo process. It accepts Mihomo YAML up to 128 KiB, rejects redirects, and asks the user to add or replace nodes after reviewing the counts. A failed refresh leaves saved nodes in place. The bootstrap server connection uses the current network. Scheduled refresh is still pending.
+
+A manual selection stays pinned. Auto tries up to three eligible servers in saved order and reports which one succeeded. UDP checks skip servers without UDP enabled. Subscription refresh may advance after a failed local listener, upstream loss, or a connection, timeout or SOCKS handshake error before a response. Certificate failures, HTTP errors, redirects, invalid content, size violations, cancellation and cleanup errors stop the refresh. There is no direct retry. This does not establish a fallback path for an active system tunnel.
 
 ## Identity and bridges
 
