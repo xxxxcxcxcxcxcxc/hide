@@ -156,14 +156,32 @@ package final class NativePacketEngine {
 extension NativePacketEngine {
     /// A descriptor from the guard and the engine lifetime pipe share one
     /// session. Keep credentials in the ordinary user process.
-    package static func runProfile(worker: URL, binary: URL, profile: Data, request: TunnelRequest,
-                                   system: Bool, observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+    package static func runProfile(worker: URL, binary: URL, profile: Data? = nil, request: TunnelRequest,
+                                   system: Bool, holdOnStop: Bool = false,
+                                   prepare: (@Sendable () async throws -> Data)? = nil, observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                                    keepRunning: @Sendable (Int32) async throws -> Bool) async throws {
         try Task.checkCancellation()
+        guard request.staged == (prepare != nil), (profile == nil) == request.staged else {
+            throw EngineLease.Failure.invalidRequest
+        }
         let lease = try EngineLease(worker: worker, request: request, system: system)
+        let bytes: Data
+        if let prepare {
+            do {
+                try lease.beginPreparation()
+                bytes = try await prepare()
+                try Task.checkCancellation()
+                try lease.finishPreparation()
+            } catch {
+                try lease.abortPreparation()
+                throw error
+            }
+        } else if let profile {
+            bytes = profile
+        } else { throw EngineLease.Failure.invalidRequest }
         let socket = try lease.receiveInterface()
         defer { try? socket.close() }
-        let core = try NativePacketEngine(binary: binary, profile: profile, packetSocket: socket.fileDescriptor,
+        let core = try NativePacketEngine(binary: binary, profile: bytes, packetSocket: socket.fileDescriptor,
                                           lifetime: lease.lifetime.fileHandleForWriting, telemetry: system && observe != nil)
         do {
             try lease.lifetime.fileHandleForWriting.close()
@@ -187,7 +205,7 @@ extension NativePacketEngine {
                 }
                 try await Task.sleep(for: .milliseconds(300))
             }
-            try await lease.disconnect { try await core.stop() }
+            try await lease.disconnect(hold: holdOnStop) { try await core.stop() }
         } catch {
             if core.running { try await core.stop() }
             throw error

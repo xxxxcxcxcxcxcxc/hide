@@ -113,7 +113,7 @@ extension ServerDNS {
         } catch Failure.missingBootstrap where allowBootstrap {
             // Only initial carrier hostname resolution may use the current network.
             // A failed TLS request or failed VPN resolver never triggers this path.
-            return try await bootstrap(host: host, resolver: resolver)
+            return try await resolveOnCurrentNetwork(host: host, resolver: resolver)
         }
     }
 
@@ -126,7 +126,7 @@ extension ServerDNS {
         }
     }
 
-    private static func bootstrap(host: String, resolver: CustomDNS) async throws -> String {
+    static func resolveOnCurrentNetwork(host: String, resolver: CustomDNS) async throws -> String {
         guard ProtectedDNS.supports(resolver.address) else { throw Failure.invalid }
         let dns = try ProtectedDNS(address: resolver.address, outbound: Route.tor.rawValue)
         let settings = URLSessionConfiguration.ephemeral

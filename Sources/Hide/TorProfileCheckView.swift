@@ -179,6 +179,11 @@ struct TorProfileCheckView: View {
 
     private func connectSystem(using url: URL) {
         do {
+            if let connection, connection.phase == .blocked || connection.phase == .failed {
+                connection.connectHeld(identity: identity, engine: url, inputs: inputs)
+                dismiss()
+                return
+            }
             guard let connection, let tor = TorDirectRuntime.preferredTor(),
                   let endpoint = URL(string: inputs.endpoint),
                   identity.tunnelSettings.stack == .gvisor else {

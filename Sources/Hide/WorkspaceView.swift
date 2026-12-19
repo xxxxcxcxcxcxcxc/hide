@@ -91,6 +91,9 @@ struct WorkspaceView: View {
                     if model.connection.canRotateTor {
                         Button("New Tor circuit") { model.connection.newTorCircuit() }
                     }
+                    if model.connection.phase == .blocked || model.connection.phase == .failed {
+                        Button("Unlock Internet") { model.connection.unlock() }
+                    }
                     if model.connection.busy {
                         Button("Disconnect") { model.connection.disconnect() }
                             .disabled(model.connection.phase == .stopping)
@@ -463,7 +466,7 @@ private struct Overview: View {
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.45)
                     .accessibilityAddTraits(.isHeader)
-                identityMenu.disabled(model.connection.busy)
+                identityMenu.disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
             }
             Spacer()
             Button { model.sheet = .identity } label: {

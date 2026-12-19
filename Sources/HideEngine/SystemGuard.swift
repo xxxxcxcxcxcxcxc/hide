@@ -79,11 +79,15 @@ package final class SystemGuard {
         }
     }
 
-    package func disconnect(verifyStopped: () throws -> Void) throws {
+    package func hold(verifyStopped: () throws -> Void) throws {
         try guarded {
             guard state == .blocked else { throw Failure.invalidTransition }
             try verifyStopped()
-            try apply("", as: .released)
         }
+    }
+
+    package func disconnect(verifyStopped: () throws -> Void) throws {
+        try hold(verifyStopped: verifyStopped)
+        try guarded { try apply("", as: .released) }
     }
 }

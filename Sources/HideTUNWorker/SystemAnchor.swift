@@ -12,13 +12,20 @@ final class SystemAnchor {
     private var simulated = ""
     private var requiresStateFree = false
 
-    private init(offline: Bool) throws {
+    private init(offline: Bool, adopting: Bool) throws {
         guard (geteuid() != 0) == offline else { throw WorkerFailure.invalidRequest }
         self.offline = offline
         anchor = offline ? "com.apple/hide." + UUID().uuidString.prefix(16) : Self.systemName
-        guard try inspect().isEmpty else { throw WorkerFailure.invalidRequest }
+        let existing = try inspect()
+        if !existing.isEmpty {
+            guard adopting, !offline else { throw WorkerFailure.invalidRequest }
+            let blocked = try PacketFilterPolicy.render(.blocked, uplink: "", uid: 0, endpoints: [])
+            let expected = try pf(["-n", "-v", "-a", anchor, "-f", "-"], input: Self.mark(blocked))
+            guard existing == expected else { throw SystemHelper.Failure.recoveryRequired }
+        }
         if !offline {
-            guard try pf(["-a", Self.legacyName, "-s", "rules"]).isEmpty else {
+            guard !SystemDNSLease.recoveryPending,
+                  try pf(["-a", Self.legacyName, "-s", "rules"]).isEmpty else {
                 throw SystemHelper.Failure.recoveryRequired
             }
         }
@@ -53,10 +60,13 @@ final class SystemAnchor {
         return try pf(["-a", anchor, "-s", "rules"])
     }
 
+    private static func mark(_ rules: String) -> String {
+        rules.replacingOccurrences(of: "block drop quick all\n", with: "block drop quick all " + marker + "\n")
+    }
+
     private func replace(_ rules: String) throws -> String {
         let args = ["-a", String(anchor), "-f", "-"]
-        let marked = rules.replacingOccurrences(of: "block drop quick all\n",
-                                               with: "block drop quick all " + Self.marker + "\n")
+        let marked = Self.mark(rules)
         let canonical = try pf(["-n", "-v"] + args, input: marked)
         guard rules.isEmpty || canonical.contains(Self.marker) else { throw WorkerFailure.invalidRequest }
         if offline { simulated = canonical }
@@ -94,8 +104,8 @@ final class SystemAnchor {
     }
 
     static func prepare(uplink: String, uid: uid_t, endpoints: Set<PacketFilterPolicy.Endpoint>,
-                        offline: Bool = false) throws -> SystemGuard {
-        let anchor = try SystemAnchor(offline: offline)
+                        offline: Bool = false, adopting: Bool = false) throws -> SystemGuard {
+        let anchor = try SystemAnchor(offline: offline, adopting: adopting)
         let session = try SystemGuard(uplink: uplink, uid: uid, endpoints: endpoints,
                                       replace: anchor.replace, inspect: anchor.inspect)
         try session.block()
@@ -106,6 +116,8 @@ final class SystemAnchor {
     /// an interface. A lost lease always retires exceptions before returning.
     static func supervise(session: SystemGuard, index: UInt32, lease: Int32,
                           control: Int32, offline: Bool, profile: Bool = false) throws {
+        var dnsLease: SystemDNSLease?
+        defer { try? dnsLease?.close() }
         var events = [pollfd(fd: lease, events: Int16(POLLIN), revents: 0),
                       pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
         func verify() throws {
@@ -126,15 +138,18 @@ final class SystemAnchor {
             try EngineLease.notify(1, on: control)
             try EngineLease.expect(2, on: control)
             try session.activate(index: index, name: name, verify: verify)
+            if profile && !offline { dnsLease = try SystemDNSLease(index: index, interface: name) }
             try EngineLease.notify(3, on: control)
             while poll(&events, 2, 500) == 0 {
                 try session.monitor(index: index, verify: verify)
+                try dnsLease?.verify()
             }
         } catch {
             try session.block()
             throw error
         }
         try session.block()
+        try dnsLease?.close()
         if profile {
             // Engine loss or owner EOF leaves the block in place. Only an
             // explicit stop followed by verified teardown allows release.
@@ -143,8 +158,9 @@ final class SystemAnchor {
         }
         try EngineLease.notify(5, on: control)
         if profile {
-            try EngineLease.expect(6, on: control)
-            try session.disconnect {
+            let action = try EngineLease.receiveByte(on: control)
+            guard action == 6 || action == 8 else { throw WorkerFailure.invalidRequest }
+            let verifyStopped = {
                 var event = pollfd(fd: lease, events: Int16(POLLIN), revents: 0)
                 var byte: UInt8 = 0
                 guard poll(&event, 1, 1000) == 1, event.revents & Int16(POLLHUP) != 0,
@@ -159,8 +175,29 @@ final class SystemAnchor {
                     guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
                 }
             }
+            if action == 8 { try session.hold(verifyStopped: verifyStopped) }
+            else { try session.disconnect(verifyStopped: verifyStopped) }
             try EngineLease.notify(7, on: control)
         }
+    }
+
+    private static func prepareCarrier(session: SystemGuard, offline: Bool) throws {
+        try EngineLease.notify(8, on: STDOUT_FILENO)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
+        var events = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
+                      pollfd(fd: STDOUT_FILENO, events: Int16(POLLIN), revents: 0)]
+        while ContinuousClock.now < deadline {
+            let ready = poll(&events, 2, 500)
+            guard ready >= 0, events[0].revents == 0 else { throw WorkerFailure.lostClient }
+            if events[1].revents != 0 {
+                try EngineLease.expect(9, on: STDOUT_FILENO)
+                try session.requireStarting()
+                if !offline { guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed } }
+                return
+            }
+            try session.requireStarting()
+        }
+        throw WorkerFailure.invalidRequest
     }
 
     static func serveProfile(uid: uid_t, offline: Bool) throws {
@@ -175,9 +212,10 @@ final class SystemAnchor {
             guard request.uplink.hasPrefix("en"), if_nametoindex(request.uplink) != 0,
                   try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
         }
-        let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline)
+        let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline, adopting: request.staged)
         do {
             try session.start()
+            if request.staged { try prepareCarrier(session: session, offline: offline) }
             let index: UInt32
             var peer: FileHandle?
             defer { try? peer?.close() }

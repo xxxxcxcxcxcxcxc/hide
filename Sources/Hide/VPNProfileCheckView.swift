@@ -79,8 +79,9 @@ struct VPNProfileCheckView: View {
                 } else {
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check connection") {
-                        if let bundled = PinnedMihomo.bundled { engine = bundled } else { choosing = true }
+                    Button(connection.phase == .blocked || connection.phase == .failed ? "Connect while blocked" :
+                           (PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check connection")) {
+                        if let bundled = PinnedMihomo.bundled { chooseEngine(bundled) } else { choosing = true }
                     }
                         .buttonStyle(.borderedProminent)
                         .disabled(!inputs.ready(udp: identity.profile.policy.udp))
@@ -102,7 +103,7 @@ struct VPNProfileCheckView: View {
             Text("Experimental. Changes IPv4, IPv6 and firewall rules. Existing network connections will be interrupted while firewall state is cleared. A failure can block internet access until administrator recovery.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) {
-            if case .success(let url) = $0 { report = nil; prepared = nil; engine = url }
+            if case .success(let url) = $0 { chooseEngine(url) }
         }
         .task(id: engine) {
             guard let engine else { return }
@@ -165,6 +166,17 @@ struct VPNProfileCheckView: View {
             }
         }
     }
+    private func chooseEngine(_ url: URL) {
+        if connection.phase == .blocked || connection.phase == .failed {
+            connection.connectHeld(identity: identity, engine: url, inputs: inputs)
+            dismiss()
+        } else {
+            report = nil
+            prepared = nil
+            engine = url
+        }
+    }
+
 }
 
 struct ProfileCheckInputs: Equatable {

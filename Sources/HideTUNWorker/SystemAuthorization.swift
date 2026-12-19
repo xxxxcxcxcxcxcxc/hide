@@ -15,6 +15,7 @@ enum SystemAuthorization {
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw SystemHelper.Failure.busy }
         if recover {
+            try SystemDNSLease.restorePersistentIfNeeded()
             try SystemAnchor.recover()
             return
         }

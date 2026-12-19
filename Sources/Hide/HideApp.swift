@@ -33,12 +33,15 @@ private struct MenuControls: View {
             Button("Disconnect") { model.connection.disconnect() }
                 .disabled(model.connection.phase == .stopping)
         }
+        if model.connection.phase == .blocked || model.connection.phase == .failed {
+            Button("Unlock Internet") { model.connection.unlock() }
+        }
         Picker("Identity", selection: model.identityBinding) {
             ForEach(model.preferences.identities) { identity in
                 Text(identity.name).tag(identity.id)
             }
         }
-        .disabled(model.connection.busy)
+        .disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
         Button("New Identity…") {
             model.sheet = .identity
             openMainWindow()

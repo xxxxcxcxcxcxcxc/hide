@@ -5,13 +5,16 @@ import Observation
 @MainActor @Observable
 final class SystemConnection {
     enum Phase: Equatable {
-        case idle, starting, active(Int32), stopping, failed
+        case idle, starting, active(Int32), stopping, blocked, failed
     }
 
     private(set) var phase = Phase.idle
     private(set) var detail = ""
     private(set) var traffic: TrafficSnapshot?
     private var routeNames: [String: String] = [:]
+    private var currentEngine: URL?
+    private var pendingSwitch: (() -> Void)?
+    private(set) var switchingIdentity = false
     private var torControl: TorControl?
     private(set) var torCircuitCount: Int?
     private(set) var torActiveCircuitCount = 0
@@ -102,6 +105,7 @@ final class SystemConnection {
         case .starting: "Starting system tunnel"
         case .active: "Tunnel running · Protection unverified"
         case .stopping: "Disconnecting"
+        case .blocked: "Firewall block retained"
         case .failed: "Protection unverified"
         }
     }
@@ -117,6 +121,113 @@ final class SystemConnection {
 
     func disconnect() {
         if active || phase == .starting { phase = .stopping }
+    }
+
+    private func selection(for identity: Identity) async throws -> StagedSystemSelection {
+        let nodes = try VPNCandidates.load(identity.id)
+        let dns = try CustomDNS.effective(identity: identity.id)
+        let geo = identity.profile.policy.tcp == .vpn
+            ? try await Task.detached { try GeoRouteStore.load(identity.id) }.value : nil
+        let bridges = identity.profile.bridges == .off ? [] :
+            try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+        return try StagedSystemSelection.choose(identity: identity, candidates: nodes,
+            resolver: dns, geoRoutes: geo, bridges: bridges)
+    }
+
+    func requestSwitch(to identity: Identity, selected: @escaping () -> Void) {
+        guard active, !switchingIdentity, let engine = currentEngine else { return }
+        switchingIdentity = true
+        let previous = detail
+        detail = "Preparing " + identity.name + " through the current tunnel"
+        Task {
+            do {
+                let chosen = try await selection(for: identity)
+                guard active else { throw CancellationError() }
+                let pinned = try await chosen.pin { host, resolver in
+                    guard self.active else { throw CancellationError() }
+                    return try await ServerDNS.resolveOnCurrentNetwork(host: host, resolver: resolver)
+                }
+                _ = try pinned.endpoints()
+                guard active else { throw CancellationError() }
+                pendingSwitch = {
+                    selected()
+                    self.connectStaged(pinned, engine: engine, inputs: .standard)
+                }
+                phase = .stopping
+            } catch {
+                switchingIdentity = false
+                if active { detail = previous + " · Switch unavailable: " + error.localizedDescription }
+            }
+        }
+    }
+
+    func connectHeld(identity: Identity, engine: URL, inputs: ProfileCheckInputs) {
+        guard (phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
+        switchingIdentity = true
+        Task {
+            do {
+                let chosen = try await selection(for: identity)
+                _ = try chosen.endpoints()
+                guard phase == .blocked || phase == .failed else { throw CancellationError() }
+                connectStaged(chosen, engine: engine, inputs: inputs)
+            } catch {
+                switchingIdentity = false
+                if phase == .blocked || phase == .failed { detail = error.localizedDescription }
+            }
+        }
+    }
+
+    private func connectStaged(_ selection: StagedSystemSelection, engine: URL, inputs: ProfileCheckInputs) {
+        guard phase == .blocked || phase == .failed else { switchingIdentity = false; return }
+        switchingIdentity = false
+        routeNames = selection.candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
+        hideTorEntryLocation = selection.identity.profile.bridges != .off
+        start(engine: engine, detail: selection.identity.name + " · Preparing with internet blocked", fromBlock: true) { keepRunning in
+            let variants = selection.variants()
+            for (index, variant) in variants.enumerated() {
+                guard self.phase == .starting else { throw CancellationError() }
+                do {
+                    try await variant.run(engine: engine, inputs: inputs, starting: { self.phase == .starting },
+                        observe: { await self.observe($0) }, control: { await self.setTorControl($0) },
+                        onVPN: { await self.setVPNLocations($0) }, onTorEntry: { entry in await self.setTorEntry(entry) },
+                        keepRunning: keepRunning)
+                    return
+                } catch TorProfileCheck.Failure.noRoute where self.phase == .starting && index + 1 < variants.count {
+                    continue
+                } catch TorProfileCheck.Failure.rejected where self.phase == .starting && index + 1 < variants.count {
+                    continue
+                }
+            }
+        }
+    }
+
+    private func setTorEntry(_ entry: String?) { torVPNEntry = entry }
+
+    func unlock() {
+        guard (phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
+        phase = .stopping
+        detail = "Restoring normal network access"
+        Task {
+            let released = await Task.detached { () -> Bool in
+                guard SystemHelper.installed() else { return false }
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+                process.arguments = ["-n", SystemHelper.path, "--recover-system"]
+                process.standardInput = FileHandle.nullDevice
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+                do {
+                    try process.run()
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+                    while process.isRunning && ContinuousClock.now < deadline { usleep(20_000) }
+                    if process.isRunning { process.terminate(); return false }
+                    return process.terminationStatus == 0
+                } catch { return false }
+            }.value
+            phase = released ? .idle : .failed
+            detail = released ? "" : "Unable to unlock. Run the system lab recovery command in your authorized terminal."
+        }
     }
 
     func connect(plan: VPNProfileCheck, engine: URL, identity: Identity) {
@@ -166,9 +277,10 @@ final class SystemConnection {
         }
     }
 
-    private func start(engine: URL, detail connectionDetail: String,
+    private func start(engine: URL, detail connectionDetail: String, fromBlock: Bool = false,
                        run: @escaping (@escaping @MainActor @Sendable (Int32) -> Bool) async throws -> Void) {
         phase = .starting
+        currentEngine = engine
         traffic = nil
         vpnLocations = [:]
         torVPNEntry = nil
@@ -187,12 +299,19 @@ final class SystemConnection {
                     if self.phase == .starting { self.phase = .active(index) }
                     return self.active
                 }
-                phase = .idle
-                detail = ""
+                phase = .blocked
+                detail = "Choose another identity or unlock internet access."
+                let next = pendingSwitch
+                pendingSwitch = nil
+                if let next { next() } else { switchingIdentity = false }
             } catch is CancellationError {
-                phase = .idle
-                detail = ""
+                pendingSwitch = nil
+                switchingIdentity = false
+                phase = fromBlock ? .failed : .idle
+                detail = fromBlock ? "Switch cancelled. Use guarded retry or administrator recovery." : ""
             } catch {
+                pendingSwitch = nil
+                switchingIdentity = false
                 phase = .failed
                 switch error {
                 case SystemHelper.Failure.unavailable:
@@ -247,7 +366,7 @@ extension VPNProfileCheck {
                 protectedDNS: systemDNS, tunnel: tunnel, torPort: torPort, torRoute: torRoute)
         }
         try await NativePacketEngine.runProfile(worker: worker, binary: engine, profile: data,
-                                                 request: request, system: true, observe: observe) { index in
+                                                 request: request, system: true, holdOnStop: true, observe: observe) { index in
             if let tor, !(await tor.isRunning) { throw TorProfileCheck.Failure.torStopped }
             return await keepRunning(index)
         }

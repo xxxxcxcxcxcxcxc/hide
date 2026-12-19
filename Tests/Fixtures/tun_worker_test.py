@@ -167,6 +167,40 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(owner.recv(1), b"")
                 self.assertEqual(guard.wait(timeout=5), 1)
 
+    def test_staged_profile_guard_waits_for_preparation_and_holds_block(self):
+        request = b"v2 en0 1380\ntcp 192.0.2.14 443"
+        for finish in (True, False):
+            owner, peer = socket.socketpair()
+            with self.subTest(finish=finish), owner, peer, subprocess.Popen(
+                [WORKER, "--offline-profile-guard"], stdin=subprocess.PIPE, stdout=peer, stderr=subprocess.PIPE
+            ) as guard:
+                peer.close()
+                owner.settimeout(5)
+                owner.sendall(bytes([len(request)]) + request)
+                self.assertEqual(owner.recv(1), b"\x08")
+                # Preparation must finish before an interface is handed off.
+                self.assertFalse(select.select([owner], [], [], 0.1)[0])
+                if not finish:
+                    guard.stdin.close()
+                    self.assertEqual(owner.recv(1), b"")
+                    self.assertEqual(guard.wait(timeout=5), 1)
+                    continue
+                owner.sendall(b"\x09")
+                version, ancillary, _, _ = owner.recvmsg(1, socket.CMSG_SPACE(4))
+                self.assertEqual(version, b"\x01")
+                level, kind, body = ancillary[0]
+                self.assertEqual((level, kind), (socket.SOL_SOCKET, socket.SCM_RIGHTS))
+                os.close(array.array("i", body)[0])
+                self.assertEqual(owner.recv(1), b"\x01")
+                owner.sendall(b"\x02")
+                self.assertEqual(owner.recv(1), b"\x03")
+                owner.sendall(b"\x04")
+                self.assertEqual(owner.recv(1), b"\x05")
+                guard.stdin.close()
+                owner.sendall(b"\x08")
+                self.assertEqual(owner.recv(1), b"\x07")
+                self.assertEqual(guard.wait(timeout=5), 0)
+
     def test_guard_observes_engine_pipe_without_owner_notification(self):
         for request in (b"\x02", b"\x03"):
             owner, peer = socket.socketpair()

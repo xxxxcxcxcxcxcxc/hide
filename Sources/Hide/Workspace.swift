@@ -69,9 +69,16 @@ final class Workspace {
     }
 
     func selectIdentity(_ id: UUID) {
-        guard !connection.busy, preferences.identities.contains(where: { $0.id == id }) else { return }
-        preferences.activeID = id
-        forUDP = false
+        guard id != identity.id, let selected = preferences.identities.first(where: { $0.id == id }) else { return }
+        if connection.active {
+            connection.requestSwitch(to: selected) {
+                self.preferences.activeID = id
+                self.forUDP = false
+            }
+        } else if !connection.busy && !connection.switchingIdentity {
+            preferences.activeID = id
+            forUDP = false
+        }
     }
 
     func addIdentity(_ name: String, profile: ConnectionProfile) {

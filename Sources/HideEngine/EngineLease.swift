@@ -56,11 +56,33 @@ package final class EngineLease {
         return socket
     }
 
-    package static func expect(_ value: UInt8, on fd: Int32) throws {
+    package static func receiveByte(on fd: Int32, timeout: Int32 = 6000) throws -> UInt8 {
         var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
-        guard poll(&event, 1, 6000) == 1, recv(fd, &byte, 1, MSG_DONTWAIT) == 1,
-              byte == value else { throw Failure.lostClient }
+        guard poll(&event, 1, timeout) == 1, recv(fd, &byte, 1, MSG_DONTWAIT) == 1 else {
+            throw Failure.lostClient
+        }
+        return byte
+    }
+
+    package static func expect(_ value: UInt8, on fd: Int32, timeout: Int32 = 6000) throws {
+        guard try receiveByte(on: fd, timeout: timeout) == value else { throw Failure.lostClient }
+    }
+
+    package func beginPreparation() throws {
+        try Self.expect(8, on: channel.fileDescriptor, timeout: 20000)
+    }
+
+    package func finishPreparation() throws {
+        try Self.notify(9, on: channel.fileDescriptor)
+    }
+
+    package func abortPreparation() throws {
+        try? channel.close()
+        try? lifetime.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(20_000) }
+        guard !guardProcess.isRunning else { throw Failure.lostClient }
     }
 
     package static func notify(_ value: UInt8, on fd: Int32) throws {
@@ -84,12 +106,12 @@ package final class EngineLease {
         try waitForExit()
     }
 
-    package func disconnect(stop: () async throws -> Void) async throws {
+    package func disconnect(hold: Bool = false, stop: () async throws -> Void) async throws {
         let fd = channel.fileDescriptor
         try Self.notify(4, on: fd)
         try Self.expect(5, on: fd)
         try await stop()
-        try Self.notify(6, on: fd)
+        try Self.notify(hold ? 8 : 6, on: fd)
         try Self.expect(7, on: fd)
         try waitForExit()
     }

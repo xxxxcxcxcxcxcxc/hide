@@ -7,18 +7,20 @@ package struct TunnelRequest {
     package let uplink: String
     package let mtu: Int
     package let endpoints: Set<PacketFilterPolicy.Endpoint>
+    package let staged: Bool
 
-    package init(uplink: String, mtu: Int, endpoints: Set<PacketFilterPolicy.Endpoint>) throws {
+    package init(uplink: String, mtu: Int, endpoints: Set<PacketFilterPolicy.Endpoint>, staged: Bool = false) throws {
         guard PacketFilterPolicy.supportsUplink(uplink), [1280, 1380, 1400, 1500].contains(mtu),
               (1...2).contains(endpoints.count) else { throw EngineLease.Failure.invalidRequest }
         self.uplink = uplink
         self.mtu = mtu
         self.endpoints = endpoints
+        self.staged = staged
     }
 
     func send(to fd: Int32) throws {
         let entries = endpoints.map { "\($0.carrier.rawValue) \($0.address) \($0.port)" }.sorted()
-        let data = Data((["v1 \(uplink) \(mtu)"] + entries).joined(separator: "\n").utf8)
+        let data = Data((["\(staged ? "v2" : "v1") \(uplink) \(mtu)"] + entries).joined(separator: "\n").utf8)
         guard data.count <= 255 else { throw EngineLease.Failure.invalidRequest }
         let frame = Data([UInt8(data.count)]) + data
         guard frame.withUnsafeBytes({ Darwin.send(fd, $0.baseAddress, $0.count, MSG_DONTWAIT) }) == frame.count
@@ -39,7 +41,7 @@ package struct TunnelRequest {
         let lines = String(decoding: bytes, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
         guard (2...3).contains(lines.count) else { throw EngineLease.Failure.invalidRequest }
         let header = lines[0].split(separator: " ")
-        guard header.count == 3, header[0] == "v1", let mtu = Int(header[2]) else {
+        guard header.count == 3, ["v1", "v2"].contains(header[0]), let mtu = Int(header[2]) else {
             throw EngineLease.Failure.invalidRequest
         }
         var endpoints = Set<PacketFilterPolicy.Endpoint>()
@@ -50,6 +52,6 @@ package struct TunnelRequest {
                   try endpoints.insert(.init(address: String(fields[1]), port: port, carrier: carrier)).inserted
             else { throw EngineLease.Failure.invalidRequest }
         }
-        return try Self(uplink: String(header[1]), mtu: mtu, endpoints: endpoints)
+        return try Self(uplink: String(header[1]), mtu: mtu, endpoints: endpoints, staged: header[0] == "v2")
     }
 }

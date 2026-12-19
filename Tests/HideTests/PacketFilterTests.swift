@@ -1,3 +1,4 @@
+import Foundation
 import HideEngine
 import Testing
 @testable import Hide
@@ -63,4 +64,26 @@ private typealias PF = PacketFilterPolicy
     #expect(PF.outboundPackets(rows + rows, label: "hide-lab-4") == nil)
     #expect(PF.outboundPackets(rows, label: "hide-lab") == nil)
     #expect(PF.outboundPackets("hide-lab-4 1 1 1 1 1 x 1", label: "hide-lab-4") == nil)
+}
+
+@Test func systemDNSRequiresOnlyTheUnscopedTunnelResolver() {
+    let valid = """
+    DNS configuration
+
+    resolver #1
+      nameserver[0] : 198.18.25.2
+      flags : Request A records
+
+    resolver #2
+      domain : local
+
+    DNS configuration (for scoped queries)
+
+    resolver #1
+      nameserver[0] : 192.0.2.53
+    """
+    #expect(SystemDNSPolicy.hasTunnelDefault(valid))
+    #expect(!SystemDNSPolicy.hasTunnelDefault(valid.replacingOccurrences(of: "flags : Request A records", with: "nameserver[1] : 192.0.2.53")))
+    #expect(!SystemDNSPolicy.hasTunnelDefault("DNS configuration (for scoped queries)\nresolver #1\nnameserver[0] : 198.18.25.2"))
+    #expect(!SystemDNSPolicy.hasTunnelDefault(valid.replacingOccurrences(of: "198.18.25.2", with: "192.0.2.53")))
 }
