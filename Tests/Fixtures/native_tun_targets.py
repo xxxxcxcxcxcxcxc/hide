@@ -13,6 +13,16 @@ worker_targets = lab["worker_targets"]
 
 
 class NativeTunTargets(unittest.TestCase):
+    def test_startup_diagnostics_preserve_the_first_worker_failure(self):
+        evidence = "\n".join([
+            "Worker: lab interface setup failed at IPv6 host route.",
+            "Hide worker rejected the request or could not run the pinned engine.",
+            "Worker: lab startup stopped at interface handoff.",
+            "Hide worker rejected the request or could not run the pinned engine.",
+            "Hide worker rejected the request or could not run the pinned engine.",
+        ])
+        self.assertEqual(lab["startup_diagnostics"](evidence), evidence.splitlines())
+
     def test_reader_requires_kernel_index_before_probes(self):
         reader = lab["wait_for_reader"]
         process = Mock()

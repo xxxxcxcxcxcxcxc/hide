@@ -70,53 +70,62 @@ enum LabInterface {
     private static func lendConfigured(mtu: Int, targets: [String],
                                        requireGuard: (() throws -> Void)?) throws -> UInt32 {
         var leasedIndex: UInt32 = 0
-        try PacketHandoff.sendNewTunnel(channel: requireGuard == nil ? STDIN_FILENO : STDOUT_FILENO) { index in
-            var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
-            guard index > 0, let pointer = if_indextoname(UInt32(index), &buffer) else {
-                throw WorkerFailure.invalidRequest
-            }
-            leasedIndex = UInt32(index)
-            let name = String(cString: pointer)
-            guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
-                throw WorkerFailure.invalidRequest
-            }
-            func step<T>(_ name: String, _ operation: () throws -> T) throws -> T {
-                do { return try operation() }
-                catch {
-                    if requireGuard == nil {
-                        FileHandle.standardError.write(Data(("Worker: lab interface setup failed at " + name + ".\n").utf8))
-                    }
-                    throw error
+        var phase = "utun descriptor creation"
+        do {
+            try PacketHandoff.sendNewTunnel(channel: requireGuard == nil ? STDIN_FILENO : STDOUT_FILENO) { index in
+                phase = "utun interface name"
+                var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+                guard index > 0, if_indextoname(UInt32(index), &buffer) != nil else {
+                    throw WorkerFailure.invalidRequest
                 }
-            }
-            let existing = try step("interface inventory") { try run("/sbin/ifconfig", ["-a"]) }
-            let words = existing.split(whereSeparator: { $0.isWhitespace })
-            guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
-                throw WorkerFailure.invalidRequest
-            }
-            if !targets.isEmpty {
-                try step("reserved host route preflight") { try checkRoutes(targets[0], targets[1]) }
-            }
-            _ = try step("IPv4 interface address") {
+                leasedIndex = UInt32(index)
+                let name = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+                guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
+                    throw WorkerFailure.invalidRequest
+                }
+                phase = "interface inventory"
+                let existing = try run("/sbin/ifconfig", ["-a"])
+                phase = "reserved interface address collision check"
+                let words = existing.split(whereSeparator: { $0.isWhitespace })
+                guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
+                    throw WorkerFailure.invalidRequest
+                }
+                if !targets.isEmpty {
+                    phase = "reserved host route preflight"
+                    try checkRoutes(targets[0], targets[1])
+                }
+                phase = "IPv4 interface address"
                 try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
                                            "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
-            }
-            _ = try step("IPv6 interface address") {
+                phase = "IPv6 interface address"
                 try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
-            }
-            if let requireGuard {
-                try SystemRoutes.install(index: UInt32(index), name: name, requireGuard: requireGuard) { arguments in
-                    try run("/sbin/route", arguments)
+                if let requireGuard {
+                    try SystemRoutes.install(index: UInt32(index), name: name, requireGuard: requireGuard) { arguments in
+                        try run("/sbin/route", arguments)
+                    }
+                } else {
+                    for (family, address) in zip(["-inet", "-inet6"], targets) {
+                        phase = family == "-inet" ? "IPv4 host route" : "IPv6 host route"
+                        try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
+                    }
                 }
-                return
+                phase = "utun descriptor transfer"
             }
-            for (family, address) in zip(["-inet", "-inet6"], targets) {
-                _ = try step(family == "-inet" ? "IPv4 host route" : "IPv6 host route") {
-                    try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
-                }
+        } catch {
+            if requireGuard == nil {
+                let detail: String
+                if let failure = error as? CommandFailure { detail = failure.message }
+                else if let failure = error as? PacketHandoff.Failure { detail = String(describing: failure) }
+                else { detail = "validation or launch failed" }
+                FileHandle.standardError.write(Data("Worker: lab interface setup failed at \(phase) (\(detail)).\n".utf8))
             }
+            throw error
         }
         return leasedIndex
+    }
+
+    private struct CommandFailure: Error {
+        let message: String
     }
 
     @discardableResult
@@ -152,12 +161,16 @@ enum LabInterface {
         while task.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
         if task.isRunning {
             task.terminate()
-            throw WorkerFailure.invalidRequest
+            throw CommandFailure(message: "command timed out")
         }
         let output = String(decoding: bytes, as: UTF8.self)
         guard task.terminationReason == .exit, task.terminationStatus == 0 else {
             if allowMissing && output.contains("not in table") { return "" }
-            throw WorkerFailure.invalidRequest
+            let reasons = ["File exists", "Invalid argument", "Network is unreachable", "No such process",
+                           "Operation not permitted", "Permission denied", "Can't assign requested address",
+                           "Address already in use", "Device busy", "Network is down", "not in table"]
+            let reason = reasons.first(where: { output.contains($0) }) ?? "unclassified command error"
+            throw CommandFailure(message: "exit \(task.terminationStatus): \(reason)")
         }
         return output
     }

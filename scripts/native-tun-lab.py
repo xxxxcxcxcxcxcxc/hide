@@ -157,6 +157,17 @@ def log_evidence(log):
     return os.pread(log.fileno(), 262_144, 0).decode(errors="replace")
 
 
+def startup_diagnostics(evidence):
+    worker_messages = []
+    engine_messages = []
+    for line in evidence.splitlines():
+        if line.startswith(("Native TUN lab: ", "Worker: ", "Hide worker rejected", "sudo: ")):
+            worker_messages.append(line)
+        elif 'level=error' in line or "[TUN] Tun adapter listening at:" in line:
+            engine_messages.append(line)
+    return worker_messages + engine_messages[-4:]
+
+
 def route_summary(entry):
     if not entry:
         return "no route"
@@ -505,12 +516,6 @@ def run_live(probe_family, interface_only):
 
         evidence = log_evidence(log)
         if problems:
-            engine_messages = [
-                line for line in evidence.splitlines()
-                if line.startswith(("Native TUN lab: ", "Worker: ")) or 'level=error' in line
-                or "[TUN] Tun adapter listening at:" in line
-                or line.startswith("Hide worker rejected")
-            ]
             decisions = [
                 line for line in evidence.splitlines()
                 if any(address in line for _, _, address in probes)
@@ -519,7 +524,7 @@ def run_live(probe_family, interface_only):
             if not interface_only:
                 problems.append(f"Mihomo recorded {len(decisions)} test packet or process decisions.")
                 problems.extend(decisions[-12:])
-            problems.extend(engine_messages[-4:])
+            problems.extend(startup_diagnostics(evidence))
             raise RuntimeError("\n".join(problems))
         if "using Hide-TUN-Lab" in evidence:
             print("Mihomo recorded the test relay in its route decisions.")
