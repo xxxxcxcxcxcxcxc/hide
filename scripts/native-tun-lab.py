@@ -302,7 +302,15 @@ def bound_control(target, interface):
     return outcomes
 
 
-def send_probes(targets, interface):
+def rejection_count(log, target, transport):
+    _, family, address = target
+    host = f"[{address}]" if family == socket.AF_INET6 else address
+    destination = f"--> {host}:{APPLICATION_PORT} "
+    return sum(f"[{transport}]" in line and destination in line and "match Match using REJECT" in line
+               for line in log_evidence(log).splitlines())
+
+
+def send_probes(targets, interface, system_log=None):
     failures = []
     for target in targets:
         kind, family, address = target
@@ -311,16 +319,22 @@ def send_probes(targets, interface):
         for port, mode in ((CONTROL_PORT, "address rule"), (APPLICATION_PORT, "application rule")):
             if route(kind, address).get("interface") != interface:
                 raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
+            allow_block = system_log is not None and port == APPLICATION_PORT
+            tcp_rejections = rejection_count(system_log, target, "TCP") if allow_block else 0
             try:
                 reply = subprocess.run([CURL, "--silent", "--show-error", "--fail", "--noproxy", "*",
                                         "--max-time", "2", f"http://{endpoint}:{port}/"],
                                        capture_output=True, timeout=3)
                 if reply.returncode == 0 and reply.stdout == REPLY:
                     print(f"{family.name} TCP via {mode}: local relay replied.", flush=True)
+                elif (allow_block and reply.returncode in (52, 56) and not reply.stdout
+                      and rejection_count(system_log, target, "TCP") > tcp_rejections):
+                    print(f"{family.name} TCP application attribution unavailable; Mihomo rejected the connection.", flush=True)
                 else:
                     failures.append(f"{family.name} TCP via {mode}: missing relay response (curl {reply.returncode}).")
             except subprocess.TimeoutExpired:
                 failures.append(f"{family.name} TCP via {mode}: curl did not exit before the deadline.")
+            udp_rejections = rejection_count(system_log, target, "UDP") if allow_block else 0
             try:
                 if route(kind, address).get("interface") != interface:
                     raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
@@ -332,7 +346,10 @@ def send_probes(targets, interface):
                     else:
                         print(f"{family.name} UDP via {mode}: local relay replied.", flush=True)
             except socket.timeout:
-                failures.append(f"{family.name} UDP via {mode}: relay timed out.")
+                if allow_block and rejection_count(system_log, target, "UDP") > udp_rejections:
+                    print(f"{family.name} UDP application attribution unavailable; Mihomo rejected the datagram.", flush=True)
+                else:
+                    failures.append(f"{family.name} UDP via {mode}: relay timed out.")
             except OSError as error:
                 failures.append(f"{family.name} UDP via {mode}: {error}.")
         if len(failures) != initial_errors:
@@ -344,23 +361,14 @@ def check_unlisted_process(log, target, interface):
     kind, family, address = target
     if route(kind, address).get("interface") != interface:
         raise RuntimeError(f"The {family.name} test route left {interface}. Probes stopped.")
-    host = f"[{address}]" if family == socket.AF_INET6 else address
-    destination = f"--> {host}:{APPLICATION_PORT} "
-
-    def rejections():
-        return sum(
-            "[TCP]" in line and destination in line and "match Match using REJECT" in line
-            for line in log_evidence(log).splitlines()
-        )
-
-    previous = rejections()
+    previous = rejection_count(log, target, "TCP")
     flag = "-6" if family == socket.AF_INET6 else "-4"
     result = subprocess.run(
         ["/usr/bin/nc", flag, "-w", "2", address, str(APPLICATION_PORT)],
         input=f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n".encode(),
         capture_output=True, timeout=3
     )
-    if b"200 OK" in result.stdout or rejections() <= previous:
+    if b"200 OK" in result.stdout or rejection_count(log, target, "TCP") <= previous:
         raise RuntimeError(f"The {family.name} unlisted application rejection could not be verified.")
     print(f"{family.name} TCP from an unlisted process: Mihomo rejected the connection.", flush=True)
 
@@ -433,17 +441,17 @@ def conflicting_target(evidence, targets):
     return None
 
 
-def run_live(probe_family, interface_only):
+def run_live(probe_family, interface_only, system_check=False):
     excluded = set()
     while True:
-        conflict = run_live_attempt(probe_family, interface_only, excluded)
+        conflict = run_live_attempt(probe_family, interface_only, excluded, system_check)
         if conflict is None:
             return
         excluded.add(conflict)
         print(f"Host route {conflict} became occupied. Selecting another reserved address after cleanup.", flush=True)
 
 
-def run_live_attempt(probe_family, interface_only, excluded):
+def run_live_attempt(probe_family, interface_only, excluded, system_check):
     if os.geteuid() == 0:
         raise RuntimeError("Run the launcher as your normal user.")
     auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
@@ -496,7 +504,7 @@ def run_live_attempt(probe_family, interface_only, excluded):
                 guard(socket.if_nametoindex(interface))
                 active = True
                 print("PF loaded destination blocks outside the verified test interface.", flush=True)
-                problems.extend(send_probes(probes, interface))
+                problems.extend(send_probes(probes, interface, log if system_check else None))
                 if not problems:
                     for target in probes:
                         check_unlisted_process(log, target, interface)
@@ -570,11 +578,13 @@ def main():
                         help="Check traffic for both families or only the selected family.")
     parser.add_argument("--engine", type=Path, default=ENGINE)
     args = parser.parse_args()
+    if args.system_check and not args.run:
+        parser.error("--system-check requires --run.")
     if args.run:
         if args.engine != ENGINE:
             parser.error("The installed worker only accepts its pinned engine.")
         probe_family = {"both": "both", "ipv4": "inet", "ipv6": "inet6"}[args.probe_family]
-        run_live(probe_family, args.interface_only)
+        run_live(probe_family, args.interface_only, args.system_check)
     else:
         targets, _ = select_targets(interface_only=args.interface_only)
         with tempfile.TemporaryDirectory(prefix="hide-tun-config-") as directory:

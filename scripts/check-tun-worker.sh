@@ -2,18 +2,20 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 lab_args=(--run)
-if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped || $1 == --scoped-live-only || $1 == --handoff ]]; then
+if (( EUID != 0 && $# == 1 )) && [[ $1 == --interface-only || $1 == --offline || $1 == --scoped || $1 == --scoped-live-only || $1 == --scoped-system || $1 == --scoped-system-live-only || $1 == --handoff ]]; then
     if [[ $1 == --interface-only ]]; then
         lab_args+=(--interface-only)
+    elif [[ $1 == --scoped-system || $1 == --scoped-system-live-only ]]; then
+        lab_args+=(--system-check)
     fi
 elif (( EUID != 0 && $# == 3 )) && [[ $1 == --scoped && $2 == --probe-family && ( $3 == ipv4 || $3 == ipv6 ) ]]; then
     lab_args+=(--probe-family "$3")
 else
-    print -u2 'Run as a normal user with --offline, --handoff, --interface-only, --scoped-live-only or --scoped [--probe-family ipv4|ipv6].'
+    print -u2 'Run as a normal user with --offline, --handoff, --interface-only, --scoped-live-only, --scoped-system, --scoped-system-live-only or --scoped [--probe-family ipv4|ipv6].'
     exit 2
 fi
 swift build --product HideTUNWorker
-if [[ $1 != --scoped-live-only ]]; then
+if [[ $1 != --scoped-live-only && $1 != --scoped-system-live-only ]]; then
     .build/debug/HideTUNWorker --check-system-guard
     /usr/bin/python3 -B Tests/Fixtures/tun_worker_test.py
     /usr/bin/python3 -B Tests/Fixtures/native_tun_targets.py

@@ -191,6 +191,24 @@ class NativeTunTargets(unittest.TestCase):
         self.assertIn("UDP via address rule: relay timed out", failures[1])
         self.assertEqual(failures[-1], "bound control was attempted")
 
+    def test_system_probe_requires_fresh_rejection_for_unavailable_process_rules(self):
+        target = worker_targets(["192.0.2.23", "2001:db8:14::14"])[0]
+        send = lab["send_probes"]
+        for counts, expected in (([0, 1, 0, 1], []), ([1, 1, 1, 1], ["TCP", "UDP"])):
+            with self.subTest(counts=counts), patch.dict(send.__globals__, {
+                "route": lambda *_: {"interface": "utun7"},
+                "bound_control": lambda *_: [],
+                "rejection_count": Mock(side_effect=counts),
+                "print": Mock(),
+            }), patch("subprocess.run", side_effect=[
+                subprocess.CompletedProcess([], 0, stdout=lab["REPLY"]),
+                subprocess.CompletedProcess([], 52, stdout=b""),
+            ]), patch("socket.socket") as make_socket:
+                probe = make_socket.return_value.__enter__.return_value
+                probe.recv.side_effect = [lab["REPLY"], socket.timeout()]
+                failures = send([target], "utun7", object())
+                self.assertEqual([failure.split()[1] for failure in failures], expected)
+
     def test_unlisted_probe_requires_new_rejection_for_its_destination(self):
         target = worker_targets(["192.0.2.23", "2001:db8:14::14"])[1]
         check = lab["check_unlisted_process"]

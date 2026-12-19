@@ -12,7 +12,7 @@ From the project directory on a controlled Mac with an administrator account, a 
 
 The launcher preserves an existing VPN and stops if it detects a conflicting default tunnel. If the current Mac must keep another VPN connected, use a separate test Mac or macOS VM for the live session. Avoid running the live test on a remote-only host. The app deliberately interrupts existing connections when installing its firewall block.
 
-The command builds the app, verifies the bundled components, runs the local integration suite and scoped administrator test, installs the matching helper, and opens Hide! with system routing enabled. The administrator authentication prompt belongs to macOS. Keep the recovery terminal available. Do not paste real subscription URLs, VPN keys or private bridge information into reports.
+The command builds the app, verifies the bundled components, runs the local integration suite and scoped administrator test, installs the matching helper, and opens Hide! with system routing enabled. The current system profile routes by transport and destination. If process attribution is unavailable, the scoped test must independently observe Mihomo rejecting the application probes and still pass the required system traffic and PF checks. The administrator authentication prompt belongs to macOS. Keep the recovery terminal available. Do not paste real subscription URLs, VPN keys or private bridge information into reports.
 
 If the local suite passed and the scoped administrator check stopped, resume with the rebuilt preview and the scoped live check only:
 

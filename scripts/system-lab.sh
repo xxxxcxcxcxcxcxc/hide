@@ -34,9 +34,9 @@ case "$1" in
         print 'To release a stranded block after the tunnel stops, run ./scripts/system-lab.sh --recover.'
         check_owner /Library/PrivilegedHelperTools
         if [[ "$1" == --retry ]]; then
-            ./scripts/check-tun-worker.sh --scoped-live-only
+            ./scripts/check-tun-worker.sh --scoped-system-live-only
         else
-            ./scripts/check-tun-worker.sh --scoped
+            ./scripts/check-tun-worker.sh --scoped-system
         fi
         "$worker" --check-system-host
         /usr/bin/sudo -v
