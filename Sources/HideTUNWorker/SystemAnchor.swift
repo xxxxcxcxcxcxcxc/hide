@@ -139,6 +139,7 @@ final class SystemAnchor {
             try EngineLease.expect(2, on: control)
             try session.activate(index: index, name: name, verify: verify)
             if profile && !offline { dnsLease = try SystemDNSLease(index: index, interface: name) }
+            try verify()
             try EngineLease.notify(3, on: control)
             while poll(&events, 2, 500) == 0 {
                 try session.monitor(index: index, verify: verify)

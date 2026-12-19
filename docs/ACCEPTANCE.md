@@ -1,0 +1,50 @@
+# macOS acceptance session
+
+The packaged Apple Silicon build must pass local integration checks and then a real administrator session before it can be considered a working system-wide privacy client.
+
+## Start once
+
+From the project directory on a controlled Mac with an administrator account, a recovery terminal and an enabled PF firewall, run:
+
+```sh
+./scripts/acceptance.sh --live
+```
+
+The launcher preserves an existing VPN and stops if it detects a conflicting default tunnel. If the current Mac must keep another VPN connected, use a separate test Mac or macOS VM for the live session. Avoid running the live test on a remote-only host. The app deliberately interrupts existing connections when installing its firewall block.
+
+The command builds the app, verifies the bundled components, runs the local integration suite and scoped administrator test, installs the matching helper, and opens Hide! with system routing enabled. The administrator authentication prompt belongs to macOS. Keep the recovery terminal available. Do not paste real subscription URLs, VPN keys or private bridge information into reports.
+
+## Run the live cases in the same session
+
+Use saved profiles and test destinations you control. Confirm the expected behavior independently of the UI, recording a pass, fail or unavailable result for each applicable case.
+
+| Case | Expected result |
+| --- | --- |
+| Import a real VPN subscription and connect with its supported TCP and UDP carrier | The tunnel starts, the independent test endpoint observes the selected VPN path, and ordinary GUI and CLI connections use it. |
+| IPv4, IPv6 and DNS | Each applicable address family reaches the selected path or is blocked. The system default resolver is 198.18.25.2 while connected and its queries follow the profile's encrypted DNS policy. |
+| VPN-only UDP | A controlled UDP receiver receives the expected datagram through the VPN. |
+| Tor-only and Tor over VPN | The TCP endpoint sees a Tor exit. General application UDP is blocked. Test saved or automatic bridges as applicable, then request a new circuit. |
+| Hybrid | TCP follows Tor and UDP follows the chosen VPN. The two observations are independent. |
+| GeoIP/GeoSite | With a controlled destination matching a local list, the selected alternate VPN or block action applies. An unmatched destination retains its default route. |
+| Switching identities | Select a second configured identity while connected. Verify that the previous flows retire, the firewall holds traffic between sessions, and new connections use the new policy. Use a bridge for a staged direct Tor switch. |
+| Fallback and failure | Interrupt the selected carrier or stop the current engine on the controlled host. Verify independently that no ordinary traffic reaches the physical link unexpectedly. A verified permitted fallback may replace the failed carrier. |
+| Sleep, wake and network change | Verify the tunnel's observed route or retained block. No route should silently become direct. |
+| Disconnect and unlock | Disconnect retains the firewall block. Unlock Internet explicitly releases it. The original macOS DNS and routes return. |
+
+The globe and flow counters are observations rather than proof of full-system interception. Geographic positions are estimates. A Tor circuit request is rate limited by Tor and does not guarantee a distinct exit IP or a fresh browser identity.
+
+If recovery is needed after closing the app and its tunnel, use the recovery terminal:
+
+```sh
+./scripts/system-lab.sh --recover
+```
+
+This restores a stranded DNS override and removes the marked Hide firewall anchor after its safety checks. If recovery refuses, keep the terminal available and record the exact redacted error for investigation.
+
+## Local acceptance
+
+```sh
+./scripts/acceptance.sh --offline
+```
+
+The local command builds the app, runs the Swift integration tests with the prepared engines and city database, and exercises the unprivileged native worker. The live cases remain pending until observed on macOS. Optional tests for a separately installed tun2socks adapter and an unlocked Keychain report their own availability.

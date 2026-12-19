@@ -4,7 +4,7 @@ cd "${0:A:h:h}"
 directory=/Library/PrivilegedHelperTools/org.hideclient.system
 helper="$directory/HideTUNWorker"
 if (( EUID == 0 || $# != 1 )); then
-    print -u2 'Run as your ordinary user with --launch or --recover.'
+    print -u2 'Run as your ordinary user with --launch, --launch-prepared or --recover.'
     exit 2
 fi
 check_owner() {
@@ -24,8 +24,8 @@ case "$1" in
         /usr/bin/sudo "$helper" --recover-system
         print 'The Hide system anchor is empty.'
         ;;
-    --launch)
-        ./scripts/run-preview.sh --package-only
+    --launch|--launch-prepared)
+        if [[ "$1" == --launch ]]; then ./scripts/run-preview.sh --package-only; fi
         bundle="$PWD/.build/packaged/Hide Preview.app"
         worker="$bundle/Contents/Helpers/HideTUNWorker"
         /usr/bin/codesign --verify --deep --strict "$bundle"
@@ -48,5 +48,5 @@ case "$1" in
         fi
         exec "$bundle/Contents/MacOS/Hide" --system-lab
         ;;
-    *) print -u2 'Expected --launch or --recover.'; exit 2 ;;
+    *) print -u2 'Expected --launch, --launch-prepared or --recover.'; exit 2 ;;
 esac

@@ -92,7 +92,7 @@ package final class EngineLease {
 
     package func activate() throws {
         try Self.notify(2, on: channel.fileDescriptor)
-        try Self.expect(3, on: channel.fileDescriptor)
+        try Self.expect(3, on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
     }
 
     package func check() throws {
@@ -102,17 +102,17 @@ package final class EngineLease {
 
     package func block(engineExited: Bool) throws {
         if !engineExited { try Self.notify(4, on: channel.fileDescriptor) }
-        try Self.expect(5, on: channel.fileDescriptor)
+        try Self.expect(5, on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
         try waitForExit()
     }
 
     package func disconnect(hold: Bool = false, stop: () async throws -> Void) async throws {
         let fd = channel.fileDescriptor
         try Self.notify(4, on: fd)
-        try Self.expect(5, on: fd)
+        try Self.expect(5, on: fd, timeout: system ? 20000 : 6000)
         try await stop()
         try Self.notify(hold ? 8 : 6, on: fd)
-        try Self.expect(7, on: fd)
+        try Self.expect(7, on: fd, timeout: system ? 20000 : 6000)
         try waitForExit()
     }
 
