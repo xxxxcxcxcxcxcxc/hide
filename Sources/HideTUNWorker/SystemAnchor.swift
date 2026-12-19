@@ -47,7 +47,7 @@ final class SystemAnchor {
     /// The index comes from the descriptor owner. The client cannot nominate
     /// an interface. A lost lease always retires exceptions before returning.
     static func supervise(session: SystemGuard, index: UInt32, lease: Int32,
-                          control: Int32, offline: Bool) throws {
+                          control: Int32, offline: Bool, profile: Bool = false) throws {
         var events = [pollfd(fd: lease, events: Int16(POLLIN), revents: 0),
                       pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
         func verify() throws {
@@ -77,7 +77,63 @@ final class SystemAnchor {
             throw error
         }
         try session.block()
+        if profile {
+            // Engine loss or owner EOF leaves the block in place. Only an
+            // explicit stop followed by verified teardown allows release.
+            guard events[0].revents == 0 else { throw WorkerFailure.engineExited }
+            try EngineLease.expect(4, on: control)
+        }
         try EngineLease.notify(5, on: control)
+        if profile {
+            try EngineLease.expect(6, on: control)
+            try session.disconnect {
+                var event = pollfd(fd: lease, events: Int16(POLLIN), revents: 0)
+                var byte: UInt8 = 0
+                guard poll(&event, 1, 1000) == 1, event.revents & Int16(POLLHUP) != 0,
+                      read(lease, &byte, 1) == 0 else { throw WorkerFailure.invalidRequest }
+                if !offline {
+                    var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                    while if_indextoname(index, &name) != nil {
+                        guard ContinuousClock.now < deadline else { throw WorkerFailure.invalidRequest }
+                        usleep(50_000)
+                    }
+                    guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
+                }
+            }
+            try EngineLease.notify(7, on: control)
+        }
+    }
+
+    static func serveProfile(uid: uid_t, offline: Bool) throws {
+        signal(SIGPIPE, SIG_IGN)
+        var info = stat()
+        guard uid != 0, uid != uid_t.max, (geteuid() != 0) == offline,
+              fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else {
+            throw WorkerFailure.invalidRequest
+        }
+        let request = try TunnelRequest.receive(from: STDOUT_FILENO)
+        if !offline {
+            guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
+        }
+        let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline)
+        do {
+            try session.start()
+            let index: UInt32
+            var peer: FileHandle?
+            defer { try? peer?.close() }
+            if offline {
+                peer = try PacketHandoff.lendFixture(channel: STDOUT_FILENO)
+                index = 17
+            } else {
+                index = try LabInterface.lendSystem(mtu: request.mtu, session: session)
+            }
+            try supervise(session: session, index: index, lease: STDIN_FILENO,
+                          control: STDOUT_FILENO, offline: offline, profile: true)
+        } catch {
+            if session.state != .released { try session.block() }
+            throw error
+        }
     }
 
     static func offlineEngineGuard() throws {

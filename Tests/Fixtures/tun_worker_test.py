@@ -1,4 +1,5 @@
 """Run the actual worker and pinned engine without privileges or a TUN."""
+import array
 import json
 import os
 import runpy
@@ -130,6 +131,35 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
             self.assertFalse(directory.exists())
+
+    def test_profile_guard_limits_requests_and_requires_engine_exit(self):
+        endpoint = b"tcp 192.0.2.14 443"
+        header = b"v1 en0 1380\n"
+        good = header + endpoint
+        for request in (header, header + b"tcp server.invalid 443", good + b"\n" + endpoint,
+                        b"v1 lo0 1380\n" + endpoint, b"v1 en0 9000\n" + endpoint, good):
+            owner, peer = socket.socketpair()
+            with self.subTest(request=request), owner, peer, subprocess.Popen(
+                [WORKER, "--offline-profile-guard"], stdin=subprocess.PIPE, stdout=peer, stderr=subprocess.PIPE
+            ) as guard:
+                peer.close()
+                owner.settimeout(5)
+                owner.sendall(bytes([len(request)]) + request)
+                if request == good:
+                    version, ancillary, _, _ = owner.recvmsg(1, socket.CMSG_SPACE(4))
+                    self.assertEqual(version, b"\x01")
+                    level, kind, body = ancillary[0]
+                    self.assertEqual((level, kind), (socket.SOL_SOCKET, socket.SCM_RIGHTS))
+                    os.close(array.array("i", body)[0])
+                    self.assertEqual(owner.recv(1), b"\x01")
+                    owner.sendall(b"\x02")
+                    self.assertEqual(owner.recv(1), b"\x03")
+                    owner.sendall(b"\x04")
+                    self.assertEqual(owner.recv(1), b"\x05")
+                    # Try to release with the engine pipe still open.
+                    owner.sendall(b"\x06")
+                self.assertEqual(owner.recv(1), b"")
+                self.assertEqual(guard.wait(timeout=5), 1)
 
     def test_guard_observes_engine_pipe_without_owner_notification(self):
         for request in (b"\x02", b"\x03"):

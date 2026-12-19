@@ -9,8 +9,8 @@ package enum PacketFilterPolicy {
     package struct Endpoint: Hashable {
         package let address: String
         private let family: String
-        private let port: Int
-        private let carrier: Carrier
+        package let port: Int
+        package let carrier: Carrier
 
         package init(address: String, port: Int, carrier: Carrier) throws {
             guard (1...65535).contains(port), !address.utf8.contains(0) else { throw Failure.invalidEndpoint }

@@ -82,7 +82,7 @@ func supervise() async throws {
         let core = try NativePacketEngine(binary: engine, profile: data, packetSocket: socket.fileDescriptor,
                                           lifetime: lease?.lifetime.fileHandleForWriting, labDiagnostics: scope != nil)
         try lease?.lifetime.fileHandleForWriting.close()
-        try await waitForReader(core, fd: socket.fileDescriptor)
+        try await core.waitForReader(fd: socket.fileDescriptor)
         let index = PacketHandoff.index(socket)
         try socket.close()
         if let scope {
@@ -152,6 +152,7 @@ do {
     switch Array(CommandLine.arguments.dropFirst()) {
     case let args where args.count == 3 && ["--guard-lab", "--check-guard"].contains(args[0]):
         try await LabGuard(targets: Array(args.dropFirst()), offline: args[0] == "--check-guard").run()
+    case ["--offline-profile-guard"]: try SystemAnchor.serveProfile(uid: geteuid(), offline: true)
     case ["--offline-engine-guard"]: try SystemAnchor.offlineEngineGuard()
     case ["--check-system-guard"]: try SystemAnchor.check()
     case ["--lend-utun"]: try PacketHandoff.sendNewTunnel()

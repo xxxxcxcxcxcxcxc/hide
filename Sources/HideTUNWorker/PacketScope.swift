@@ -70,7 +70,7 @@ enum LabInterface {
     private static func lendConfigured(mtu: Int, targets: [String],
                                        requireGuard: (() throws -> Void)?) throws -> UInt32 {
         var leasedIndex: UInt32 = 0
-        try PacketHandoff.sendNewTunnel { index in
+        try PacketHandoff.sendNewTunnel(channel: requireGuard == nil ? STDIN_FILENO : STDOUT_FILENO) { index in
             var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
             guard index > 0, let pointer = if_indextoname(UInt32(index), &buffer) else {
                 throw WorkerFailure.invalidRequest

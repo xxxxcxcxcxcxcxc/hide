@@ -46,7 +46,7 @@ struct VPNProfileCheckView: View {
                         LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
                     }
                 }.lineLimit(1)
-                Text("Mihomo accepted the configuration. " + report.filter.description)
+                Text((report.startedProfile ? "Profile started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if !message.isEmpty {
@@ -103,7 +103,7 @@ struct VPNProfileCheckView: View {
                             target: target, route: route, tunnel: identity.tunnelSettings)
                     }
                 }
-                message = "Checking TUN and firewall syntax…"
+                message = "Checking the packet engine and firewall rules…"
                 let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings)
                 try Task.checkCancellation()
                 report = result

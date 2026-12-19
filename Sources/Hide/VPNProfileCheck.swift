@@ -91,17 +91,20 @@ struct VPNProfileCheck {
         let includesDNS: Bool
         let resolvedCount: Int
         let filter: MihomoNativeTUNPreflight.FilterCheck
+        let startedProfile: Bool
     }
 
     func validate(engine: URL, tunnel: TunnelSettings,
                   lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> Report {
         let filter = try await MihomoNativeTUNPreflight.validateProfile(
-            binary: engine, vpn: vpn, dns: dns, tunnel: tunnel) { address in
+            binary: engine, vpn: vpn, dns: dns, tunnel: tunnel, startPreparedProfile: true) { address in
                 let current = try await lookup(address)
                 guard observed[address] == current else { throw TransportRoute.Failure.changed }
                 return current
             }
         try Task.checkCancellation()
-        return Report(tcp: tcp, udp: udp, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter)
+        let started: Bool
+        if case .numeric = filter { started = tunnel.stack == .gvisor } else { started = false }
+        return Report(tcp: tcp, udp: udp, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
     }
 }

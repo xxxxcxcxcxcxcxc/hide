@@ -31,7 +31,7 @@ func checkHandoff(binary: URL, offline: Bool) async throws {
         lifetime: lease?.lifetime.fileHandleForWriting)
     do {
         try lease?.lifetime.fileHandleForWriting.close()
-        try await waitForReader(engine, fd: fd)
+        try await engine.waitForReader(fd: fd)
         try socket.close()
         try lease?.activate()
         try await Task.sleep(for: .milliseconds(200))
@@ -57,16 +57,4 @@ func checkHandoff(binary: URL, offline: Bool) async throws {
 private func interfaceExists(_ index: Int32) -> Bool {
     var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
     return if_indextoname(UInt32(index), &name) != nil
-}
-
-func waitForReader(_ engine: NativePacketEngine, fd: Int32) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while true {
-        let current = fcntl(fd, F_GETFL)
-        guard current >= 0, engine.running, ContinuousClock.now < deadline else {
-            throw WorkerFailure.engineExited
-        }
-        if current & O_NONBLOCK != 0 { break }
-        try await Task.sleep(for: .milliseconds(20))
-    }
 }

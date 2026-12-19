@@ -32,7 +32,13 @@ The combined `--scoped` lab runs the interface handoff before its packet tests. 
 
 The offline worker and the local handoff check start a separate guard process. Mihomo inherits a dedicated pipe writer on descriptor 4. The owner closes its own copy immediately after spawning the core. The guard observes the pipe and the owner control socket independently, so a stopped owner cannot hide core exit. The owner waits for acknowledgement of the blocking transition. Loss of the guard aborts the run.
 
-Inspector and the Overview VPN check run this handoff with a fixed blocking gVisor configuration on a local socket after checking the selected configuration. The offline worker tests also suspend the owner and kill the core, and test the blocking acknowledgement with the control socket still open. The engine and processes are real. PF changes, interface identity and routes are simulated in this test. The privileged lab still uses its separate scoped guard.
+Inspector uses a fixed blocking gVisor configuration on a local socket. Overview uses the prepared profile for gVisor with numeric carriers, and the blocking configuration otherwise. The offline worker tests also suspend the owner and kill the core, and test the blocking acknowledgement with the control socket still open. The engine and processes are real. PF changes, interface identity and routes are simulated in this test. The privileged lab still uses its separate scoped guard.
+
+## Prepared VPN session
+
+After successful VPN checks, the app sends a bounded request containing only the uplink, MTU and one or two numeric transport endpoints to the offline guard. The helper validates those fields and hands back a local packet descriptor on the same control channel. The ordinary user process starts the selected gVisor configuration and waits for the packet reader before requesting the tunnel exception. This stage tests the combined configuration and startup. It does not repeat the traffic probes inside that instance.
+
+During explicit shutdown the helper acknowledges blocking first. The app then stops Mihomo and requests release. The helper requires EOF on the independent engine pipe before release. An unsolicited disconnect or early release fails the session. The preview only dispatches the unprivileged local variant. The internal system variant additionally requires interface disappearance and a route check. Privileged authorization, persistent recovery and independent traffic evidence are still required before enabling it.
 
 ## Profile handoff
 

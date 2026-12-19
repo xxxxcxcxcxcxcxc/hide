@@ -75,6 +75,7 @@ struct MihomoNativeTUNPreflight {
 
     static func validateProfile(binary: URL, vpn: MihomoVPNConfiguration?, dns: ProtectedDNS?,
                                 tunnel: TunnelSettings,
+                                startPreparedProfile: Bool = false,
                                 lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> FilterCheck {
         func checkLifecycle() async throws {
             try await check(workerURL, ["--verify-local-handoff", binary.path],
@@ -87,8 +88,19 @@ struct MihomoNativeTUNPreflight {
         }
         return try await vpn.withObservedRoutes(lookup: lookup) { bound in
             try await validate(binary: binary, vpn: bound, protectedDNS: dns, tunnel: tunnel)
-            try await checkLifecycle()
-            return try await validateFilter(vpn: bound)
+            let filter = try await validateFilter(vpn: bound)
+            if startPreparedProfile, case .numeric(let uplink) = filter, tunnel.stack == .gvisor {
+                let request = try TunnelRequest(uplink: uplink, mtu: tunnel.mtu.rawValue,
+                                                endpoints: bound.filterEndpoints())
+                let data = try configuration(vpn: bound, protectedDNS: dns, tunnel: tunnel)
+                try await NativePacketEngine.withLocalInterface(worker: workerURL, binary: binary,
+                                                                 profile: data, request: request) {
+                    try Task.checkCancellation()
+                }
+            } else {
+                try await checkLifecycle()
+            }
+            return filter
         }
     }
 

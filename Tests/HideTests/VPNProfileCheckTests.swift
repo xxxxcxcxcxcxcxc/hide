@@ -191,3 +191,17 @@ func profileChecksCombinedTunAndFilterSyntax() async throws {
         try manual.validate(Preset.chained.policy, resolver: CustomDNS("https://192.0.2.53/dns-query"))
     }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func preparedProfileStartsOnGuardDescriptor() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let a = server(1), b = server(2)
+    let candidates = VPNCandidates(nodes: [a, b], preferences: .init(tcp: b.id, udp: a.id))
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: candidates,
+        resolver: CustomDNS("https://192.0.2.53/dns-query"), lookup: fixtureRoute) { _, _, _ in true }
+    let report = try await plan.validate(engine: URL(fileURLWithPath: path),
+                                         tunnel: .init(stack: .gvisor, mtu: .large), lookup: fixtureRoute)
+    #expect(report.startedProfile)
+    #expect(report.tcp == b.name)
+    #expect(report.udp == a.name)
+}

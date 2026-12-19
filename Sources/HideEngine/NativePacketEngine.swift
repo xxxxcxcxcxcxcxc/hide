@@ -74,7 +74,12 @@ package final class NativePacketEngine {
             }
             try check(posix_spawn_file_actions_addopen(&actions, Int32(fd), "/dev/null", O_RDWR, 0))
         }
-        try check(posix_spawn_file_actions_adddup2(&actions, socket, 3))
+        // SCM_RIGHTS can return 3 itself. A self-dup may leave FD_CLOEXEC
+        // set on Darwin. Duplicate away from both reserved destinations.
+        let source = fcntl(socket, F_DUPFD_CLOEXEC, 5)
+        guard source >= 5 else { throw MihomoPreflightError.configurationRejected }
+        defer { close(source) }
+        try check(posix_spawn_file_actions_adddup2(&actions, source, 3))
         if let lifetime {
             let fd = lifetime.fileDescriptor
             var info = stat()
@@ -82,7 +87,11 @@ package final class NativePacketEngine {
                 throw MihomoPreflightError.configurationRejected
             }
             // fd 4 has no payload. Its last writer disappears with the engine.
-            try check(posix_spawn_file_actions_adddup2(&actions, fd, 4))
+            if fd == 4 {
+                try check(posix_spawn_file_actions_addinherit_np(&actions, fd))
+            } else {
+                try check(posix_spawn_file_actions_adddup2(&actions, fd, 4))
+            }
         }
         let home = file.deletingLastPathComponent().path
         let args = [core.path, "-d", home, "-f", file.path].map { strdup($0) }
@@ -92,6 +101,18 @@ package final class NativePacketEngine {
         var child: pid_t = 0
         try check(posix_spawn(&child, core.path, &actions, &attributes, args + [nil], env + [nil]))
         return child
+    }
+
+    package func waitForReader(fd: Int32) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while true {
+            let current = fcntl(fd, F_GETFL)
+            guard current >= 0, running, ContinuousClock.now < deadline else {
+                throw MihomoPreflightError.timedOut
+            }
+            if current & O_NONBLOCK != 0 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     package var processIdentifier: pid_t { pid }
@@ -125,5 +146,35 @@ package final class NativePacketEngine {
     deinit {
         reap()
         try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+extension NativePacketEngine {
+    /// A descriptor from the guard and the engine lifetime pipe share one
+    /// session. Keep credentials in the ordinary user process.
+    package static func withLocalInterface(worker: URL, binary: URL, profile: Data,
+                                           request: TunnelRequest, ready: () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        let lease = try EngineLease(worker: worker, request: request)
+        let socket = try lease.receiveInterface()
+        defer { try? socket.close() }
+        let core = try NativePacketEngine(binary: binary, profile: profile, packetSocket: socket.fileDescriptor,
+                                          lifetime: lease.lifetime.fileHandleForWriting)
+        do {
+            try lease.lifetime.fileHandleForWriting.close()
+            try await core.waitForReader(fd: socket.fileDescriptor)
+            try socket.close()
+            try lease.activate()
+            try lease.check()
+            guard core.running else { throw EngineLease.Failure.lostClient }
+            try await ready()
+            try lease.check()
+            guard core.running else { throw EngineLease.Failure.lostClient }
+            try await lease.disconnect { try await core.stop() }
+        } catch {
+            if core.running { try await core.stop() }
+            throw error
+        }
+        try Task.checkCancellation()
     }
 }

@@ -1,0 +1,98 @@
+import Darwin
+import Foundation
+
+
+/// The engine and its owner hold independent leases. Either closing retires
+/// exceptions. The guard never receives a profile, a PID or an engine path.
+package final class EngineLease {
+    package enum Failure: Error { case invalidRequest, lostClient }
+    package let lifetime = Pipe()
+    private let channel: FileHandle
+    private let guardProcess = Process()
+
+    package init(worker: URL, request: TunnelRequest? = nil) throws {
+        var pair: [Int32] = [-1, -1]
+        guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
+            throw Failure.invalidRequest
+        }
+        channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+        let peer = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+        defer { try? peer.close() }
+        guardProcess.executableURL = worker
+        guardProcess.arguments = [request == nil ? "--offline-engine-guard" : "--offline-profile-guard"]
+        guardProcess.standardInput = lifetime.fileHandleForReading
+        guardProcess.standardOutput = peer
+        guardProcess.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        try guardProcess.run()
+        try lifetime.fileHandleForReading.close()
+        var enabled: Int32 = 1
+        guard setsockopt(channel.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, 4) == 0 else {
+            throw Failure.invalidRequest
+        }
+        if let request {
+            try request.send(to: channel.fileDescriptor)
+        } else {
+            try Self.expect(1, on: channel.fileDescriptor)
+        }
+    }
+
+    package func receiveInterface() throws -> FileHandle {
+        let fd = channel.fileDescriptor
+        var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&pending, 1, 6000) == 1 else { throw Failure.lostClient }
+        let socket = try PacketHandoff.receive(channel: fd, fixture: true)
+        try Self.expect(1, on: fd)
+        return socket
+    }
+
+    package static func expect(_ value: UInt8, on fd: Int32) throws {
+        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        var byte: UInt8 = 0
+        guard poll(&event, 1, 6000) == 1, recv(fd, &byte, 1, MSG_DONTWAIT) == 1,
+              byte == value else { throw Failure.lostClient }
+    }
+
+    package static func notify(_ value: UInt8, on fd: Int32) throws {
+        var byte = value
+        guard send(fd, &byte, 1, MSG_DONTWAIT) == 1 else { throw Failure.lostClient }
+    }
+
+    package func activate() throws {
+        try Self.notify(2, on: channel.fileDescriptor)
+        try Self.expect(3, on: channel.fileDescriptor)
+    }
+
+    package func check() throws {
+        var event = pollfd(fd: channel.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        guard guardProcess.isRunning, poll(&event, 1, 0) == 0 else { throw Failure.lostClient }
+    }
+
+    package func block(engineExited: Bool) throws {
+        if !engineExited { try Self.notify(4, on: channel.fileDescriptor) }
+        try Self.expect(5, on: channel.fileDescriptor)
+        try waitForExit()
+    }
+
+    package func disconnect(stop: () async throws -> Void) async throws {
+        let fd = channel.fileDescriptor
+        try Self.notify(4, on: fd)
+        try Self.expect(5, on: fd)
+        try await stop()
+        try Self.notify(6, on: fd)
+        try Self.expect(7, on: fd)
+        try waitForExit()
+    }
+
+    private func waitForExit() throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        guard !guardProcess.isRunning, guardProcess.terminationReason == .exit, guardProcess.terminationStatus == 0 else {
+            throw Failure.lostClient
+        }
+    }
+
+    deinit {
+        try? channel.close()
+        try? lifetime.fileHandleForWriting.close()
+    }
+}

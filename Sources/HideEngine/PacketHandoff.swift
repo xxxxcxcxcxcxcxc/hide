@@ -7,23 +7,30 @@ package enum PacketHandoff {
 
     /// The installed helper creates a new interface only. It never accepts a
     /// profile, interface name or executable path.
-    package static func sendNewTunnel(configure: (Int32) throws -> Void = { _ in }) throws {
-        let fd = hide_open_utun(STDIN_FILENO)
+    package static func sendNewTunnel(channel: Int32 = STDIN_FILENO, configure: (Int32) throws -> Void = { _ in }) throws {
+        let fd = hide_open_utun(channel)
         guard fd >= 0 else { throw Failure.invalidChannel }
         defer { close(fd) }
         try configure(hide_utun_index(fd))
-        guard hide_send_packet_fd(STDIN_FILENO, fd) == 0 else { throw Failure.senderFailed }
+        guard hide_send_packet_fd(channel, fd) == 0 else { throw Failure.senderFailed }
     }
 
-    package static func sendFixture() throws {
+    package static func lendFixture(channel: Int32, marker: Bool = false) throws -> FileHandle {
         var sockets: [Int32] = [-1, -1]
         guard geteuid() != 0, socketpair(AF_UNIX, SOCK_DGRAM, 0, &sockets) == 0 else {
             throw Failure.invalidChannel
         }
-        defer { close(sockets[0]); close(sockets[1]) }
+        defer { close(sockets[1]) }
+        let peer = FileHandle(fileDescriptor: sockets[0], closeOnDealloc: true)
         var byte: UInt8 = 42
-        guard send(sockets[0], &byte, 1, 0) == 1,
-              hide_send_packet_fd(STDIN_FILENO, sockets[1]) == 0 else { throw Failure.senderFailed }
+        guard !marker || send(sockets[0], &byte, 1, 0) == 1,
+              hide_send_packet_fd(channel, sockets[1]) == 0 else { throw Failure.senderFailed }
+        return peer
+    }
+
+    package static func sendFixture() throws {
+        let peer = try lendFixture(channel: STDIN_FILENO, marker: true)
+        defer { try? peer.close() }
         var client = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         guard poll(&client, 1, 3000) > 0 else { throw Failure.timeout }
     }
