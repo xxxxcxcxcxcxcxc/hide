@@ -100,7 +100,7 @@ struct TorBridgeSettings: View {
     private var policyDescription: String {
         switch mode.wrappedValue {
         case .off: "This profile would connect to Tor without bridges."
-        case .automatic: "Use saved or bundled options when Tor is available. Discovery is inactive in this preview."
+        case .automatic: "Try saved bridges first. For Tor over the current network, Overview can also fetch public obfs4 bridges."
         case .manual: "Use the bridges saved for this identity when Tor is available."
         }
     }

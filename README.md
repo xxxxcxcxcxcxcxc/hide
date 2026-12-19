@@ -34,7 +34,7 @@ With Homebrew Tor installed, select a Tor profile and open **Overview → Check 
 
 For Hybrid or a custom Tor profile with UDP enabled, open **Overview → Check both routes**. Enter the HTTPS endpoint and an IPv4 or IPv6 UDP echo service you control. After HTTPS returns 204 through Tor, Hide! keeps the Tor session open while checking up to three UDP-capable VPN servers in order. The UDP server can differ from the Tor entry VPN. Both checks must succeed and the Tor session must still be running. The report names the entry path and the UDP server. These checks do not change system routes.
 
-**Automatic** tries up to four saved vanilla bridges per entry path. **Manual** uses the saved vanilla list together. Both require suitable entries. **Off** lets Tor choose its normal entry. Local tests cover network-disabled Tor startup and shutdown and a separate synthetic HTTPS exchange through a private socket. Public Tor bootstrap and exit connectivity remain unverified.
+**Automatic** tries up to four compatible bridges per entry path. **Manual** uses the saved list together. Both require suitable entries. **Off** lets Tor choose its normal entry. Local tests cover network-disabled Tor startup and shutdown and a separate synthetic HTTPS exchange through a private socket. Public Tor bootstrap and exit connectivity remain unverified.
 
 ## One place to manage your connection
 
@@ -94,7 +94,9 @@ Review the accepted and skipped counts before saving. Hide! stores imported node
 
 ### Tor bridge settings
 
-Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. The route check supports vanilla bridges. Automatic retrieval, obfs4 and WebTunnel connections are pending.
+Paste vanilla, obfs4 or WebTunnel entries in **Tor Bridges**. The app stores the list for the selected identity and shows transport counts outside the input editor. **Request from Tor Project** opens the official bridge distribution page. Tor over VPN accepts vanilla bridges only. Direct Tor checks, including the Tor side of Hybrid, also support Homebrew obfs4proxy. WebTunnel entries can be saved but cannot be launched.
+
+In **Overview** with Automatic selected, enable **Include public obfs4 bridges** to fetch the Tor Browser 15.0 [public catalog](https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/blob/maint-15.0/projects/tor-expert-bundle/pt_config.json). This optional HTTPS request uses the current network before Tor starts. It sends no saved bridge entries. Eligible saved entries take priority. No catalog request is made when four are already available. The public entries are kept in memory for the check. Fetching the catalog and starting Tor with networking disabled have been tested. Live obfs4 bootstrap remains unverified.
 
 ## Contributing
 

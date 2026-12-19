@@ -5,6 +5,7 @@ import Foundation
 actor TorDirectRuntime {
     private struct Session {
         let process: Process
+        let group: pid_t?
         let directory: URL
         let log: URL
         let socket: URL?
@@ -110,10 +111,12 @@ actor TorDirectRuntime {
             let socket = listener ? directory.appendingPathComponent("socks") : nil
             let config = try configuration.render(dataDirectory: directory.appendingPathComponent("data"),
                                                   socksPort: 0, upstream: upstream, socket: socket)
-            // This process owner can guarantee cleanup of Tor itself. Managed transports have
-            // child processes and need a launcher that can own their entire process group.
-            guard !config.split(separator: "\n").contains(where: { $0.hasPrefix("ClientTransportPlugin ") }) else {
-                throw TorRuntimeError.managedTransportRequiresSupervisor
+            let managed = config.split(separator: "\n").contains { $0.hasPrefix("ClientTransportPlugin ") }
+            if managed {
+                guard upstream == nil, let plugin = Self.homebrewObfs4(),
+                      configuration.transportExecutable == plugin,
+                      config.split(separator: "\n").contains(Substring("ClientTransportPlugin obfs4 exec " + plugin.path))
+                else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
             try (config + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
                 .write(to: torrc, atomically: true, encoding: .utf8)
@@ -127,12 +130,18 @@ actor TorDirectRuntime {
             process.arguments = ["--defaults-torrc", "/dev/null", "-f", torrc.path,
                                  "--__OwningControllerProcess", String(getpid())]
             if !networkEnabled { process.arguments?.append(contentsOf: ["--DisableNetwork", "1"]) }
+            process.environment = ["HOME": directory.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
             process.currentDirectoryURL = directory
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = output
             process.standardError = output
             try process.run()
-            session = Session(process: process, directory: directory, log: log, socket: socket)
+            let pid = process.processIdentifier
+            if managed && (pid <= 1 || getpgid(pid) != pid || pid == getpgrp()) {
+                if process.isRunning { process.terminate() }
+                throw TorRuntimeError.managedTransportRequiresSupervisor
+            }
+            session = Session(process: process, group: managed ? pid : nil, directory: directory, log: log, socket: socket)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -184,18 +193,27 @@ actor TorDirectRuntime {
 
     private static func cleanUp(_ session: Session) throws {
         let process = session.process
-        if process.isRunning { process.terminate() }
+        if let group = session.group {
+            guard group > 1, group != getpgrp() else { throw TorRuntimeError.cleanupFailed }
+            if kill(-group, SIGTERM) != 0 && errno != ESRCH { throw TorRuntimeError.cleanupFailed }
+        } else if process.isRunning { process.terminate() }
+        func alive() -> Bool {
+            if process.isRunning { return true }
+            guard let group = session.group else { return false }
+            return kill(-group, 0) == 0 || errno != ESRCH
+        }
         let clock = ContinuousClock()
         let gracefulDeadline = clock.now.advanced(by: .seconds(1))
-        while process.isRunning, clock.now < gracefulDeadline { usleep(20_000) }
-        if process.isRunning {
-            if kill(process.processIdentifier, SIGKILL) != 0, errno != ESRCH {
+        while alive(), clock.now < gracefulDeadline { usleep(20_000) }
+        if alive() {
+            let destination = session.group.map { -$0 } ?? process.processIdentifier
+            if kill(destination, SIGKILL) != 0, errno != ESRCH {
                 throw TorRuntimeError.cleanupFailed
             }
             let killDeadline = clock.now.advanced(by: .seconds(1))
-            while process.isRunning, clock.now < killDeadline { usleep(20_000) }
+            while alive(), clock.now < killDeadline { usleep(20_000) }
         }
-        guard !process.isRunning else { throw TorRuntimeError.cleanupFailed }
+        guard !alive() else { throw TorRuntimeError.cleanupFailed }
         try FileManager.default.removeItem(at: session.directory)
     }
 }
@@ -212,11 +230,14 @@ enum TorRuntimeError: Error, Equatable {
 }
 
 extension TorDirectRuntime {
-    static func homebrewTor() -> URL? {
+    static func homebrewTor() -> URL? { homebrew("tor") }
+    static func homebrewObfs4() -> URL? { homebrew("obfs4proxy") }
+
+    private static func homebrew(_ name: String) -> URL? {
         for prefix in ["/opt/homebrew", "/usr/local"] {
-            let binary = URL(fileURLWithPath: prefix + "/bin/tor").resolvingSymlinksInPath()
-            if binary.path.hasPrefix(prefix + "/Cellar/tor/"),
-               binary.lastPathComponent == "tor",
+            let binary = URL(fileURLWithPath: prefix + "/bin/" + name).resolvingSymlinksInPath()
+            if binary.path.hasPrefix(prefix + "/Cellar/" + name + "/"),
+               binary.lastPathComponent == name,
                FileManager.default.isExecutableFile(atPath: binary.path) {
                 return binary
             }

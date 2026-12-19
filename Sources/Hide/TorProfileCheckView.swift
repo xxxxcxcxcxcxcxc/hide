@@ -11,6 +11,10 @@ struct TorProfileCheckView: View {
     @State private var engine: URL?
     @State private var request: UUID?
     @State private var message = ""
+    @State private var publicBridges = false
+    private var canDiscover: Bool {
+        !chained && identity.profile.bridges == .automatic && TorDirectRuntime.homebrewObfs4() != nil
+    }
     private var chained: Bool { identity.profile.policy.tcp == .chained }
 
     private var udp: Bool { identity.profile.policy.udp }
@@ -39,10 +43,20 @@ struct TorProfileCheckView: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LabeledContent("Bridges", value: identity.profile.bridges.rawValue)
             if identity.profile.bridges != .off {
-                Text(identity.profile.bridges == .automatic
-                     ? "Try up to four saved vanilla bridges in order."
-                     : "Use the saved vanilla bridges together.")
+                Text(chained ? "Tor over VPN uses saved vanilla bridges only." :
+                     "Use saved vanilla or obfs4 bridges. Automatic tries up to four entries.")
                     .font(.callout).foregroundStyle(.secondary)
+                if canDiscover {
+                    Toggle("Include public obfs4 bridges", isOn: $publicBridges)
+                        .disabled(request != nil)
+                        .onChange(of: publicBridges) { report = nil; message = "" }
+                    if publicBridges {
+                        Text("Fetch Tor Project’s public list over your current network before Tor starts. Saved bridges take priority.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if !chained && TorDirectRuntime.homebrewObfs4() == nil {
+                    Text("Install obfs4proxy with Homebrew for obfs4 support.").font(.callout)
+                }
             }
             Divider()
             ProfileCheckFields(inputs: $inputs, udp: udp)
@@ -100,7 +114,11 @@ struct TorProfileCheckView: View {
                 let candidates = needsEngine ? try VPNCandidates.load(identity.id) : VPNCandidates(nodes: [])
                 let resolver = needsEngine ? try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) : nil
                 try Task.checkCancellation()
-                let plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
+                var plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
+                if publicBridges && canDiscover {
+                    message = "Fetching public obfs4 bridges…"
+                    try await plan.addPublicBridges()
+                }
                 let result = try await plan.run(engine: binary, candidates: candidates, resolver: resolver,
                                                 echo: inputs.echo, tunnel: identity.tunnelSettings) { stage in
                     if request == token && !Task.isCancelled { message = stage }
@@ -113,8 +131,10 @@ struct TorProfileCheckView: View {
                 message = switch error {
                 case let error as VPNCandidates.Unavailable: error.localizedDescription
                 case TorRuntimeError.invalidBinary: "Install Tor with Homebrew to run this check."
-                case TorConfigurationError.bridgesUnavailable: "Add a vanilla bridge in Bridges or change the bridge policy."
-                case TorConfigurationError.transportUnavailable: "This check supports vanilla bridges only."
+                case TorConfigurationError.bridgesUnavailable: "No usable bridges. Add one in Tor Bridges or change the policy."
+                case TorConfigurationError.transportUnavailable:
+                    chained ? "Tor over VPN requires vanilla bridges." : "Use vanilla or install obfs4proxy for obfs4."
+                case TorProfileCheck.Failure.directoryUnavailable: "Cannot load the public list. Add a saved bridge or retry."
                 case TorProfileCheck.Failure.missingVPN: "Import a VPN server in Servers first."
                 case TorProfileCheck.Failure.noUDP: "No eligible VPN server returned the UDP echo."
                 case TorProfileCheck.Failure.missingEcho: "Enter an IPv4 or IPv6 echo server and port."

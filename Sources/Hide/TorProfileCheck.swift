@@ -2,7 +2,7 @@ import Foundation
 
 /// The HTTPS hostname stays inside Tor. Only an explicit UDP policy permits a separate VPN echo.
 struct TorProfileCheck {
-    enum Failure: Error { case missingVPN, noRoute, rejected, missingEcho, noUDP, torStopped }
+    enum Failure: Error { case missingVPN, noRoute, rejected, missingEcho, noUDP, torStopped, directoryUnavailable }
 
     struct Report: Sendable {
         let entry: String
@@ -12,21 +12,50 @@ struct TorProfileCheck {
     let bridges: [TorBridge]
     let tor: URL
     let endpoint: URL
+    var directory: [TorBridge] = []
+
+    private var plugin: URL? {
+        profile.policy.tcp == .tor ? TorDirectRuntime.homebrewObfs4() : nil
+    }
+
+    mutating func addPublicBridges(fetch: () async throws -> [TorBridge] = TorBridgeDirectory.fetch) async throws {
+        guard profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
+        let saved = bridges.filter { $0.transport == .vanilla || $0.transport == .obfs4 }
+        guard saved.count < TorBridgeCandidates.maximumAttempts else { return }
+        try Task.checkCancellation()
+        do {
+            directory = try await fetch().shuffled()
+        } catch {
+            try Task.checkCancellation()
+            guard !saved.isEmpty else { throw Failure.directoryUnavailable }
+        }
+        try Task.checkCancellation()
+    }
 
     func configurations() throws -> [TorClientConfiguration] {
+        let executable = plugin
+        func supported(_ bridge: TorBridge) -> Bool {
+            bridge.transport == .vanilla || (bridge.transport == .obfs4 && executable != nil)
+        }
         func config(_ mode: Bridges, _ saved: [TorBridge]) -> TorClientConfiguration {
-            .init(bridgePolicy: mode, savedBridges: saved, bundledBridges: [], transportExecutable: nil)
+            .init(bridgePolicy: mode, savedBridges: saved, bundledBridges: [], transportExecutable: executable)
         }
         switch profile.bridges {
         case .off: return [config(.off, [])]
         case .manual:
             guard !bridges.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
-            guard bridges.allSatisfy({ $0.transport == .vanilla }) else {
+            guard bridges.allSatisfy(supported) else {
                 throw TorConfigurationError.transportUnavailable
             }
             return [config(.manual, bridges)]
         case .automatic:
-            let pool = try TorBridgeCandidates(saved: bridges, bundled: [], managedTransportsAvailable: false)
+            let catalog = executable == nil ? [] : directory.filter { $0.transport == .obfs4 }
+            let eligible = bridges.filter(supported)
+            if eligible.isEmpty && catalog.isEmpty && !bridges.isEmpty {
+                throw TorConfigurationError.transportUnavailable
+            }
+            let pool = try TorBridgeCandidates(saved: eligible, bundled: catalog,
+                                                managedTransportsAvailable: executable != nil)
             return pool.bridges.map { config(.manual, [$0]) }
         }
     }

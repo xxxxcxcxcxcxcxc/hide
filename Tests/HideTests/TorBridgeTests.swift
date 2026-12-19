@@ -225,3 +225,61 @@ func privateTorProfileStopsAfterDisabledBootstrap() async throws {
                            timeout: .milliseconds(400), networkEnabled: false)
     }
 }
+
+private func fixtureObfs4() -> String {
+    let cert = Data(repeating: 8, count: 52).base64EncodedString().replacingOccurrences(of: "=", with: "")
+    return "obfs4 192.0.2.23:443 \(fingerprint) cert=\(cert) iat-mode=0"
+}
+
+@Test func publicBridgeCatalogIgnoresPluginDirectives() throws {
+    func catalog(_ entries: [String]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["bridges": ["obfs4": entries],
+                                                     "pluggableTransports": ["obfs4": "ignored"]])
+    }
+    let list = try TorBridgeDirectory.decode(catalog([fixtureObfs4(), fixtureObfs4()]))
+    #expect(list.count == 1 && list.first?.transport == .obfs4)
+    for entries in [[], ["192.0.2.23:443 " + fingerprint], [fixtureObfs4() + "\nSocksPort 9999"]] {
+        #expect(throws: (any Error).self) { try TorBridgeDirectory.decode(catalog(entries)) }
+    }
+}
+
+@Test func publicBridgeLookupNeverBypassesVPNOrManualChoice() async throws {
+    for policy in [Preset.chained.policy, Preset.tor.policy] {
+        var profile = ConnectionProfile()
+        profile.policy = policy
+        profile.bridges = policy.tcp == .chained ? .automatic : .manual
+        var plan = TorProfileCheck(profile: profile, bridges: [], tor: URL(fileURLWithPath: "/unused"),
+                                   endpoint: URL(string: "https://check.invalid/")!)
+        await #expect(throws: TorConfigurationError.transportUnavailable) {
+            try await plan.addPublicBridges { Issue.record("Unexpected network request"); return [] }
+        }
+    }
+}
+
+@Test(.enabled(if: TorDirectRuntime.homebrewObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+func publicBridgeSelectionSupervisesOfflineTor() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    var profile = ConnectionProfile()
+    profile.policy = Preset.tor.policy
+    profile.bridges = .automatic
+    let saved = try TorBridge.parseList("192.0.2.1:443 " + fingerprint)
+    var plan = TorProfileCheck(profile: profile, bridges: saved, tor: binary,
+                               endpoint: URL(string: "https://check.invalid/")!)
+    try await plan.addPublicBridges { try TorBridge.parseList(fixtureObfs4()) }
+    let options = try plan.configurations()
+    #expect(options.first?.savedBridges == saved)
+    let config = try #require(options.last)
+    #expect(config.savedBridges.first?.transport == .obfs4)
+    let runtime = TorDirectRuntime()
+    try await runtime.launch(binary: binary, configuration: config, listener: true, networkEnabled: false)
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(await runtime.isRunning)
+    try await runtime.stop()
+    #expect(await !runtime.isRunning)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR_DIRECTORY"] == "1"))
+func publicBridgeCatalogFromTorProject() async throws {
+    let list = try await TorBridgeDirectory.fetch()
+    #expect(!list.isEmpty)
+}

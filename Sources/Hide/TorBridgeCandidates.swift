@@ -1,7 +1,7 @@
 import Foundation
 
 struct TorBridgeCandidates {
-    private static let maximumAttempts = 4
+    static let maximumAttempts = 4
     let bridges: [TorBridge]
 
     init(saved: [TorBridge], bundled: [TorBridge], managedTransportsAvailable: Bool) throws {
