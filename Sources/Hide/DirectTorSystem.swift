@@ -5,7 +5,7 @@ extension TorProfileCheck {
     /// Direct Tor allows only a numeric bridge or observed Tor guard connections
     /// once the native PF session starts.
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
-                         echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool,
+                         echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool, includePublicBridges: Bool = false,
                          starting: @escaping @MainActor @Sendable () -> Bool,
                          observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                          onControl: (@Sendable (TorControl?) async -> Void)? = nil,
@@ -15,8 +15,10 @@ extension TorProfileCheck {
             throw TorConfigurationError.transportUnavailable
         }
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
+        var plan = self
+        if includePublicBridges { try await plan.addPublicBridges() }
         let plugin = TorDirectRuntime.preferredObfs4()
-        let bundled = profile.bridges == .automatic && plugin != nil ? TorBridgeDirectory.bundled().shuffled() : []
+        let bundled = plan.automaticDirectory
         let entries: [TorBridge?]
         if profile.bridges == .off {
             entries = [nil]

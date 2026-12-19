@@ -1,3 +1,4 @@
+import HideEngine
 import Foundation
 
 /// Only public obfs4 entries. Never execute plugin instructions from the catalog.
@@ -42,6 +43,22 @@ enum TorBridgeDirectory {
         }
         try Task.checkCancellation()
         return try decode(data)
+    }
+
+    /// For Tor over VPN the catalog must travel through the already selected carrier.
+    static func fetchThroughVPN(node: ImportedNode, engine: URL, route: TransportRoute?, resolver: ProtectedDNS?) async throws -> [TorBridge] {
+        let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), route: route)
+        try await runtime.launch(binary: engine)
+        do {
+            let response = try await SubscriptionDownload.request(url: source, port: runtime.port,
+                username: runtime.username, password: runtime.password, resolver: resolver,
+                isRunning: { await runtime.isRunning })
+            try await runtime.stop()
+            return try decode(response)
+        } catch {
+            try await runtime.stop()
+            throw error
+        }
     }
 
     static func decode(_ data: Data) throws -> [TorBridge] {

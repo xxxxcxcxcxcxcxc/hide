@@ -245,6 +245,8 @@ private func fixtureObfs4() -> String {
 }
 
 @Test func publicBridgeLookupNeverBypassesVPNOrManualChoice() async throws {
+    let node = ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.1", port: 443, options: [:])
+    let engine = URL(fileURLWithPath: "/unused")
     for policy in [Preset.chained.policy, Preset.tor.policy] {
         var profile = ConnectionProfile()
         profile.policy = policy
@@ -253,6 +255,12 @@ private func fixtureObfs4() -> String {
                                    endpoint: URL(string: "https://check.invalid/")!)
         await #expect(throws: TorConfigurationError.transportUnavailable) {
             try await plan.addPublicBridges { Issue.record("Unexpected network request"); return [] }
+        }
+        profile.bridges = policy.tcp == .chained ? .manual : .automatic
+        var protectedPlan = TorProfileCheck(profile: profile, bridges: [], tor: engine,
+                                             endpoint: URL(string: "https://check.invalid/")!)
+        await #expect(throws: TorConfigurationError.transportUnavailable) {
+            try await protectedPlan.addPublicBridgesThroughVPN(node: node, engine: engine, route: nil, resolver: nil)
         }
     }
 }
@@ -269,7 +277,8 @@ func publicBridgeSelectionSupervisesOfflineTor() async throws {
     try await plan.addPublicBridges { try TorBridge.parseList(fixtureObfs4()) }
     let options = try plan.configurations()
     #expect(options.first?.savedBridges == saved)
-    let config = try #require(options.last)
+    let config = try #require(options.dropFirst().first)
+    #expect(config.savedBridges == (try TorBridge.parseList(fixtureObfs4())))
     #expect(config.savedBridges.first?.transport == .obfs4)
     let runtime = TorDirectRuntime()
     try await runtime.launch(binary: binary, configuration: config, listener: true, networkEnabled: false)

@@ -241,14 +241,14 @@ final class SystemConnection {
     }
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
-                    resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool) {
+                    resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = false) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
         routeNames = candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
             self.hideTorEntryLocation = check.profile.bridges != .off
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
-                    echo: echo, tunnel: identity.tunnelSettings, allowBootstrap: allowBootstrap, starting: { self.phase == .starting },
+                    echo: echo, tunnel: identity.tunnelSettings, allowBootstrap: allowBootstrap, includePublicBridges: includePublicBridges, starting: { self.phase == .starting },
                     observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) },
                     onVPN: { await self.setVPNLocations($0) }, keepRunning: keepRunning)
                 return
@@ -272,7 +272,7 @@ final class SystemConnection {
             guard self.phase == .starting else { throw CancellationError() }
             await self.setVPNLocations(plan.vpn.candidates.nodes)
             self.torVPNEntry = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
-            try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings,
+            try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings, includePublicBridges: includePublicBridges,
                                         starting: { self.phase == .starting }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
         }
     }
@@ -372,7 +372,7 @@ extension VPNProfileCheck {
         }
     }
 
-    func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings,
+    func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings, includePublicBridges: Bool = false,
                       starting: @escaping @MainActor @Sendable () -> Bool,
                       observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                       onControl: (@Sendable (TorControl?) async -> Void)? = nil,
@@ -384,7 +384,12 @@ extension VPNProfileCheck {
             throw MihomoPreflightError.configurationRejected
         }
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
-        for config in try check.configurations() {
+        var plan = check
+        if includePublicBridges {
+            guard await starting() else { throw CancellationError() }
+            try await plan.addPublicBridgesThroughVPN(node: entry, engine: engine, route: route, resolver: dns)
+        }
+        for config in try plan.configurations() {
             guard await starting() else { throw CancellationError() }
             let upstream = try MihomoTorUpstreamRuntime(probeNode: entry, port: LocalListenerPort.reserve(), route: route)
             let port = try LocalListenerPort.reserve()

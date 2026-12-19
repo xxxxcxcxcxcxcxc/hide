@@ -16,7 +16,8 @@ struct TorProfileCheckView: View {
     @State private var message = ""
     @State private var publicBridges = false
     private var canDiscover: Bool {
-        !chained && identity.profile.bridges == .automatic && TorDirectRuntime.preferredObfs4() != nil
+        connection?.phase != .blocked && connection?.phase != .failed &&
+        identity.profile.bridges == .automatic && TorDirectRuntime.preferredObfs4() != nil
     }
     private var chained: Bool { identity.profile.policy.tcp == .chained }
 
@@ -54,9 +55,12 @@ struct TorProfileCheckView: View {
                         .disabled(request != nil)
                         .onChange(of: publicBridges) { report = nil; message = "" }
                     if publicBridges {
-                        Text("Fetch Tor Project’s public list over your current network before Tor starts. Saved bridges take priority.")
+                        Text(chained ? "Fetch Tor Project’s public list through the selected VPN before Tor starts. Saved bridges take priority." : "Fetch Tor Project’s public list over your current network before Tor starts. Saved bridges take priority.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                } else if connection?.phase == .blocked || connection?.phase == .failed {
+                    Text("Reconnect uses saved and bundled bridges while internet access remains blocked.")
+                        .font(.callout).foregroundStyle(.secondary)
                 } else if !chained && TorDirectRuntime.preferredObfs4() == nil {
                     Text("The bundled transport is unavailable. Homebrew obfs4proxy also works.").font(.callout)
                 }
@@ -141,13 +145,10 @@ struct TorProfileCheckView: View {
                 let candidates = needsEngine ? try VPNCandidates.load(identity.id) : VPNCandidates(nodes: [])
                 let resolver = needsEngine ? try CustomDNS.effective(identity: identity.id) : nil
                 try Task.checkCancellation()
-                var plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
-                if publicBridges && canDiscover {
-                    message = "Fetching public obfs4 bridges…"
-                    try await plan.addPublicBridges()
-                }
+                let plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
                 let result = try await plan.run(engine: binary, candidates: candidates, resolver: resolver,
-                                                echo: inputs.echo, tunnel: identity.tunnelSettings, allowBootstrap: inputs.allowBootstrap) { stage in
+                                                echo: inputs.echo, tunnel: identity.tunnelSettings, allowBootstrap: inputs.allowBootstrap,
+                                                includePublicBridges: publicBridges && canDiscover) { stage in
                     if request == token && !Task.isCancelled { message = stage }
                 }
                 try Task.checkCancellation()
@@ -195,19 +196,19 @@ struct TorProfileCheckView: View {
             let bridges = identity.profile.bridges == .off ? [] :
                 try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
             let check = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: endpoint)
-            if chained {
+            if chained && !(publicBridges && canDiscover) {
                 _ = try check.configurations()
-            } else if identity.profile.bridges != .off {
+            } else if !chained && identity.profile.bridges != .off {
                 let plugin = TorDirectRuntime.preferredObfs4()
                 let saved = bridges.contains { $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil) }
-                let automatic = identity.profile.bridges == .automatic && plugin != nil && !TorBridgeDirectory.bundled().isEmpty
+                let automatic = identity.profile.bridges == .automatic && plugin != nil && (!TorBridgeDirectory.bundled().isEmpty || (publicBridges && canDiscover))
                 guard identity.profile.bridges != .off, saved || automatic else {
                     message = "Choose Automatic or save a supported bridge for direct system Tor."
                     return
                 }
             }
             connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
-                                  resolver: resolver, echo: inputs.echo, allowBootstrap: inputs.allowBootstrap)
+                                  resolver: resolver, echo: inputs.echo, allowBootstrap: inputs.allowBootstrap, includePublicBridges: publicBridges && canDiscover)
             dismiss()
         } catch {
             message = "Cannot prepare Tor over VPN. Review saved servers, DNS and bridges."

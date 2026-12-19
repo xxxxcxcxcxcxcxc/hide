@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 
 /// The HTTPS hostname stays inside Tor. Only an explicit UDP policy permits a separate VPN echo.
 struct TorProfileCheck {
@@ -18,8 +19,27 @@ struct TorProfileCheck {
         TorDirectRuntime.preferredObfs4()
     }
 
+    var automaticDirectory: [TorBridge] {
+        guard plugin != nil, profile.bridges == .automatic else { return [] }
+        // Prefer freshly discovered entries and keep the combined catalog within the parser limit.
+        return Array((directory.shuffled() + TorBridgeDirectory.bundled().shuffled()).prefix(32))
+    }
+
     mutating func addPublicBridges(fetch: () async throws -> [TorBridge] = TorBridgeDirectory.fetch) async throws {
-        guard profile.policy.tcp == .tor, profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
+        guard profile.policy.tcp == .tor else { throw TorConfigurationError.transportUnavailable }
+        try await includePublicDirectory(fetch: fetch)
+    }
+
+    mutating func addPublicBridgesThroughVPN(node: ImportedNode, engine: URL, route: TransportRoute?,
+                                             resolver: ProtectedDNS?) async throws {
+        guard profile.policy.tcp == .chained else { throw TorConfigurationError.transportUnavailable }
+        try await includePublicDirectory {
+            try await TorBridgeDirectory.fetchThroughVPN(node: node, engine: engine, route: route, resolver: resolver)
+        }
+    }
+
+    private mutating func includePublicDirectory(fetch: () async throws -> [TorBridge]) async throws {
+        guard profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
         let saved = bridges.filter { $0.transport == .vanilla || $0.transport == .obfs4 }
         guard saved.count < TorBridgeCandidates.maximumAttempts else { return }
         try Task.checkCancellation()
@@ -27,7 +47,7 @@ struct TorProfileCheck {
             directory = try await fetch().shuffled()
         } catch {
             try Task.checkCancellation()
-            guard !saved.isEmpty else { throw Failure.directoryUnavailable }
+            guard !saved.isEmpty || !TorBridgeDirectory.bundled().isEmpty else { throw Failure.directoryUnavailable }
         }
         try Task.checkCancellation()
     }
@@ -49,7 +69,7 @@ struct TorProfileCheck {
             }
             return [config(.manual, bridges)]
         case .automatic:
-            let catalog = executable == nil ? [] : (TorBridgeDirectory.bundled() + directory).shuffled().filter { $0.transport == .obfs4 }
+            let catalog = automaticDirectory
             let eligible = bridges.filter(supported)
             if eligible.isEmpty && catalog.isEmpty && !bridges.isEmpty {
                 throw TorConfigurationError.transportUnavailable
@@ -82,12 +102,11 @@ struct TorProfileCheck {
 
     func run(engine: URL?, candidates: VPNCandidates, resolver: CustomDNS?,
              echo: UDPEchoTarget? = nil, tunnel: TunnelSettings = .init(), allowBootstrap: Bool = false,
-             timeout: Duration = .seconds(45), networkEnabled: Bool = true,
+             timeout: Duration = .seconds(45), networkEnabled: Bool = true, includePublicBridges: Bool = false,
              progress: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> Report {
         try VPNReachability.validate(endpoint)
         guard profile.policy.tcp.usesTor else { throw Failure.noRoute }
         try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
-        let configs = try configurations()
         if profile.policy.udp {
             guard engine != nil, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
             guard echo != nil else { throw Failure.missingEcho }
@@ -133,6 +152,13 @@ struct TorProfileCheck {
                             port: LocalListenerPort.reserve(), endpoint: VPNReachability.carrierHealthEndpoint,
                             route: route, resolver: resolver) else { return nil }
                     }
+                    var plan = self
+                    if includePublicBridges && networkEnabled {
+                        await progress("Fetching public bridges through the VPN…")
+                        let protected = try resolver.map { try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(server).outbound) }
+                        try await plan.addPublicBridgesThroughVPN(node: server, engine: engine, route: route, resolver: protected)
+                    }
+                    let configs = try plan.configurations()
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()
                         await progress("VPN · " + server.name + attempt(i, total: configs.count))
@@ -155,6 +181,12 @@ struct TorProfileCheck {
             return winner.value
         }
 
+        var plan = self
+        if includePublicBridges && networkEnabled {
+            await progress("Fetching public obfs4 bridges…")
+            try await plan.addPublicBridges()
+        }
+        let configs = try plan.configurations()
         for (i, config) in configs.enumerated() {
             try Task.checkCancellation()
             await progress("Starting Tor" + attempt(i, total: configs.count))
