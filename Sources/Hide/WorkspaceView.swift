@@ -439,6 +439,22 @@ private struct Overview: View {
         (model.connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }
             .map { model.connection.routeName($0.outbound) }
     }
+    private var geographicRoutes: [ObservedRoute] {
+        if !model.forUDP && profile.policy.tcp.usesTor {
+            var places = model.connection.torLocations
+            if profile.policy.tcp == .chained, let entry = model.connection.torEntryLocation {
+                places.insert(entry, at: 0)
+            }
+            guard !places.isEmpty else { return [] }
+            let title = model.connection.torLocations.isEmpty ? "VPN entry · estimated" :
+                (model.connection.torActiveCircuitCount > 0 ? "One active Tor circuit · estimated" : "Recently observed Tor circuit · estimated")
+            return [.init(title: title, places: places)]
+        }
+        return (model.connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }.compactMap { route in
+            guard let location = model.connection.vpnLocations[route.outbound] else { return nil }
+            return ObservedRoute(title: model.connection.routeName(route.outbound) + " · endpoint estimate", places: [location])
+        }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -464,6 +480,8 @@ private struct Overview: View {
         Group {
             if compactRoute {
                 compactRouteView
+            } else if model.connection.active && !geographicRoutes.isEmpty {
+                ObservedGlobe(routes: geographicRoutes, accent: model.preferences.appearance.accent)
             } else {
                 Globe(cities: cities, accent: model.preferences.appearance.accent, live: model.connection.active, blocked: blocked)
                     .frame(height: 300)
@@ -481,12 +499,14 @@ private struct Overview: View {
                 .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
-                Text(model.connection.active ? "Live flows · no city data" : "Illustrative route")
-                    .font(.callout)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(12)
+                if geographicRoutes.isEmpty || compactRoute {
+                    Text(model.connection.active ? (geographicRoutes.isEmpty ? "Live flows · no city data" : "Observed location estimates") : "Illustrative route")
+                        .font(.callout)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(12)
+                }
             }
         Button(compactRoute ? "Show globe" : "Show compact route") {
             compactRoute.toggle()
@@ -567,11 +587,15 @@ private struct Overview: View {
                 .font(.largeTitle)
                 .foregroundStyle(model.preferences.appearance.accent)
             Text(model.connection.active ? (blocked ? "Blocked by profile" :
+                !geographicRoutes.isEmpty ? geographicRoutes.map(\.summary).joined(separator: " · ") :
                 observedRoutes.isEmpty ? "No active flows for this transport" : observedRoutes.joined(separator: " · ")) :
                 (cities.isEmpty ? "Blocked by profile" : cities.joined(separator: "  →  ")))
                 .font(.headline)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
+            if model.connection.active && !geographicRoutes.isEmpty {
+                GeolocationAttribution()
+            }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 200)

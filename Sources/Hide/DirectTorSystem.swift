@@ -9,6 +9,7 @@ extension TorProfileCheck {
                          starting: @escaping @MainActor @Sendable () -> Bool,
                          observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                          onControl: (@Sendable (TorControl?) async -> Void)? = nil,
+                         onVPN: (@Sendable ([ImportedNode]) async -> Void)? = nil,
                          keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard profile.policy.tcp == .tor, tunnel.stack == .gvisor else {
             throw TorConfigurationError.transportUnavailable
@@ -106,6 +107,7 @@ extension TorProfileCheck {
                     dns: dns, tcp: "Tor", udp: udpNode?.name, resolvedCount: 0, observed: observed)
                 guard await starting() else { throw CancellationError() }
                 await onControl?(session.control)
+                await onVPN?(plan.vpn.candidates.nodes)
                 try await plan.runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session,
                                          torCarriers: endpoints, observe: observe, keepRunning: keepRunning)
             } catch {

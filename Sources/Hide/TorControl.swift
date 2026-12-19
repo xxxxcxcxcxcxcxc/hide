@@ -20,6 +20,36 @@ struct TorControl: Sendable {
         return Self.parseCircuits(try channel.command("GETINFO circuit-status"))
     }
 
+    struct Observation: Sendable {
+        let builtCount: Int
+        let activeCount: Int
+        let addresses: [String?]
+    }
+
+    func observe() throws -> Observation {
+        let channel = try Channel(socket: socket, cookie: cookie)
+        let built = Self.parseCircuits(try channel.command("GETINFO circuit-status"))
+        let activeIDs = Self.activeCircuitIDs(try channel.command("GETINFO stream-status"))
+        let active = built.filter { activeIDs.contains($0.id) }
+        let addresses = active.first?.relays.map { fingerprint -> String? in
+            guard let reply = try? channel.command("GETINFO ns/id/" + fingerprint) else { return nil }
+            return Self.parseEndpoints(reply).sorted {
+                if $0.address.contains(":") != $1.address.contains(":") { return !$0.address.contains(":") }
+                return $0.address < $1.address
+            }.first?.address
+        } ?? []
+        return .init(builtCount: built.count, activeCount: active.count, addresses: addresses)
+    }
+
+    static func activeCircuitIDs(_ lines: [String]) -> Set<String> {
+        Set(lines.compactMap { line -> String? in
+            let fields = line.split(separator: " ")
+            guard fields.count >= 4, fields[1] == "SUCCEEDED", fields[2] != "0",
+                  fields[2].allSatisfy(\.isNumber) else { return nil }
+            return String(fields[2])
+        })
+    }
+
     func newCircuit() throws {
         let channel = try Channel(socket: socket, cookie: cookie)
         _ = try channel.command("SIGNAL NEWNYM")

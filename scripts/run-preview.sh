@@ -5,6 +5,7 @@ cd "${0:A:h:h}"
 swift build
 ./scripts/prepare-mihomo.sh
 ./scripts/prepare-tor.sh
+./scripts/prepare-city-db.sh
 products="$(swift build --show-bin-path)"
 if [[ ${1:-} == --package-only ]]; then
     bundle="$PWD/.build/packaged/Hide Preview.app"
@@ -17,7 +18,17 @@ else
     done
 fi
 mkdir -p "$bundle/Contents/"{MacOS,Resources,Helpers}
-mkdir -p "$bundle/Contents/Resources/Engines"
+mkdir -p "$bundle/Contents/Resources/Engines" "$bundle/Contents/Resources/Geo"
+install -m 644 .build/geo-check/dbip-city-lite.mmdb "$bundle/Contents/Resources/Geo/city.mmdb"
+cat > "$bundle/Contents/Resources/Geo/DB-IP-NOTICE.txt" <<'GEONOTICE'
+IP Geolocation by DB-IP · December 2026 City Lite
+https://db-ip.com/db/download/ip-to-city-lite
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Data is an approximation of location, not a physical route guarantee.
+GEONOTICE
+install -m 644 Sources/HideGeo/LICENSE "$bundle/Contents/Resources/Geo/libmaxminddb-LICENSE.txt"
+install -m 644 Sources/HideGeo/NOTICE "$bundle/Contents/Resources/Geo/libmaxminddb-NOTICE.txt"
 # Preserve the exact upstream bytes. The runtime stages an executable copy
 # after checking its SHA-256 digest.
 install -m 644 .build/mihomo-check/mihomo "$bundle/Contents/Resources/Engines/mihomo"

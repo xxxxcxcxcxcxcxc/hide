@@ -64,3 +64,7 @@ Inspector checks Hide! itself with synthetic traffic and controlled test endpoin
 ### Connection defaults
 
 The profile check starts with editable HTTPS 204 and UDP DNS probe endpoints. The UDP request asks for example.com and checks the response transaction ID and question through the selected VPN. A controlled echo server is also supported. Connection DNS defaults to numeric Cloudflare DoH when no custom resolver is saved. Carrier hostnames are resolved via an eligible numeric VPN first. The connection form allows an explicit encrypted bootstrap on the current network only if no eligible numeric VPN exists, before system protection begins. TLS or VPN resolver failures stop the operation rather than retrying on the current network.
+
+### Observed route geography
+
+The live map uses the embedded DB-IP City Lite database (CC BY 4.0) without sending relay, bridge or VPN endpoint addresses to a geolocation service. Tor control reports built general circuits and successful streams. The globe displays one observed active circuit, or its recent path for up to thirty seconds, with an optional VPN entry estimate. A private bridge's location is not shown. VPN endpoint estimates are derived from the pinned carrier and shown only when core observations include that outbound. Geolocation is approximate and paths can vary across streams. The full globe uses Natural Earth 1:110m public-domain coastlines and supports rotation.
