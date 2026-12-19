@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct TorProfileCheckView: View {
     let identity: Identity
+    var connection: SystemConnection? = nil
+    @State private var connectRequested = false
+    @State private var confirmingSystem = false
     @Environment(\.dismiss) private var dismiss
     @State private var inputs = ProfileCheckInputs()
     @State private var report: TorProfileCheck.Report?
@@ -73,6 +76,12 @@ struct TorProfileCheckView: View {
                     LabeledContent("UDP echo · VPN", value: server).lineLimit(1)
                 }
             }
+            if chained, let connection, SystemConnection.enabled {
+                Button("Connect system tunnel…") { confirmingSystem = true }
+                    .disabled(connection.busy || request != nil || !inputs.ready(udp: udp))
+                Text("The system lab uses the Tor entry VPN for TCP carrier traffic and the selected UDP VPN if enabled. DNS goes through Tor.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !message.isEmpty {
                 Text(message).font(.callout.weight(.medium)).lineLimit(4).truncationMode(.middle)
             }
@@ -88,6 +97,7 @@ struct TorProfileCheckView: View {
                     Button(needsEngine ? "Choose Mihomo and check…" : "Check Tor route") {
                         message = ""
                         report = nil
+                        connectRequested = false
                         if needsEngine { choosing = true } else { request = UUID() }
                     }
                     .buttonStyle(.borderedProminent).disabled(!inputs.ready(udp: udp))
@@ -95,8 +105,39 @@ struct TorProfileCheckView: View {
             }
         }
         .padding(24).frame(width: 460)
+        .confirmationDialog("Route this Mac through Tor over VPN?", isPresented: $confirmingSystem) {
+            Button("Choose Mihomo and connect") { connectRequested = true; choosing = true }
+        } message: {
+            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies both routes before applying the system guard.")
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { selection in
-            if case .success(let url) = selection { engine = url; request = UUID() }
+            guard case .success(let url) = selection else { return }
+            if connectRequested {
+                connectRequested = false
+                do {
+                    guard let connection, let tor = TorDirectRuntime.homebrewTor(),
+                          let endpoint = URL(string: inputs.endpoint),
+                          let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id),
+                          identity.tunnelSettings.stack == .gvisor,
+                          ProtectedDNS.supports(resolver.address) else {
+                        message = "Install Tor and choose gVisor and numeric HTTPS DNS before connecting."
+                        return
+                    }
+                    let candidates = try VPNCandidates.load(identity.id)
+                    let bridges = identity.profile.bridges == .off ? [] :
+                        try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+                    let check = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: endpoint)
+                    _ = try check.configurations()
+                    connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
+                                          resolver: resolver, echo: inputs.echo)
+                    dismiss()
+                } catch {
+                    message = "Cannot prepare Tor over VPN. Review saved servers, DNS and bridges."
+                }
+            } else {
+                engine = url
+                request = UUID()
+            }
         }
         .task(id: request) {
             guard let token = request else { return }

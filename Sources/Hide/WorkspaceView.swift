@@ -478,7 +478,7 @@ private struct Overview: View {
         }
         .sheet(isPresented: $checkingProfile) {
             if profile.policy.tcp.usesTor {
-                TorProfileCheckView(identity: model.identity).id(model.identity.id)
+                TorProfileCheckView(identity: model.identity, connection: model.connection).id(model.identity.id)
             } else {
                 VPNProfileCheckView(identity: model.identity, connection: model.connection).id(model.identity.id)
             }

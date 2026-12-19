@@ -355,3 +355,29 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
         }
     }
 }
+
+
+@Test func chainedNativeProfileRoutesTCPAndDNSThroughTor() async throws {
+    let node = ImportedNode(name: "Synthetic", kind: .vless, server: "192.0.2.1", port: 443,
+                            options: ["uuid": .text("8fa00acf-56a2-42d2-8e90-27720be0f052"),
+                                      "tls": .flag(true), "udp": .flag(true)])
+    let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: Route.torOverVPN.rawValue)
+    for udp in [false, true] {
+        let vpn = MihomoVPNConfiguration(policy: .init(tcp: .vpn, udp: udp), candidates: .init(nodes: [node]),
+                                         verified: .init(tcp: [node.id], udp: udp ? [node.id] : []))
+        let bytes = try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns, torPort: 18081)
+        let config = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let rules = try #require(config["rules"] as? [String])
+        #expect(rules == ["NETWORK,udp,\(udp ? VPNSelection.server(node).outbound : "REJECT")",
+                          "NETWORK,tcp,Hide-Tor-Over-VPN", "MATCH,REJECT"])
+        let resolver = try #require(config["dns"] as? [String: Any])
+        #expect(resolver["nameserver"] as? [String] == ["https://192.0.2.53/dns-query#Hide-Tor-Over-VPN"])
+        let tor = try #require((config["proxies"] as? [[String: Any]])?.first { $0["name"] as? String == Route.torOverVPN.rawValue })
+        #expect(tor["server"] as? String == "127.0.0.1")
+        #expect(tor["udp"] as? Bool == false)
+        if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+            try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: vpn,
+                                                        protectedDNS: dns, torPort: 18081)
+        }
+    }
+}

@@ -90,14 +90,19 @@ actor TorDirectRuntime {
     }
 
     func launchThroughVPN(binary: URL, configuration: TorClientConfiguration, upstream: TorSOCKSUpstream,
-                          listener: Bool, networkEnabled: Bool = true) throws {
+                          listener: Bool, networkEnabled: Bool = true, packetPort: UInt16? = nil) throws {
         try launch(binary: binary, configuration: configuration, upstream: upstream, listener: listener,
-                   networkEnabled: networkEnabled)
+                   networkEnabled: networkEnabled, packetPort: packetPort)
     }
 
     private func launch(binary: URL, configuration: TorClientConfiguration, upstream: TorSOCKSUpstream?,
-                        listener: Bool, networkEnabled: Bool) throws {
+                        listener: Bool, networkEnabled: Bool, packetPort: UInt16? = nil) throws {
         try Task.checkCancellation()
+        if let packetPort {
+            guard upstream != nil, listener, packetPort >= 1024, packetPort != upstream?.port else {
+                throw TorConfigurationError.proxyLoop
+            }
+        }
         guard session == nil else { throw TorRuntimeError.alreadyRunning }
         guard binary.isFileURL, FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw TorRuntimeError.invalidBinary
@@ -118,7 +123,8 @@ actor TorDirectRuntime {
                       config.split(separator: "\n").contains(Substring("ClientTransportPlugin obfs4 exec " + plugin.path))
                 else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
-            try (config + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
+            let packetListener = packetPort.map { "SocksPort 127.0.0.1:\($0)\n" } ?? ""
+            try (config + packetListener + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
                 .write(to: torrc, atomically: true, encoding: .utf8)
             let log = directory.appendingPathComponent("tor.log")
             try Data().write(to: log)

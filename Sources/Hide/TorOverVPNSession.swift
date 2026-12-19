@@ -49,13 +49,13 @@ final class TorOverVPNSession: Sendable {
 
     static func start(mihomoBinary: URL, torBinary: URL, mihomo: MihomoTorUpstreamRuntime,
                       torConfiguration: TorClientConfiguration,
-                      bootstrapTimeout: Duration, networkEnabled: Bool = true) async throws -> TorOverVPNSession {
+                      bootstrapTimeout: Duration, networkEnabled: Bool = true, packetPort: UInt16? = nil) async throws -> TorOverVPNSession {
         let tor = TorDirectRuntime()
         let upstream = try TorSOCKSUpstream(port: mihomo.port, username: mihomo.username, password: mihomo.password)
         try await mihomo.launch(binary: mihomoBinary)
         do {
             try await tor.launchThroughVPN(binary: torBinary, configuration: torConfiguration, upstream: upstream,
-                                           listener: true, networkEnabled: networkEnabled)
+                                           listener: true, networkEnabled: networkEnabled, packetPort: packetPort)
         } catch {
             try await mihomo.stop()
             throw error

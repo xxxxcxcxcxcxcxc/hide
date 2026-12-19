@@ -5,7 +5,7 @@ import Foundation
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
 struct MihomoNativeTUNPreflight {
     static func configuration(vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
-                              tunnel: TunnelSettings = .init()) throws -> Data {
+                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil) throws -> Data {
         var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
@@ -27,10 +27,20 @@ struct MihomoNativeTUNPreflight {
             guard let rendered = try JSONSerialization.jsonObject(with: vpn.encode()) as? [String: Any],
                   let rules = rendered["rules"] as? [String],
                   rules.last == "MATCH,REJECT", rules.allSatisfy({ !$0.contains(",DIRECT") }),
-                  let proxies = rendered["proxies"] as? [[String: Any]] else {
+                  var proxies = rendered["proxies"] as? [[String: Any]] else {
                 throw MihomoPreflightError.configurationRejected
             }
-            result["rules"] = rules
+            if let torPort {
+                guard torPort >= 1024, vpn.geoRoutes == nil, protectedDNS?.outbound == Route.torOverVPN.rawValue else {
+                    throw MihomoPreflightError.configurationRejected
+                }
+                let tor = Route.torOverVPN.rawValue
+                proxies.append(["name": tor, "type": "socks5", "server": "127.0.0.1",
+                                "port": Int(torPort), "udp": false])
+                result["rules"] = rules.map { $0.hasPrefix("NETWORK,tcp,") ? "NETWORK,tcp," + tor : $0 }
+            } else {
+                result["rules"] = rules
+            }
             result["proxies"] = proxies
             result["rule-providers"] = rendered["rule-providers"]
             if let dns = protectedDNS {
@@ -39,7 +49,7 @@ struct MihomoNativeTUNPreflight {
                 }
                 result["dns"] = dns.configuration
             }
-        } else if protectedDNS != nil {
+        } else if protectedDNS != nil || torPort != nil {
             throw MihomoPreflightError.configurationRejected
         }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -47,13 +57,13 @@ struct MihomoNativeTUNPreflight {
 
     /// The caller can cancel verification. The checker always runs against a private executable copy.
     static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
-                              tunnel: TunnelSettings = .init()) async throws {
+                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil) async throws {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Mihomo-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let data = try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel)
+        let data = try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel, torPort: torPort)
         let path = directory.appendingPathComponent("profile").path
         let fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw MihomoPreflightError.configurationRejected }

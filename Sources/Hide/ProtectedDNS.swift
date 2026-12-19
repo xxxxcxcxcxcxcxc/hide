@@ -17,8 +17,9 @@ struct ProtectedDNS {
     }
 
     init(address: String, outbound: String) throws {
-        guard Self.supports(address), outbound.hasPrefix("Hide-node-"),
-              UUID(uuidString: String(outbound.dropFirst("Hide-node-".count))) != nil else {
+        guard Self.supports(address), outbound == Route.torOverVPN.rawValue ||
+              (outbound.hasPrefix("Hide-node-") &&
+               UUID(uuidString: String(outbound.dropFirst("Hide-node-".count))) != nil) else {
             throw MihomoPreflightError.configurationRejected
         }
         self.address = address
