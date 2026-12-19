@@ -120,10 +120,12 @@ def route(family, address):
     return fields
 
 
-def select_targets(lookup=route, interface_only=False):
+def select_targets(lookup=route, interface_only=False, excluded=()):
     result = []
     for kind, family, choices in TARGET_CHOICES:
         for address in choices:
+            if address in excluded:
+                continue
             baseline = lookup(kind, address)
             if interface_only or (baseline.get("destination") != address and not baseline.get("host")):
                 result.append(((kind, family, address), baseline))
@@ -422,7 +424,26 @@ def packet_guard(targets, *, offline=False):
             raise RuntimeError("PF guard failed. Check PF status and private anchor cleanup.")
 
 
+def conflicting_target(evidence, targets):
+    for _, family, address in targets:
+        label = "IPv4" if family == socket.AF_INET else "IPv6"
+        if re.search(rf"^Worker: lab interface setup failed at {label} host route \(exit [1-9][0-9]*: File exists\)\.$",
+                     evidence, re.MULTILINE):
+            return address
+    return None
+
+
 def run_live(probe_family, interface_only):
+    excluded = set()
+    while True:
+        conflict = run_live_attempt(probe_family, interface_only, excluded)
+        if conflict is None:
+            return
+        excluded.add(conflict)
+        print(f"Host route {conflict} became occupied. Selecting another reserved address after cleanup.", flush=True)
+
+
+def run_live_attempt(probe_family, interface_only, excluded):
     if os.geteuid() == 0:
         raise RuntimeError("Run the launcher as your normal user.")
     auth = subprocess.run([SUDO, "-n", "/usr/bin/true"], capture_output=True, timeout=3)
@@ -435,7 +456,7 @@ def run_live(probe_family, interface_only):
 
     previous = interfaces()
     defaults = system_routes()
-    targets, addresses = select_targets(interface_only=interface_only)
+    targets, addresses = select_targets(interface_only=interface_only, excluded=excluded)
     probes = [target for target in targets if probe_family in ("both", target[0])]
     if interface_only:
         print("Interface-only mode. No test routes or traffic probes.", flush=True)
@@ -516,6 +537,14 @@ def run_live(probe_family, interface_only):
 
         evidence = log_evidence(log)
         if problems:
+            # Only retry a route collision before readiness, after an otherwise clean shutdown.
+            if not interface_only and problems == [
+                "Probe stopped: The unprivileged packet reader did not confirm the interface.",
+                "The packet worker exited with status 1.",
+            ]:
+                conflict = conflicting_target(evidence, targets)
+                if conflict:
+                    return conflict
             decisions = [
                 line for line in evidence.splitlines()
                 if any(address in line for _, _, address in probes)

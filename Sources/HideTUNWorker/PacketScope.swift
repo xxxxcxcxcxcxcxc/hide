@@ -90,10 +90,6 @@ enum LabInterface {
                 guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
                     throw WorkerFailure.invalidRequest
                 }
-                if !targets.isEmpty {
-                    phase = "reserved host route preflight"
-                    try checkRoutes(targets[0], targets[1])
-                }
                 phase = "IPv4 interface address"
                 try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
                                            "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
@@ -104,6 +100,8 @@ enum LabInterface {
                         try run("/sbin/route", arguments)
                     }
                 } else {
+                    // Add only. A privileged route lookup can create a cloned host route;
+                    // the kernel rejects conflicting additions without changing an existing route.
                     for (family, address) in zip(["-inet", "-inet6"], targets) {
                         phase = family == "-inet" ? "IPv4 host route" : "IPv6 host route"
                         try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
@@ -129,7 +127,7 @@ enum LabInterface {
     }
 
     @discardableResult
-    static func run(_ path: String, _ arguments: [String], allowMissing: Bool = false,
+    static func run(_ path: String, _ arguments: [String],
                     input: String? = nil) throws -> String {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: path)
@@ -165,7 +163,6 @@ enum LabInterface {
         }
         let output = String(decoding: bytes, as: UTF8.self)
         guard task.terminationReason == .exit, task.terminationStatus == 0 else {
-            if allowMissing && output.contains("not in table") { return "" }
             let reasons = ["File exists", "Invalid argument", "Network is unreachable", "No such process",
                            "Operation not permitted", "Permission denied", "Can't assign requested address",
                            "Address already in use", "Device busy", "Network is down", "not in table"]
@@ -175,16 +172,4 @@ enum LabInterface {
         return output
     }
 
-    private static func checkRoutes(_ v4: String, _ v6: String) throws {
-        for (family, address) in [("-inet", v4), ("-inet6", v6)] {
-            let output = try run("/sbin/route", ["-n", "get", family, address], allowMissing: true)
-            if output.isEmpty { continue }
-            let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard let destination = lines.first(where: { $0.hasPrefix("destination:") }),
-                  destination.dropFirst("destination:".count).trimmingCharacters(in: .whitespaces) != address,
-                  !lines.contains(where: { $0.hasPrefix("flags:") && $0.contains("HOST") }) else {
-                throw WorkerFailure.invalidRequest
-            }
-        }
-    }
 }

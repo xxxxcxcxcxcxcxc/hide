@@ -87,6 +87,15 @@ class NativeTunTargets(unittest.TestCase):
         targets, _ = choose(lookup)
         self.assertEqual(targets[1][2], "2001:db8:23::23")
 
+    def test_retry_excludes_only_the_conflicting_address(self):
+        targets = worker_targets(["192.0.2.14", "2001:db8:14::14"])
+        evidence = "Worker: lab interface setup failed at IPv6 host route (exit 1: File exists)."
+        conflict = lab["conflicting_target"](evidence, targets)
+        self.assertEqual(conflict, "2001:db8:14::14")
+        selected, _ = choose(lambda *_: {}, excluded={conflict})
+        self.assertEqual([target[2] for target in selected], ["192.0.2.14", "2001:db8:23::23"])
+        self.assertIsNone(lab["conflicting_target"](evidence.replace("File exists", "Invalid argument"), targets))
+
     def test_lab_refuses_to_replace_all_occupied_candidates(self):
         with self.assertRaisesRegex(RuntimeError, "No unused AF_INET test address"):
             choose(lambda _kind, address: {"destination": address})
