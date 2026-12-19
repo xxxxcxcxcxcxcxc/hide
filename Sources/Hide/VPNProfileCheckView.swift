@@ -99,7 +99,7 @@ struct VPNProfileCheckView: View {
                 dismiss()
             }
         } message: {
-            Text("Experimental. Changes IPv4, IPv6 and firewall rules. Existing connections may bypass protection. A failure can block internet access until administrator recovery.")
+            Text("Experimental. Changes IPv4, IPv6 and firewall rules. Existing network connections will be interrupted while firewall state is cleared. A failure can block internet access until administrator recovery.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) {
             if case .success(let url) = $0 { report = nil; prepared = nil; engine = url }

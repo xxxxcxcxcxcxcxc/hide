@@ -2,22 +2,28 @@ import Foundation
 import HideEngine
 
 extension TorProfileCheck {
-    /// Direct Tor keeps the guard limited to one numeric vanilla or obfs4 bridge.
-    /// Bridge-free Tor needs a separate carrier ownership mechanism.
+    /// Direct Tor allows only a numeric bridge or observed Tor guard connections
+    /// once the native PF session starts.
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
                          echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool,
                          starting: @escaping @MainActor @Sendable () -> Bool,
                          observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+                         onControl: (@Sendable (TorControl?) async -> Void)? = nil,
                          keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
-        guard profile.policy.tcp == .tor, profile.bridges != .off, tunnel.stack == .gvisor else {
+        guard profile.policy.tcp == .tor, tunnel.stack == .gvisor else {
             throw TorConfigurationError.transportUnavailable
         }
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
         let plugin = TorDirectRuntime.preferredObfs4()
         let bundled = profile.bridges == .automatic && plugin != nil ? TorBridgeDirectory.bundled().shuffled() : []
-        let entries = try TorBridgeCandidates(saved: bridges.filter {
-            $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil)
-        }, bundled: bundled, managedTransportsAvailable: plugin != nil).bridges
+        let entries: [TorBridge?]
+        if profile.bridges == .off {
+            entries = [nil]
+        } else {
+            entries = try TorBridgeCandidates(saved: bridges.filter {
+                $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil)
+            }, bundled: bundled, managedTransportsAvailable: plugin != nil).bridges.map(Optional.some)
+        }
         var udpNode: ImportedNode?
         var udpRoute: TransportRoute?
         if profile.policy.udp {
@@ -38,20 +44,28 @@ extension TorProfileCheck {
         let dns = try ProtectedDNS(address: resolver.address, outbound: Route.tor.rawValue)
         for bridge in entries {
             guard await starting() else { throw CancellationError() }
-            let endpoint = try bridge.directEndpoint()
-            let route = try await TransportRoute.lookup(endpoint.address)
+            let fixed = try bridge?.directEndpoint()
+            let route: TransportRoute
+            if let fixed {
+                route = try await TransportRoute.lookup(fixed.address)
+            } else if let udpRoute {
+                route = udpRoute
+            } else {
+                guard let host = URLComponents(string: resolver.address)?.host else { throw Failure.noRoute }
+                route = try await TransportRoute.lookup(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+            }
             guard route.interface.hasPrefix("en"),
                   udpRoute.map({ $0.interface == route.interface && $0.index == route.index }) ?? true else { continue }
-            var observed = [endpoint.address: route]
-            if let udpNode, let udpRoute { observed[udpNode.server] = udpRoute }
-            let plan = VPNProfileCheck(
-                vpn: .init(policy: .init(tcp: .vpn, udp: profile.policy.udp),
-                           candidates: .init(nodes: udpNode.map { [$0] } ?? []),
-                           verified: .init(udp: udpNode.map { [$0.id] } ?? [])),
-                dns: dns, tcp: "Tor", udp: udpNode?.name, resolvedCount: 0, observed: observed)
-            let carrier = try MihomoTorUpstreamRuntime(bridge: endpoint, port: LocalListenerPort.reserve(), route: route)
-            let config = TorClientConfiguration(bridgePolicy: .manual, savedBridges: [bridge],
-                                                bundledBridges: [], transportExecutable: bridge.transport == .obfs4 ? plugin : nil)
+            let entryPort = try LocalListenerPort.reserve()
+            let carrier: MihomoTorUpstreamRuntime
+            if let fixed {
+                carrier = try MihomoTorUpstreamRuntime(bridge: fixed, port: entryPort, route: route)
+            } else {
+                carrier = try MihomoTorUpstreamRuntime(directTorPort: entryPort, route: route)
+            }
+            let config = TorClientConfiguration(bridgePolicy: bridge == nil ? .off : .manual,
+                savedBridges: bridge.map { [$0] } ?? [], bundledBridges: [],
+                transportExecutable: bridge?.transport == .obfs4 ? plugin : nil)
             let port = try LocalListenerPort.reserve()
             let session: TorOverVPNSession
             do {
@@ -64,8 +78,36 @@ extension TorProfileCheck {
                       try await VPNReachability.throughTor(self.endpoint, socket: socket,
                                                            isRunning: { await session.isRunning }) else { throw Failure.rejected }
                 guard await starting() else { throw CancellationError() }
+                let endpoints: Set<PacketFilterPolicy.Endpoint>
+                if let fixed {
+                    endpoints = [fixed]
+                } else {
+                    guard let control = await session.control else { throw Failure.noRoute }
+                    let actual = await carrier.observedRelayEndpoints()
+                    let limit = udpNode == nil ? 2 : 1
+                    endpoints = try await Task.detached {
+                        try Self.guardEndpoints(control: control, actual: actual, limit: limit)
+                    }.value
+                    guard !endpoints.isEmpty else { throw Failure.noRoute }
+                }
+                var observed = [String: TransportRoute]()
+                for endpoint in endpoints {
+                    let current = try await TransportRoute.lookup(endpoint.address)
+                    guard current.interface == route.interface, current.index == route.index else {
+                        throw TransportRoute.Failure.changed
+                    }
+                    observed[endpoint.address] = current
+                }
+                if let udpNode, let udpRoute { observed[udpNode.server] = udpRoute }
+                let plan = VPNProfileCheck(
+                    vpn: .init(policy: .init(tcp: .vpn, udp: profile.policy.udp),
+                               candidates: .init(nodes: udpNode.map { [$0] } ?? []),
+                               verified: .init(udp: udpNode.map { [$0.id] } ?? [])),
+                    dns: dns, tcp: "Tor", udp: udpNode?.name, resolvedCount: 0, observed: observed)
+                guard await starting() else { throw CancellationError() }
+                await onControl?(session.control)
                 try await plan.runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session,
-                                         bridge: endpoint, observe: observe, keepRunning: keepRunning)
+                                         torCarriers: endpoints, observe: observe, keepRunning: keepRunning)
             } catch {
                 try await session.stop()
                 throw error
@@ -74,5 +116,29 @@ extension TorProfileCheck {
             return
         }
         throw Failure.noRoute
+    }
+
+    static func guardEndpoints(control: TorControl, actual: Set<PacketFilterPolicy.Endpoint>,
+                               limit: Int) throws -> Set<PacketFilterPolicy.Endpoint> {
+        try selectGuardEndpoints(circuits: control.circuits(), actual: actual, limit: limit) {
+            try control.relayEndpoints($0)
+        }
+    }
+
+    static func selectGuardEndpoints(circuits: [TorControl.Circuit], actual: Set<PacketFilterPolicy.Endpoint>,
+                                     limit: Int, advertised: (String) throws -> Set<PacketFilterPolicy.Endpoint>) throws -> Set<PacketFilterPolicy.Endpoint> {
+        guard limit > 0 else { return [] }
+        var result = Set<PacketFilterPolicy.Endpoint>()
+        var inspected = Set<String>()
+        for circuit in circuits {
+            guard let fingerprint = circuit.relays.first, inspected.insert(fingerprint).inserted else { continue }
+            guard let relays = try? advertised(fingerprint) else { continue }
+            for endpoint in relays.intersection(actual).sorted(by: { ($0.address, $0.port) < ($1.address, $1.port) }) {
+                result.insert(endpoint)
+                if result.count >= limit { return result }
+            }
+            if inspected.count >= 4 { break }
+        }
+        return result
     }
 }

@@ -25,10 +25,13 @@ private typealias PF = PacketFilterPolicy
     #expect(starting.contains("on en0 inet6 proto udp to 2001:db8::1 port = 8443 user = 501 no state"))
     #expect(!starting.contains("192.0.2.98"))
     #expect(!starting.contains("utun"))
+    #expect(starting.contains("pass in quick on en0 inet proto tcp from 192.0.2.23 port = 443 no state"))
+    #expect(starting.contains("icmp6-type { 133, 134, 135, 136 }"))
+    #expect(!blocked.contains("port 68"))
     let active = try PF.render(.connected(tunnel: "utun4"), uplink: "en0", uid: 501, endpoints: selected)
-    #expect(active.contains("pass out quick on utun4 all no state"))
+    #expect(active.contains("pass quick on utun4 all no state"))
     for rules in [blocked, starting, active] {
-        #expect(rules.hasSuffix("block drop out quick all\n"))
+        #expect(rules.hasSuffix("block drop quick all\n"))
     }
     let result = try await MihomoNativeTUNPreflight.validateFilter(vpn: vpn)
     #expect(result == .numeric("en0"))

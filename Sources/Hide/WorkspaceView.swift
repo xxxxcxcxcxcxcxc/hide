@@ -61,6 +61,12 @@ struct WorkspaceView: View {
                         Text(model.connection.title).font(.headline)
                         Text(model.connection.detail).font(.callout).foregroundStyle(.secondary)
                         if model.connection.active {
+                            if let count = model.connection.torCircuitCount {
+                                Text("Tor · \(count) built general circuits").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !model.connection.torMessage.isEmpty {
+                                Text(model.connection.torMessage).font(.caption).foregroundStyle(.secondary)
+                            }
                             if let traffic = model.connection.traffic {
                                 HStack(spacing: 14) {
                                     Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
@@ -82,6 +88,9 @@ struct WorkspaceView: View {
                         }
                     }
                     Spacer()
+                    if model.connection.canRotateTor {
+                        Button("New Tor circuit") { model.connection.newTorCircuit() }
+                    }
                     if model.connection.busy {
                         Button("Disconnect") { model.connection.disconnect() }
                             .disabled(model.connection.phase == .stopping)

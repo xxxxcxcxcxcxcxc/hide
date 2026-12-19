@@ -12,15 +12,56 @@ final class SystemConnection {
     private(set) var detail = ""
     private(set) var traffic: TrafficSnapshot?
     private var routeNames: [String: String] = [:]
+    private var torControl: TorControl?
+    private(set) var torCircuitCount: Int?
+    private(set) var torMessage = ""
+    private(set) var rotatingTor = false
+    private var nextTorObservation = ContinuousClock.now
+    private var nextTorRotation = ContinuousClock.now
+
+    var canRotateTor: Bool { active && torControl != nil && !rotatingTor }
+
+    func newTorCircuit() {
+        guard canRotateTor, let control = torControl else { return }
+        guard ContinuousClock.now >= nextTorRotation else {
+            torMessage = "Wait a few seconds before requesting another circuit."
+            return
+        }
+        rotatingTor = true
+        Task {
+            defer { rotatingTor = false }
+            do {
+                try await Task.detached { try control.newCircuit() }.value
+                guard active, torControl?.socket == control.socket else { return }
+                nextTorRotation = ContinuousClock.now.advanced(by: .seconds(10))
+                torMessage = "New circuit requested. Existing connections may continue."
+            } catch {
+                if active { torMessage = "Tor did not accept the circuit request." }
+            }
+        }
+    }
+
+    private func setTorControl(_ control: TorControl?) {
+        torControl = control
+        torCircuitCount = nil
+        torMessage = ""
+        nextTorObservation = .now
+        nextTorRotation = .now
+    }
 
     func routeName(_ outbound: String) -> String {
         routeNames[outbound] ?? (outbound == Route.tor.rawValue ? "Tor" :
             outbound == Route.torOverVPN.rawValue ? "Tor over VPN" : "Unclassified")
     }
 
-    private func observe(_ snapshot: TrafficSnapshot?) {
+    private func observe(_ snapshot: TrafficSnapshot?) async {
         guard active else { return }
         traffic = snapshot
+        if let control = torControl, ContinuousClock.now >= nextTorObservation {
+            nextTorObservation = ContinuousClock.now.advanced(by: .seconds(5))
+            let circuits = try? await Task.detached { try control.circuits() }.value
+            if active && torControl?.socket == control.socket { torCircuitCount = circuits?.count }
+        }
     }
     var busy: Bool { phase == .starting || phase == .stopping || active }
     var active: Bool {
@@ -61,7 +102,7 @@ final class SystemConnection {
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
                     echo: echo, tunnel: identity.tunnelSettings, allowBootstrap: allowBootstrap, starting: { self.phase == .starting },
-                    observe: { await self.observe($0) }, keepRunning: keepRunning)
+                    observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
                 return
             }
             let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
@@ -82,7 +123,7 @@ final class SystemConnection {
                 }
             guard self.phase == .starting else { throw CancellationError() }
             try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings,
-                                        starting: { self.phase == .starting }, observe: { await self.observe($0) }, keepRunning: keepRunning)
+                                        starting: { self.phase == .starting }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
         }
     }
 
@@ -96,6 +137,7 @@ final class SystemConnection {
             defer {
                 if access { engine.stopAccessingSecurityScopedResource() }
                 traffic = nil
+                setTorControl(nil)
             }
             do {
                 try await run { index in
@@ -135,7 +177,7 @@ final class SystemConnection {
 extension VPNProfileCheck {
     func runSystem(engine: URL, tunnel: TunnelSettings,
                    torPort: UInt16? = nil, tor: TorOverVPNSession? = nil,
-                   bridge: PacketFilterPolicy.Endpoint? = nil, observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+                   torCarriers: Set<PacketFilterPolicy.Endpoint> = [], observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                    keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard (torPort == nil) == (tor == nil), let dns, tunnel.stack == .gvisor, vpn.policy.tcp == .vpn else {
             throw MihomoPreflightError.configurationRejected
@@ -143,7 +185,7 @@ extension VPNProfileCheck {
         let worker = MihomoNativeTUNPreflight.workerURL
         try SystemHelper.check(worker: worker)
         var endpoints = try vpn.filterEndpoints()
-        if let bridge { endpoints.insert(bridge) }
+        endpoints.formUnion(torCarriers)
         guard let endpoint = endpoints.first, let baseline = observed[endpoint.address], baseline.interface.hasPrefix("en") else { throw TransportRoute.Failure.unavailable }
         for endpoint in endpoints {
             let current = try await TransportRoute.lookup(endpoint.address)
@@ -153,7 +195,7 @@ extension VPNProfileCheck {
         var bound = vpn
         bound.transportInterface = baseline.interface
         let request = try TunnelRequest(uplink: baseline.interface, mtu: tunnel.mtu.rawValue, endpoints: endpoints)
-        let torRoute: Route = bridge == nil ? .torOverVPN : .tor
+        let torRoute: Route = torCarriers.isEmpty ? .torOverVPN : .tor
         let systemDNS = try torPort == nil ? dns : ProtectedDNS(address: dns.address, outbound: torRoute.rawValue)
         let data = try MihomoNativeTUNPreflight.configuration(vpn: bound, protectedDNS: systemDNS,
                                                               tunnel: tunnel, torPort: torPort, torRoute: torRoute)
@@ -171,6 +213,7 @@ extension VPNProfileCheck {
     func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings,
                       starting: @escaping @MainActor @Sendable () -> Bool,
                       observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+                      onControl: (@Sendable (TorControl?) async -> Void)? = nil,
                       keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard check.profile.policy.tcp == .chained, dns != nil, tunnel.stack == .gvisor,
               case .server(let entry) = vpn.candidates.route(for: .tcp, verified: vpn.verified),
@@ -196,6 +239,7 @@ extension VPNProfileCheck {
                     throw TorProfileCheck.Failure.rejected
                 }
                 guard await starting() else { throw CancellationError() }
+                await onControl?(session.control)
                 try await runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session, observe: observe, keepRunning: keepRunning)
             } catch {
                 try await session.stop()

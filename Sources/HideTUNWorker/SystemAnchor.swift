@@ -2,19 +2,26 @@ import Darwin
 import Foundation
 import HideEngine
 
-/// One private anchor. Never enable PF, replace the main rules or flush states.
+/// One private anchor. The blocked phase invalidates prior PF state entries.
 final class SystemAnchor {
-    private static let systemName = "com.apple/hide.system"
+    private static let systemName = "com.apple/000-hide.system"
+    private static let legacyName = "com.apple/hide.system"
     private static let marker = "label \"hide-system-block\""
     private let anchor: String
     private let offline: Bool
     private var simulated = ""
+    private var requiresStateFree = false
 
     private init(offline: Bool) throws {
         guard (geteuid() != 0) == offline else { throw WorkerFailure.invalidRequest }
         self.offline = offline
         anchor = offline ? "com.apple/hide." + UUID().uuidString.prefix(16) : Self.systemName
         guard try inspect().isEmpty else { throw WorkerFailure.invalidRequest }
+        if !offline {
+            guard try pf(["-a", Self.legacyName, "-s", "rules"]).isEmpty else {
+                throw SystemHelper.Failure.recoveryRequired
+            }
+        }
     }
 
     private func pf(_ arguments: [String], input: String? = nil) throws -> String {
@@ -27,31 +34,62 @@ final class SystemAnchor {
               try pf(["-s", "rules"]).split(separator: "\n").first == "anchor \"com.apple/*\" all" else {
             throw SystemGuard.Failure.protectionUnverified
         }
+        let interfaces = try pf(["-s", "Interfaces", "-v"])
+        for line in interfaces.split(separator: "\n") where line.contains("(skip)") {
+            let name = line.trimmingCharacters(in: .whitespaces).split(separator: " ").first
+            guard name == "lo0" else { throw SystemGuard.Failure.protectionUnverified }
+        }
+        if requiresStateFree {
+            guard try pf(["-s", "states"]).isEmpty else { throw SystemGuard.Failure.protectionUnverified }
+        }
+        let siblings = try pf(["-a", "com.apple", "-s", "Anchors"])
+        for line in siblings.split(separator: "\n") {
+            let name = line.trimmingCharacters(in: .whitespaces)
+            let qualified = name.hasPrefix("com.apple/") ? name : "com.apple/" + name
+            if qualified < anchor, try !pf(["-a", qualified, "-s", "rules"]).isEmpty {
+                throw SystemGuard.Failure.protectionUnverified
+            }
+        }
         return try pf(["-a", anchor, "-s", "rules"])
     }
 
     private func replace(_ rules: String) throws -> String {
         let args = ["-a", String(anchor), "-f", "-"]
-        let marked = rules.replacingOccurrences(of: "block drop out quick all\n",
-                                               with: "block drop out quick all " + Self.marker + "\n")
+        let marked = rules.replacingOccurrences(of: "block drop quick all\n",
+                                               with: "block drop quick all " + Self.marker + "\n")
         let canonical = try pf(["-n", "-v"] + args, input: marked)
         guard rules.isEmpty || canonical.contains(Self.marker) else { throw WorkerFailure.invalidRequest }
         if offline { simulated = canonical }
-        else { _ = try pf(args, input: marked) }
+        else {
+            _ = try pf(args, input: marked)
+            let blocked = try PacketFilterPolicy.render(.blocked, uplink: "", uid: 0, endpoints: [])
+            if rules == blocked {
+                // PF state lookup precedes filter rule evaluation. Drop prior
+                // connection state only after the blocking rules are installed.
+                _ = try pf(["-F", "states"])
+                requiresStateFree = true
+            } else if rules.isEmpty {
+                requiresStateFree = false
+            }
+        }
         return canonical
     }
 
     /// Explicit administrator recovery after a crash. The directory lock
     /// excludes a second live owner. Never clear an unmarked or foreign anchor.
     static func recover() throws {
-        let args = ["-a", systemName]
-        let report = try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"])
-        if report.isEmpty { return }
-        guard report.split(separator: "\n").last?.hasSuffix(marker) == true,
-              try SystemRoutes.read().warning == nil else { throw SystemHelper.Failure.recoveryRequired }
-        try LabInterface.run("/sbin/pfctl", args + ["-f", "-"], input: "")
-        guard try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"]).isEmpty else {
-            throw SystemHelper.Failure.recoveryRequired
+        for name in [systemName, legacyName] {
+            let args = ["-a", name]
+            let report = try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"])
+            if report.isEmpty { continue }
+            guard report.split(separator: "\n").last?.hasSuffix(marker) == true,
+                  try SystemRoutes.read().warning == nil else {
+                throw SystemHelper.Failure.recoveryRequired
+            }
+            try LabInterface.run("/sbin/pfctl", args + ["-f", "-"], input: "")
+            guard try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"]).isEmpty else {
+                throw SystemHelper.Failure.recoveryRequired
+            }
         }
     }
 

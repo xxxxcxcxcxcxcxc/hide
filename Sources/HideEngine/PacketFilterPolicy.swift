@@ -28,8 +28,11 @@ package enum PacketFilterPolicy {
             self.carrier = carrier
         }
 
-        fileprivate func rule(on interface: String, uid: uid_t) -> String {
-            "pass out quick on \(interface) \(family) proto \(carrier.rawValue) to \(address) port = \(port) user = \(uid) no state"
+        fileprivate func rules(on interface: String, uid: uid_t) -> [String] {
+            [
+                "pass out quick on \(interface) \(family) proto \(carrier.rawValue) to \(address) port = \(port) user = \(uid) no state",
+                "pass in quick on \(interface) \(family) proto \(carrier.rawValue) from \(address) port = \(port) no state"
+            ]
         }
     }
 
@@ -41,8 +44,8 @@ package enum PacketFilterPolicy {
 
     package static func render(_ phase: Phase, uplink: String, uid: uid_t, endpoints: Set<Endpoint>) throws -> String {
         var lines = [
-            "pass out quick on lo0 inet from 127.0.0.0/8 to 127.0.0.0/8 no state",
-            "pass out quick on lo0 inet6 from ::1 to ::1 no state"
+            "pass quick on lo0 inet from 127.0.0.0/8 to 127.0.0.0/8 no state",
+            "pass quick on lo0 inet6 from ::1 to ::1 no state"
         ]
         if case .blocked = phase {
             // Deliberately discard every prior transport and tunnel exception.
@@ -50,13 +53,21 @@ package enum PacketFilterPolicy {
             guard uid != 0, uid != uid_t.max else { throw Failure.invalidUser }
             guard supportsUplink(uplink) else { throw Failure.invalidInterface }
             guard (1...2).contains(endpoints.count) else { throw Failure.invalidEndpoint }
-            lines += endpoints.map { $0.rule(on: uplink, uid: uid) }.sorted()
+            lines += endpoints.flatMap { $0.rules(on: uplink, uid: uid) }.sorted()
+            // Keep the physical link usable without permitting ordinary IP data.
+            lines += [
+                "pass out quick on \(uplink) inet proto udp from any port 68 to any port 67 no state",
+                "pass in quick on \(uplink) inet proto udp from any port 67 to any port 68 no state",
+                "pass out quick on \(uplink) inet6 proto udp from any port 546 to any port 547 no state",
+                "pass in quick on \(uplink) inet6 proto udp from any port 547 to any port 546 no state",
+                "pass quick on \(uplink) inet6 proto ipv6-icmp icmp6-type { 133, 134, 135, 136 } no state"
+            ]
             if case .connected(let tunnel) = phase {
                 guard tunnel != uplink, valid(tunnel, prefix: "utun") else { throw Failure.invalidInterface }
-                lines.append("pass out quick on \(tunnel) all no state")
+                lines.append("pass quick on \(tunnel) all no state")
             }
         }
-        lines.append("block drop out quick all")
+        lines.append("block drop quick all")
         return lines.joined(separator: "\n") + "\n"
     }
 

@@ -6,6 +6,7 @@ final class TorOverVPNSession: Sendable {
     private let tor: TorDirectRuntime
     private let monitor: Task<Void, Never>
     var socket: URL? { get async { await tor.socket } }
+    var control: TorControl? { get async { await tor.control } }
     var isRunning: Bool {
         get async {
             guard await mihomo.isRunning else { return false }

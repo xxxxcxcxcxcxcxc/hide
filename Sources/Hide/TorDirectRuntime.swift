@@ -9,6 +9,7 @@ actor TorDirectRuntime {
         let directory: URL
         let log: URL
         let socket: URL?
+        let control: TorControl?
     }
 
     private var session: Session?
@@ -18,6 +19,7 @@ actor TorDirectRuntime {
     }
 
     var socket: URL? { session?.socket }
+    var control: TorControl? { session?.control }
     var isRunning: Bool { session?.process.isRunning == true }
 
     static func runOfflineCheck(binary: URL, upstream: TorSOCKSUpstream? = nil) async throws {
@@ -133,7 +135,12 @@ actor TorDirectRuntime {
                 else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
             let packetListener = packetPort.map { "SocksPort 127.0.0.1:\($0)\n" } ?? ""
-            try (config + packetListener + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
+            let control = listener ? TorControl(socket: directory.appendingPathComponent("control"),
+                                                cookie: directory.appendingPathComponent("control.cookie")) : nil
+            let controlSettings = control.map {
+                "ControlSocket \($0.socket.path)\nCookieAuthentication 1\nCookieAuthFile \($0.cookie.path)\n"
+            } ?? ""
+            try (config + packetListener + controlSettings + "ControlPort 0\nSafeLogging 1\nLog notice stdout\n")
                 .write(to: torrc, atomically: true, encoding: .utf8)
             let log = directory.appendingPathComponent("tor.log")
             try Data().write(to: log)
@@ -156,7 +163,7 @@ actor TorDirectRuntime {
                 if process.isRunning { process.terminate() }
                 throw TorRuntimeError.managedTransportRequiresSupervisor
             }
-            session = Session(process: process, group: managed ? pid : nil, directory: directory, log: log, socket: socket)
+            session = Session(process: process, group: managed ? pid : nil, directory: directory, log: log, socket: socket, control: control)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error

@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 import Testing
 @testable import Hide
 
@@ -322,4 +323,69 @@ func managedObfs4UsesAuthenticatedSOCKSUpstream() async throws {
         try await runtime.stop()
         throw error
     }
+}
+
+@Test func torControlParsesOnlyBuiltGeneralCircuitsAndNumericRelayEndpoints() throws {
+    let first = String(repeating: "A", count: 40)
+    let second = String(repeating: "B", count: 40)
+    let third = String(repeating: "C", count: 40)
+    let path = "$\(first)~alpha,$\(second)~beta,$\(third)~gamma"
+    let circuits = TorControl.parseCircuits([
+        "10 BUILT \(path) PURPOSE=GENERAL",
+        "11 EXTENDED \(path) PURPOSE=GENERAL",
+        "12 BUILT \(path) PURPOSE=HS_CLIENT_REND",
+        "13 BUILT $invalid,$invalid,$invalid PURPOSE=GENERAL"
+    ])
+    #expect(circuits.map(\.id) == ["10"])
+    #expect(circuits.first?.relays == [first, second, third])
+    let endpoints = TorControl.parseEndpoints([
+        "r relay identity digest 2026-12-19 00:00:00 192.0.2.5 9001 0",
+        "a [2001:db8::5]:443", "a invalid.example:443"
+    ])
+    #expect(Set(endpoints.map(\.address)) == ["192.0.2.5", "2001:db8::5"])
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+func torControlAuthenticatesToLocalNetworkDisabledTor() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    let runtime = TorDirectRuntime()
+    let config = TorClientConfiguration(bridgePolicy: .off, savedBridges: [], bundledBridges: [], transportExecutable: nil)
+    try await runtime.launch(binary: binary, configuration: config, listener: true, networkEnabled: false)
+    do {
+        let maybeControl = await runtime.control
+        let control = try #require(maybeControl)
+        var circuits: [TorControl.Circuit]?
+        for _ in 0..<20 {
+            circuits = try? control.circuits()
+            if circuits != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(try #require(circuits).isEmpty)
+        try control.newCircuit()
+        try await runtime.stop()
+    } catch {
+        try await runtime.stop()
+        throw error
+    }
+}
+
+@Test func directTorGuardAdmitsOnlyObservedAdvertisedEntryRelays() throws {
+    let actual = try PacketFilterPolicy.Endpoint(address: "192.0.2.5", port: 443, carrier: .tcp)
+    let unrelated = try PacketFilterPolicy.Endpoint(address: "192.0.2.6", port: 443, carrier: .tcp)
+    let unobserved = try PacketFilterPolicy.Endpoint(address: "192.0.2.7", port: 443, carrier: .tcp)
+    let data = Data("""
+    {"connections":[
+      {"metadata":{"network":"tcp","destinationIP":"192.0.2.5","destinationPort":"443"},"chains":["Hide-Tor-Carrier"]},
+      {"metadata":{"network":"tcp","destinationIP":"192.0.2.6","destinationPort":443},"chains":["Hide-Tor-Carrier"]},
+      {"metadata":{"network":"udp","destinationIP":"192.0.2.7","destinationPort":"443"},"chains":["Hide-Tor-Carrier"]}]}
+    """.utf8)
+    let observed = MihomoTorUpstreamRuntime.relayEndpoints(from: data)
+    #expect(observed == [actual, unrelated])
+    let circuit = TorControl.Circuit(id: "1", relays: [fingerprint, fingerprint, fingerprint])
+    let selected = try TorProfileCheck.selectGuardEndpoints(circuits: [circuit], actual: observed, limit: 1) { id in
+        #expect(id == fingerprint)
+        return [actual, unobserved]
+    }
+    #expect(selected == [actual])
+    #expect(try TorProfileCheck.selectGuardEndpoints(circuits: [circuit], actual: observed, limit: 1) { _ in [unobserved] }.isEmpty)
 }

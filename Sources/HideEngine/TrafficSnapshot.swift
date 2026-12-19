@@ -49,7 +49,13 @@ package struct TrafficSnapshot: Sendable, Equatable {
 
     /// The generated socket is private to the user and never accepts TCP.
     package static func read(socket: URL) async -> Self? {
-        await Task.detached {
+        guard let data = await connectionData(socket: socket) else { return nil }
+        return try? decode(data)
+    }
+
+    /// A private controller snapshot. Callers must discard unrelated metadata.
+    package static func connectionData(socket: URL) async -> Data? {
+        await Task.detached { () -> Data? in
             var info = stat()
             guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
                   info.st_uid == geteuid() else { return nil }
@@ -68,7 +74,7 @@ package struct TrafficSnapshot: Sendable, Equatable {
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 task.waitUntilExit()
                 guard task.terminationStatus == 0, data.count <= 1_048_576 else { return nil }
-                return try decode(data)
+                return data
             } catch { return nil }
         }.value
     }

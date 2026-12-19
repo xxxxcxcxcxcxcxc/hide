@@ -78,8 +78,8 @@ struct TorProfileCheckView: View {
             }
             if let connection, SystemConnection.enabled {
                 Button("Connect system tunnel…") { confirmingSystem = true }
-                    .disabled(connection.busy || request != nil || !inputs.ready(udp: udp) || (!chained && identity.profile.bridges == .off))
-                Text(chained ? "The system lab uses the Tor entry VPN and the selected UDP VPN if enabled. DNS goes through Tor." : "Direct system Tor uses a numeric vanilla or obfs4 bridge. DNS goes through Tor. Hybrid uses the selected VPN for UDP.")
+                    .disabled(connection.busy || request != nil || !inputs.ready(udp: udp))
+                Text(chained ? "The system lab uses the Tor entry VPN and the selected UDP VPN if enabled. DNS goes through Tor." : "Direct system Tor uses a numeric bridge or observed public entry relays. DNS goes through Tor. Hybrid uses the selected VPN for UDP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !message.isEmpty {
@@ -113,7 +113,7 @@ struct TorProfileCheckView: View {
                 else { connectRequested = true; choosing = true }
             }
         } message: {
-            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies required routes before applying the system guard.")
+            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies required routes before applying the system guard. Existing network connections will be interrupted while firewall state is cleared.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { selection in
             guard case .success(let url) = selection else { return }
@@ -192,7 +192,7 @@ struct TorProfileCheckView: View {
             let check = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: endpoint)
             if chained {
                 _ = try check.configurations()
-            } else {
+            } else if identity.profile.bridges != .off {
                 let plugin = TorDirectRuntime.preferredObfs4()
                 let saved = bridges.contains { $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil) }
                 let automatic = identity.profile.bridges == .automatic && plugin != nil && !TorBridgeDirectory.bundled().isEmpty
