@@ -36,13 +36,49 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
         var merged = replace ? [] : existing
         for node in incoming {
             func matches(_ other: ImportedNode) -> Bool {
-                other.name == node.name && other.kind == node.kind && other.server == node.server &&
-                    other.port == node.port && other.options == node.options
+                guard other.name == node.name, other.kind == node.kind, other.server == node.server,
+                      other.port == node.port else { return false }
+                if node.kind == .vless {
+                    var old = other.options, new = node.options
+                    old["udp"] = nil; new["udp"] = nil
+                    // Older Xray imports omitted the default XUDP encoding.
+                    if old["packet-encoding"] == nil, new["packet-encoding"] == .text("xudp") {
+                        old["packet-encoding"] = .text("xudp")
+                    } else if new["packet-encoding"] == nil, old["packet-encoding"] == .text("xudp") {
+                        new["packet-encoding"] = .text("xudp")
+                    }
+                    return old == new
+                }
+                return other.options == node.options
             }
-            if !merged.contains(where: matches) {
-                // Only an unchanged entry may inherit an existing manual selection.
-                merged.append(replace ? existing.first(where: matches) ?? node : node)
+            if let index = merged.firstIndex(where: matches) {
+                // An older URI import did not advertise UDP. Enable it for the next
+                // network check, while keeping a deliberate local disable intact.
+                if node.kind == .vless {
+                    if merged[index].options["udp"] == nil, node.options["udp"] == .flag(true) {
+                        merged[index].options["udp"] = .flag(true)
+                    }
+                    if merged[index].options["packet-encoding"] == nil, node.options["packet-encoding"] == .text("xudp") {
+                        merged[index].options["packet-encoding"] = .text("xudp")
+                    }
+                }
+                continue
             }
+            var imported = node
+            if replace, let prior = existing.first(where: matches) {
+                imported.id = prior.id
+                if node.kind == .vless {
+                    if prior.options["udp"] == .flag(false) || node.options["udp"] == .flag(false) {
+                        imported.options["udp"] = .flag(false)
+                    } else if node.options["udp"] == nil {
+                        imported.options["udp"] = prior.options["udp"]
+                    }
+                    if node.options["packet-encoding"] == nil {
+                        imported.options["packet-encoding"] = prior.options["packet-encoding"]
+                    }
+                }
+            }
+            merged.append(imported)
         }
         guard merged.count <= 128 else { throw MihomoImportError.tooLarge }
         return merged
@@ -68,9 +104,12 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
 
     var protocolName: String {
         switch kind {
-        case .vless: "VLESS"
-        case .hysteria2: "Hysteria2"
-        case .wireguard: options["amnezia-wg-option"] == nil ? "WireGuard" : "AmneziaWG"
+        case .vless:
+            let transport = (options["network"]?.configValue as? String ?? "tcp").uppercased()
+            let security = options["reality-opts"] == nil ? "TLS" : "Reality"
+            return "VLESS · \(transport) · \(security)"
+        case .hysteria2: return "Hysteria2"
+        case .wireguard: return options["amnezia-wg-option"] == nil ? "WireGuard" : "AmneziaWG"
         }
     }
 
@@ -181,7 +220,7 @@ struct MihomoImport {
 
     private static func vless(_ fields: [String: Node]) throws -> [String: ImportedNode.Value] {
         let supported = common.union(["uuid", "udp", "tls", "servername", "flow", "client-fingerprint",
-                                      "network", "alpn", "reality-opts", "ws-opts", "grpc-opts", "xhttp-opts"])
+                                      "network", "alpn", "packet-encoding", "reality-opts", "ws-opts", "grpc-opts", "xhttp-opts"])
         try checkKeys(fields, allowed: supported)
         guard let uuid = fields["uuid"]?.string, UUID(uuidString: uuid) != nil,
               fields["tls"]?.bool == true else { throw MihomoImportError.unsupportedNode }
@@ -194,11 +233,18 @@ struct MihomoImport {
             guard let enabled = udp.bool else { throw MihomoImportError.unsupportedNode }
             options["udp"] = .flag(enabled)
         }
+        if let encoding = fields["packet-encoding"] {
+            guard let value = encoding.string, ["", "xudp", "packetaddr"].contains(value) else {
+                throw MihomoImportError.unsupportedNode
+            }
+            options["packet-encoding"] = .text(value)
+        }
         if let alpn = fields["alpn"] {
             guard case .sequence(let sequence) = alpn, !sequence.isEmpty else { throw MihomoImportError.unsupportedNode }
             let values = sequence.compactMap(\.string)
             guard values.count == sequence.count, Set(values).count == values.count,
-                  values.allSatisfy({ ["h2", "http/1.1", "h3"].contains($0) }) else {
+                  values.allSatisfy({ ["h2", "http/1.1", "h3"].contains($0) }),
+                  !values.contains("h3") || (network == "xhttp" && values == ["h3"]) else {
                 throw MihomoImportError.unsupportedNode
             }
             options["alpn"] = .list(values)

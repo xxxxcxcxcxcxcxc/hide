@@ -150,7 +150,7 @@ struct ServerChoice: View {
             Text(title).font(.callout.weight(.medium)).fixedSize()
             Spacer(minLength: 0)
             Picker(title, selection: $selection) {
-                Text("Auto · first 3 in order").tag(nil as UUID?)
+                Text("Auto · server order").tag(nil as UUID?)
                 if missing { Text("Unavailable · choose again").tag(selection) }
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     Text("\(index + 1) · \(node.name) · \(node.protocolName)").tag(Optional(node.id))

@@ -33,7 +33,7 @@ private struct MenuControls: View {
             Button("Disconnect") { model.connection.disconnect() }
                 .disabled(model.connection.phase == .stopping)
         }
-        if model.connection.phase == .blocked || model.connection.phase == .failed {
+        if SystemConnection.enabled && !model.connection.busy {
             Button("Unlock Internet") { model.connection.unlock() }
         }
         Picker("Identity", selection: model.identityBinding) {

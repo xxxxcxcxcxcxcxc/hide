@@ -162,7 +162,7 @@ final class SystemConnection {
     }
 
     func connectHeld(identity: Identity, engine: URL, inputs: ProfileCheckInputs) {
-        guard (phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
+        guard (phase == .idle || phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
         switchingIdentity = true
         Task {
             do {
@@ -262,7 +262,7 @@ final class SystemConnection {
                     switch transport {
                     case .tcp:
                         return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                            port: LocalListenerPort.reserve(), endpoint: check.endpoint, route: route, resolver: resolver)
+                            port: LocalListenerPort.reserve(), endpoint: VPNReachability.carrierHealthEndpoint, route: route, resolver: resolver)
                     case .udp:
                         guard let echo else { throw VPNProfileCheck.Failure.noUDP }
                         return try await UDPReachability.verifyPacket(node: node, engine: engine,

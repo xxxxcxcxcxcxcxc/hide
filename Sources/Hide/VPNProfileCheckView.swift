@@ -32,7 +32,7 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Automatic DNS uses Cloudflare unless a custom resolver is saved. Checks leave system routing unchanged.")
+            Text("Use saved TCP and UDP choices. Auto checks saved servers in order until one works. Automatic DNS uses Cloudflare unless a custom resolver is saved. Checks leave system routing unchanged.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
                 .disabled(engine != nil)
@@ -187,7 +187,7 @@ struct ProfileCheckInputs: Equatable {
     var allowBootstrap = false
 
     static var standard: Self {
-        .init(endpoint: "https://www.gstatic.com/generate_204", host: "1.1.1.1", port: "53", mode: .dns, allowBootstrap: true)
+        .init(endpoint: VPNReachability.carrierHealthEndpoint.absoluteString, host: "1.1.1.1", port: "53", mode: .dns, allowBootstrap: true)
     }
 
     var echo: UDPEchoTarget? {

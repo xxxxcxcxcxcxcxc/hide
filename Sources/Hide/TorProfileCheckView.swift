@@ -41,7 +41,7 @@ struct TorProfileCheckView: View {
                 }.fixedSize()
             }
             Text(chained
-                 ? "Tor connects through a saved VPN server. Auto tries up to three servers. There is no direct retry."
+                 ? "Tor connects through a saved VPN server. Auto checks saved VPN carriers before attempting Tor. The selected Tor endpoint is requested through Tor."
                  : "Tor connects over your current network. Your provider may see Tor traffic.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LabeledContent("Bridges", value: identity.profile.bridges.rawValue)

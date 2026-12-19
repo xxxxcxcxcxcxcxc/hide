@@ -30,11 +30,12 @@ with socket.socket() as listener, socket.socket(socket.AF_INET, socket.SOCK_DGRA
         exact(stream, 6)
         client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01" + relay.getsockname()[1].to_bytes(2, "big"))
         packet, peer = relay.recvfrom(512)
+        port = (53 if "--dns-port" in sys.argv else 12345).to_bytes(2, "big")
         if "--ipv6" in sys.argv:
-            expected = b"\x00\x00\x00\x04" + socket.inet_pton(socket.AF_INET6, "2001:db8::1") + b"\x30\x39"
+            expected = b"\x00\x00\x00\x04" + socket.inet_pton(socket.AF_INET6, "2001:db8::1") + port
             assert packet[:22] == expected
         else:
-            assert packet[:10] == b"\x00\x00\x00\x01\xc0\x00\x02\x01\x30\x39"
+            assert packet[:10] == b"\x00\x00\x00\x01\xc0\x00\x02\x01" + port
         response = packet
         if "--dns" in sys.argv:
             offset = 22 if "--ipv6" in sys.argv else 10

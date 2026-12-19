@@ -115,7 +115,7 @@ enum XraySubscription {
             $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) ? nil : $0 }
         var entry: Object = ["name": title ?? "Imported VLESS", "type": "vless",
                              "server": address, "port": port, "uuid": uuid.lowercased(),
-                             "tls": true, "network": network]
+                             "tls": true, "network": network, "udp": true, "packet-encoding": "xudp"]
         if let flow = user["flow"] as? String, !flow.isEmpty { entry["flow"] = flow }
 
         let tls = stream[security == "reality" ? "realitySettings" : "tlsSettings"] as? Object ?? [:]

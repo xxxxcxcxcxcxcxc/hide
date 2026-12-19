@@ -16,6 +16,8 @@ import Testing
     let result = try #require(try XraySubscription.decodeIfPresent(Data("[\(flat),\(duplicate)]".utf8)))
     #expect(result.nodes.count == 1)
     #expect(result.nodes[0].kind == .vless)
+    #expect(result.nodes[0].supportsUDP)
+    #expect(result.nodes[0].options["packet-encoding"] == .text("xudp"))
     #expect(result.nodes[0].name == "Example node")
     #expect(result.nodes[0].options["flow"] == .text("xtls-rprx-vision"))
     #expect(result.nodes[0].options["reality-opts"] == .group([

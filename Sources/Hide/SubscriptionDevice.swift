@@ -13,8 +13,7 @@ struct SubscriptionDevice: Sendable {
         self.identifier = identifier
     }
 
-    @MainActor static func current() throws -> Self {
-        guard let defaults = UserDefaults(suiteName: "org.hideclient.preview") else { throw SubscriptionDownloadError.failed }
+    @MainActor static func current(defaults: UserDefaults = .standard) throws -> Self {
         if let existing = defaults.string(forKey: key) { return try Self(identifier: existing) }
         let identifier = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         defaults.set(identifier, forKey: key)

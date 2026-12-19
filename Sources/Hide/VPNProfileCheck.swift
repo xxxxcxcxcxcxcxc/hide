@@ -60,8 +60,11 @@ struct VPNProfileCheck {
             }
             return true
         }
-        guard let tcp = try await candidates.firstSuccess(for: .tcp, selected: nil, perform: { node in
-            try await check(.tcp, node)
+        var testedTCP = Set<UUID>()
+        var testedUDP = Set<UUID>()
+        guard let tcp = try await candidates.firstSuccess(for: .tcp, selected: nil, limit: candidates.nodes.count, perform: { node in
+            testedTCP.insert(node.id)
+            return try await check(.tcp, node)
         }) else { throw Failure.noTCP }
         var verified = VerifiedVPNTransports(tcp: [tcp.node.id])
         var dns: ProtectedDNS?
@@ -72,8 +75,9 @@ struct VPNProfileCheck {
         } catch { throw Failure.invalidDNS }
         var udpName: String?
         if policy.udp {
-            guard let udp = try await candidates.firstSuccess(for: .udp, selected: nil, perform: { node in
-                try await check(.udp, node)
+            guard let udp = try await candidates.firstSuccess(for: .udp, selected: nil, limit: candidates.nodes.count, perform: { node in
+                testedUDP.insert(node.id)
+                return try await check(.udp, node)
             }) else { throw Failure.noUDP }
             verified.udp.insert(udp.node.id)
             udpName = udp.node.name
@@ -95,8 +99,9 @@ struct VPNProfileCheck {
         if let failoverEndpoint, geoRoutes?.serverID == nil, candidates.preferences.tcp == nil,
            (!policy.udp || (candidates.preferences.udp == nil && defaultUDP == tcp.node.id)) {
             try VPNReachability.validate(failoverEndpoint)
-            let standby = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
-                guard node.id != tcp.node.id, !policy.udp || node.supportsUDP,
+            let remaining = VPNCandidates(nodes: candidates.nodes.filter { !testedTCP.contains($0.id) && (!policy.udp || !testedUDP.contains($0.id)) })
+            let standby = try await remaining.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
+                guard !policy.udp || node.supportsUDP,
                       try await check(.tcp, node) == true else { return nil }
                 if policy.udp { guard try await check(.udp, node) == true else { return nil } }
                 let primary = pinned[tcp.node.server] ?? tcp.node.server

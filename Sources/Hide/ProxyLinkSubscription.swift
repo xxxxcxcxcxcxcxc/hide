@@ -56,7 +56,7 @@ enum ProxyLinkSubscription {
 
     private static func vless(_ uri: URLComponents, host: String) -> [String: Any]? {
         let allowed: Set<String> = ["security", "type", "sni", "fp", "flow", "pbk", "sid", "path", "serviceName",
-                                    "encryption", "headerType", "host", "spx", "insecure", "allowInsecure"]
+                                    "encryption", "headerType", "host", "spx", "packetEncoding", "insecure", "allowInsecure"]
         guard let uuid = uri.user, UUID(uuidString: uuid) != nil, uri.password == nil,
               let port = uri.port, (1...65535).contains(port),
               let values = parameters(uri, allowed: allowed),
@@ -74,7 +74,11 @@ enum ProxyLinkSubscription {
         if network != "grpc" && values["serviceName"]?.isEmpty == false { return nil }
         var item: [String: Any] = ["name": uri.fragment?.isEmpty == false ? uri.fragment! : host,
                                   "type": "vless", "server": host, "port": port, "uuid": uuid,
-                                  "tls": true, "network": network]
+                                  "tls": true, "network": network, "udp": true]
+        if let encoding = values["packetEncoding"] {
+            guard ["xudp", "packetaddr", "", "none"].contains(encoding) else { return nil }
+            item["packet-encoding"] = encoding == "none" ? "" : encoding
+        }
         if let value = values["sni"], !value.isEmpty { item["servername"] = value }
         if let value = values["fp"], !value.isEmpty { item["client-fingerprint"] = value }
         if let value = values["flow"], !value.isEmpty { item["flow"] = value }

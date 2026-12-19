@@ -32,10 +32,9 @@ private func pool() -> VPNCandidates {
         #expect(events == ["HTTPS", "Node 2", "Node 3", "Node 4"])
         #expect(report.udp == "Node 4")
         #expect(report.entry == "Original")
-        await #expect(throws: TorProfileCheck.Failure.noUDP) {
-            try await plan.checkTraffic(entry: "Original", candidates: pool(), running: { true },
-                                        https: { true }, udp: { $0.name == "Node 5" })
-        }
+        let later = try await plan.checkTraffic(entry: "Original", candidates: pool(), running: { true },
+                                                https: { true }, udp: { $0.name == "Node 5" })
+        #expect(later.udp == "Node 5")
         await #expect(throws: TorProfileCheck.Failure.rejected) {
             try await plan.checkTraffic(entry: "Original", candidates: pool(), running: { true },
                                         https: { false }, udp: { _ in Issue.record("Unexpected UDP"); return true })

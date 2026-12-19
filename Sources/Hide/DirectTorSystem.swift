@@ -30,7 +30,7 @@ extension TorProfileCheck {
         if profile.policy.udp {
             guard let echo else { throw Failure.missingEcho }
             try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
-            let result = try await candidates.firstSuccess(for: .udp, selected: nil) { node -> (ImportedNode, TransportRoute)? in
+            let result = try await candidates.firstSuccess(for: .udp, selected: nil, limit: candidates.nodes.count) { node -> (ImportedNode, TransportRoute)? in
                 try await candidates.withServerRoute(node: node, selected: candidates.preferences.udp,
                                                      resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) { pinned, route in
                     guard let route, route.interface.hasPrefix("en"), await starting() else { return nil }

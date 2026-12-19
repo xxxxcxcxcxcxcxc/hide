@@ -346,7 +346,7 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
             let reader = try #require(actual["tun"] as? [String: Any])
             #expect(reader["file-descriptor"] as? Int == 3)
             #expect(reader["route-address"] == nil)
-            #expect(reader["dns-hijack"] == nil)
+            #expect(reader["dns-hijack"] as? [String] == [])
             #expect(reader["auto-route"] as? Bool == false)
             #expect(reader["mtu"] as? Int == mtu.rawValue)
             #expect(reader["stack"] as? String == stack.rawValue.lowercased())

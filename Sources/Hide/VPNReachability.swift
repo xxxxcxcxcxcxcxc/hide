@@ -4,6 +4,7 @@ import Foundation
 
 /// Tests a single candidate against an HTTPS endpoint without installing any system routes.
 enum VPNReachability {
+    static let carrierHealthEndpoint = URL(string: "https://www.gstatic.com/generate_204")!
     static func validate(_ endpoint: URL) throws {
         guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
@@ -28,6 +29,12 @@ enum VPNReachability {
                                            password: runtime.password, resolver: dns, isRunning: { await runtime.isRunning })
             try await runtime.stop()
             return passed
+        } catch SubscriptionDownloadError.failed {
+            try await runtime.stop()
+            return false
+        } catch ServerDNS.Failure.noAnswer {
+            try await runtime.stop()
+            return false
         } catch {
             try await runtime.stop()
             throw error

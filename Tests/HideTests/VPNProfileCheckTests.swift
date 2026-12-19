@@ -140,6 +140,21 @@ func profileChecksCombinedTunAndFilterSyntax() async throws {
     #expect(calls == 2)
 }
 
+@Test func profileAutoChecksBeyondThreeUnavailableServers() async throws {
+    let nodes = (1...5).map(server)
+    var tcpAttempts: [UUID] = []
+    var udpAttempts: [UUID] = []
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: .init(nodes: nodes),
+        resolver: nil, lookup: fixtureRoute) { transport, node, _ in
+        if transport == .tcp { tcpAttempts.append(node.id) } else { udpAttempts.append(node.id) }
+        return node.id == nodes[4].id
+    }
+    #expect(tcpAttempts == nodes.map(\.id))
+    #expect(udpAttempts == nodes.map(\.id))
+    #expect(plan.vpn.verified.tcp == [nodes[4].id])
+    #expect(plan.vpn.verified.udp == [nodes[4].id])
+}
+
 @Test func savedRoutesSelectIndependentCarriersBeyondAutoLimit() async throws {
     let nodes = (1...5).map(server)
     let preferences = VPNPreferences(tcp: nodes[4].id, udp: nodes[3].id)

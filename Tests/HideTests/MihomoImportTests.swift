@@ -220,12 +220,58 @@ proxies:
     }
 }
 
+@Test func xhttpHTTP3RequiresAUDPGuardCarrier() throws {
+    let source = """
+    proxies:
+      - name: QUIC fixture
+        type: vless
+        server: 192.0.2.10
+        port: 443
+        uuid: 8fa00acf-56a2-42d2-8e90-27720be0f052
+        tls: true
+        network: xhttp
+        alpn: [h3]
+        xhttp-opts: {mode: stream-up, path: /}
+    """
+    let node = try #require(MihomoImport.decode(Data(source.utf8)).nodes.first)
+    let config = MihomoVPNConfiguration(policy: .init(tcp: .vpn, udp: false), candidates: .init(nodes: [node]),
+        verified: .init(tcp: [node.id]))
+    #expect(try config.filterEndpoints().first?.carrier == .udp)
+    #expect(throws: MihomoImportError.noSupportedNodes) {
+        try MihomoImport.decode(Data(source.replacingOccurrences(of: "[h3]", with: "[h3, h2]").utf8))
+    }
+}
+
+@Test func vlessSubscriptionRefreshMigratesUnspecifiedUDPButRespectsManualChoice() throws {
+    let old = ImportedNode(name: "Fixture", kind: .vless, server: "192.0.2.14", port: 443, options: [:])
+    var updated = old
+    updated.id = UUID()
+    updated.options["udp"] = .flag(true)
+    updated.options["packet-encoding"] = .text("xudp")
+    for replace in [false, true] {
+        let merged = try ImportedNode.merging([old], with: [updated], replace: replace)
+        #expect(merged.count == 1)
+        #expect(merged.first?.id == old.id)
+        #expect(merged.first?.supportsUDP == true)
+        #expect(merged.first?.options["packet-encoding"] == .text("xudp"))
+        var disabled = old
+        disabled.options["udp"] = .flag(false)
+        let kept = try ImportedNode.merging([disabled], with: [updated], replace: replace)
+        #expect(kept.count == 1)
+        #expect(kept.first?.id == old.id)
+        #expect(kept.first?.supportsUDP == false)
+        let changed = try ImportedNode.merging([updated], with: [disabled], replace: replace)
+        #expect(changed.first?.supportsUDP == !replace)
+    }
+}
+
 @Test func importsPlainAndBase64VLESSSubscriptions() throws {
     let line = "vless://8fa00acf-56a2-42d2-8e90-27720be0f052@relay.example:443?security=tls&type=ws&sni=relay.example&path=%2Fws#Example"
     for input in [line, Data(line.utf8).base64EncodedString()] {
         let result = try SubscriptionDownload.decode(Data(input.utf8))
         #expect(result.nodes.count == 1)
         #expect(result.nodes[0].kind == .vless)
+        #expect(result.nodes[0].supportsUDP)
         #expect(result.nodes[0].options["ws-opts"] == .group(["path": .text("/ws")]))
     }
     let invalid = line.replacingOccurrences(of: "#Example", with: "&allowInsecure=1#Example")

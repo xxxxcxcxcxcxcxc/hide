@@ -70,7 +70,7 @@ struct TorProfileCheck {
         try Task.checkCancellation()
         guard await running() else { throw Failure.torStopped }
         guard profile.policy.udp else { return Report(entry: entry, udp: nil) }
-        let winner = try await candidates.firstSuccess(for: .udp, selected: nil) { node -> Bool? in
+        let winner = try await candidates.firstSuccess(for: .udp, selected: nil, limit: candidates.nodes.count) { node -> Bool? in
             guard await running() else { throw Failure.torStopped }
             return try await udp(node) == true ? true : nil
         }
@@ -124,9 +124,15 @@ struct TorProfileCheck {
 
         if profile.policy.tcp == .chained {
             guard let engine, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
-            let winner = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Report? in
+            let winner = try await candidates.firstSuccess(for: .tcp, selected: nil, limit: candidates.nodes.count) { node -> Report? in
                 try await candidates.withServerRoute(node: node, selected: candidates.preferences.tcp, resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) {
                     server, route -> Report? in
+                    if networkEnabled {
+                        await progress("Checking VPN carrier · " + server.name)
+                        guard try await VPNReachability.verifyTCP(node: server, engine: engine,
+                            port: LocalListenerPort.reserve(), endpoint: VPNReachability.carrierHealthEndpoint,
+                            route: route, resolver: resolver) else { return nil }
+                    }
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()
                         await progress("VPN · " + server.name + attempt(i, total: configs.count))

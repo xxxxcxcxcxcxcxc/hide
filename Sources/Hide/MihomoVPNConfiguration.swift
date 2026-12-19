@@ -52,12 +52,7 @@ struct MihomoVPNConfiguration {
         let standby = try fallbackSelection(tcp: tcp, udp: udp)
         let endpoints = try Set<PacketFilterPolicy.Endpoint>([tcp, udp, split, standby].compactMap { selection in
             guard case .server(let node) = selection else { return nil }
-            // The outer protocol is independent of the traffic inside the VPN.
-            let carrier: PacketFilterPolicy.Carrier = switch node.kind {
-            case .vless: .tcp
-            case .hysteria2, .wireguard: .udp
-            }
-            return try PacketFilterPolicy.Endpoint(address: node.server, port: node.port, carrier: carrier)
+            return try PacketFilterPolicy.Endpoint(address: node.server, port: node.port, carrier: node.outerCarrier())
         })
         guard endpoints.count <= 2 else { throw GeoRoutes.Failure.tooManyCarriers }
         return endpoints
@@ -141,4 +136,19 @@ struct MihomoVPNConfiguration {
 enum MihomoVPNConfigurationError: Error, Equatable {
     case requiresTorRuntime
     case invalidInterface
+}
+
+
+extension ImportedNode {
+    /// The carrier is independent of traffic inside the tunnel. HTTP/3 XHTTP uses QUIC.
+    func outerCarrier() throws -> PacketFilterPolicy.Carrier {
+        guard kind == .vless else { return .udp }
+        if case .list(let alpn) = options["alpn"], alpn.contains("h3") {
+            guard options["network"] == .text("xhttp"), alpn == ["h3"] else {
+                throw MihomoPreflightError.configurationRejected
+            }
+            return .udp
+        }
+        return .tcp
+    }
 }

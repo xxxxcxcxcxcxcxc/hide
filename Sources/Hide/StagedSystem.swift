@@ -94,7 +94,7 @@ struct StagedSystemSelection: Sendable {
         var result = Set<PacketFilterPolicy.Endpoint>()
         for node in candidates.nodes {
             guard TransportRoute.isNumeric(node.server) else { throw Failure.unresolved }
-            result.insert(try .init(address: node.server, port: node.port, carrier: node.kind == .vless ? .tcp : .udp))
+            result.insert(try .init(address: node.server, port: node.port, carrier: node.outerCarrier()))
         }
         if let bridge { result.insert(try bridge.directEndpoint()) }
         guard (1...2).contains(result.count) else { throw Failure.tooManyCarriers }
@@ -165,7 +165,8 @@ extension StagedSystemSelection {
                                 switch transport {
                                 case .tcp:
                                     return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                                        port: LocalListenerPort.reserve(), endpoint: endpoint, route: observed, resolver: resolver)
+                                        port: LocalListenerPort.reserve(), endpoint: policy.tcp == .chained ? VPNReachability.carrierHealthEndpoint : endpoint,
+                                        route: observed, resolver: resolver)
                                 case .udp:
                                     guard let echo = inputs.echo else { throw VPNProfileCheck.Failure.noUDP }
                                     return try await UDPReachability.verifyPacket(node: node, engine: engine, target: echo,

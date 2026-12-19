@@ -105,19 +105,19 @@ extension ImportedNode {
 extension VPNCandidates {
     /// Operation overrides take precedence over the identity preference.
     /// Only Auto may try another provider.
-    func attempts(for transport: Transport, selected: UUID?) -> [ImportedNode] {
+    func attempts(for transport: Transport, selected: UUID?, limit: Int = 3) -> [ImportedNode] {
         let eligible = eligible(for: transport)
         if let selected = selected ?? preferences[transport] { return Array(eligible.filter { $0.id == selected }.prefix(1)) }
-        return Array(eligible.prefix(3))
+        return Array(eligible.prefix(max(0, limit)))
     }
 
     func firstSuccess<Value: Sendable>(
-        for transport: Transport, selected: UUID?,
+        for transport: Transport, selected: UUID?, limit: Int = 3,
         isolation: isolated (any Actor)? = #isolation,
         perform: (ImportedNode) async throws -> Value?
     ) async throws -> (node: ImportedNode, value: Value)? {
         try Task.checkCancellation()
-        for node in attempts(for: transport, selected: selected) {
+        for node in attempts(for: transport, selected: selected, limit: limit) {
             do {
                 let value = try await perform(node)
                 try Task.checkCancellation()

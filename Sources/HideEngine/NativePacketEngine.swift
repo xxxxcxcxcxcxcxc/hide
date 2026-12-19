@@ -49,7 +49,8 @@ package final class NativePacketEngine {
         if let dns = config["dns"] as? [String: Any], dns["enable"] as? Bool == true {
             tun["dns-hijack"] = ["any:53", "tcp://any:53"]
         } else {
-            tun.removeValue(forKey: "dns-hijack")
+            // Mihomo defaults to hijacking UDP/53 when the field is omitted.
+            tun["dns-hijack"] = [String]()
         }
         tun["recvmsgx"] = false
         tun["sendmsgx"] = false

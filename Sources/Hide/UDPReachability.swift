@@ -255,10 +255,13 @@ extension UDPReachability {
                 var response = [UInt8](repeating: 0, count: 2048)
                 let count = recv(pair[0], &response, response.count, 0)
                 if count > 0 {
-                    received = packet.matches(Array(response.prefix(count)))
-                    break
+                    if packet.matches(Array(response.prefix(count))) {
+                        received = true
+                        break
+                    }
+                } else {
+                    guard count == -1, errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
                 }
-                guard count == -1, errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
                 if let retry = retries.first, ContinuousClock.now >= retry {
                     try Task.checkCancellation()
                     try packet.send(to: pair[0])
@@ -292,7 +295,7 @@ private struct EchoPacket {
                             UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,length,0,0]
         udp += payload
         if target.isIPv6 {
-            let local: [UInt8] = [0xfd,0x7d,0x25,0xca,0x35,0x10,0,0x90,0,0,0,0,0,0,0,2]
+            let local: [UInt8] = [0xfd,0x7d,0x25,0xca,0x35,0x10,0,0x90,0,0,0,0,0,0,0,1]
             let addresses = local + target.address
             let pseudo: [UInt8] = addresses + [0,0,0,length,0,0,0,17]
             let sum = Self.checksum(pseudo + udp)
@@ -301,8 +304,11 @@ private struct EchoPacket {
             bytes += addresses
             frame = bytes + udp
         } else {
-            var header: [UInt8] = [0x45,0,0,length+20, 0,0,0,0, 64,17,0,0, 198,18,0,2]
+            var header: [UInt8] = [0x45,0,0,length+20, 0,0,0,0, 64,17,0,0, 198,18,25,1]
             header += target.address
+            let pseudo = Array(header[12..<20]) + [0,17,0,length]
+            let sum = Self.checksum(pseudo + udp)
+            udp.replaceSubrange(6..<8, with: sum == [0,0] ? [255,255] : sum)
             header.replaceSubrange(10..<12, with: Self.checksum(header))
             frame = [0,0,0,UInt8(AF_INET)] + header + udp
         }

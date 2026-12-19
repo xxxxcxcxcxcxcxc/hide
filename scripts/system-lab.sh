@@ -15,6 +15,21 @@ check_owner() {
         exit 1
     }
 }
+update_helper() {
+    local worker="$1" staged
+    staged="$(/usr/bin/sudo -n /usr/bin/mktemp "$directory/HideTUNWorker.update.XXXXXX")"
+    trap '/usr/bin/sudo -n /bin/rm -f "$staged" 2>/dev/null || true' EXIT
+    /usr/bin/sudo -n /usr/bin/install -o root -g wheel -m 755 "$worker" "$staged"
+    check_owner "$staged"
+    /usr/bin/cmp -s "$worker" "$staged"
+    # The same-directory rename preserves a running helper's inode and directory lock.
+    # Existing PF rules and DNS recovery state belong to that session.
+    /usr/bin/sudo -n /bin/mv -f "$staged" "$helper"
+    trap - EXIT
+    check_owner "$helper"
+    /usr/bin/cmp -s "$worker" "$helper"
+    print 'Updated the installed system helper.'
+}
 case "$1" in
     --recover)
         # Leave the helper installed for recovery even after a crash.
@@ -29,7 +44,13 @@ case "$1" in
         bundle="$PWD/.build/packaged/Hide Preview.app"
         worker="$bundle/Contents/Helpers/HideTUNWorker"
         /usr/bin/codesign --verify --deep --strict "$bundle"
-        "$worker" --check-system-host
+        if [[ "$1" == --resume ]]; then
+            if ! "$worker" --check-system-host; then
+                print 'The preview can open for imports and connection checks. System activation requires a compatible default route.'
+            fi
+        else
+            "$worker" --check-system-host
+        fi
         print 'Experimental VPN session. Quit other copies of Hide first.'
         print 'To release a stranded block after the tunnel stops, run ./scripts/system-lab.sh --recover.'
         check_owner /Library/PrivilegedHelperTools
@@ -42,7 +63,7 @@ case "$1" in
         else
             ./scripts/check-tun-worker.sh --scoped-system
         fi
-        "$worker" --check-system-host
+        if [[ "$1" != --resume ]]; then "$worker" --check-system-host; fi
         /usr/bin/sudo -v
         if [[ ! -e "$directory" && ! -L "$directory" ]]; then
             /usr/bin/sudo -n /bin/mkdir -m 755 "$directory"
@@ -51,10 +72,17 @@ case "$1" in
         check_owner "$directory"
         check_owner "$helper"
         if ! /usr/bin/cmp -s "$worker" "$helper"; then
-            print -u2 'Installed helper differs. Stop the old session and recover its anchor before replacing it.'
-            exit 1
+            update_helper "$worker"
         fi
-        exec "$bundle/Contents/MacOS/Hide" --system-lab
+        print 'Administrator authorization remains active in this terminal while Hide is running.'
+        (
+            while /bin/sleep 45; do
+                /usr/bin/sudo -n -v </dev/null >/dev/null 2>&1 || break
+            done
+        ) &
+        refresh_pid=$!
+        trap 'kill "$refresh_pid" 2>/dev/null || true' EXIT
+        "$bundle/Contents/MacOS/Hide" --system-lab
         ;;
     *) print -u2 'Expected --launch, --launch-prepared, --retry, --resume or --recover.'; exit 2 ;;
 esac
