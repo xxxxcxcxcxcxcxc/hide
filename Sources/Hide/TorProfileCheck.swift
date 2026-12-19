@@ -15,11 +15,11 @@ struct TorProfileCheck {
     var directory: [TorBridge] = []
 
     private var plugin: URL? {
-        profile.policy.tcp == .tor ? TorDirectRuntime.homebrewObfs4() : nil
+        TorDirectRuntime.preferredObfs4()
     }
 
     mutating func addPublicBridges(fetch: () async throws -> [TorBridge] = TorBridgeDirectory.fetch) async throws {
-        guard profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
+        guard profile.policy.tcp == .tor, profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
         let saved = bridges.filter { $0.transport == .vanilla || $0.transport == .obfs4 }
         guard saved.count < TorBridgeCandidates.maximumAttempts else { return }
         try Task.checkCancellation()
@@ -49,7 +49,7 @@ struct TorProfileCheck {
             }
             return [config(.manual, bridges)]
         case .automatic:
-            let catalog = executable == nil ? [] : directory.filter { $0.transport == .obfs4 }
+            let catalog = executable == nil ? [] : (TorBridgeDirectory.bundled() + directory).shuffled().filter { $0.transport == .obfs4 }
             let eligible = bridges.filter(supported)
             if eligible.isEmpty && catalog.isEmpty && !bridges.isEmpty {
                 throw TorConfigurationError.transportUnavailable

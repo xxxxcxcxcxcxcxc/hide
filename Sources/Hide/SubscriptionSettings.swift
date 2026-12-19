@@ -1,3 +1,4 @@
+import HideEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -16,6 +17,9 @@ struct SubscriptionSettings: View {
     @State private var downloaded: MihomoImport?
     @State private var downloadedVia = ""
     @State private var replacing = false
+    @State private var importing = false
+    @State private var initialRequest: UUID?
+    private var busy: Bool { engine != nil || initialRequest != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -25,7 +29,7 @@ struct SubscriptionSettings: View {
                 Spacer()
                 Text(saved ? "Saved" : "Not configured").foregroundStyle(.secondary)
             }
-            Text("Refresh through a saved VPN server, then review before saving. The server connection uses the current network.")
+            Text("Import a subscription using the current network, or refresh it through a saved VPN. Review the supported servers before saving.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 SecureField("HTTPS subscription URL", text: $address)
@@ -43,20 +47,19 @@ struct SubscriptionSettings: View {
                     }
                     if saved { Button("Remove subscription…") { removing = true } }
                 }
-                .disabled(engine != nil || downloaded != nil)
+                .disabled(busy || downloaded != nil)
             }
             if saved && !editing {
                 Divider()
-                if servers.isEmpty {
-                    Text("Import a VPN server to refresh this subscription.").foregroundStyle(.secondary)
-                } else {
+                if !servers.isEmpty {
                     ServerChoice(title: "Refresh through", nodes: servers, selection: $selectedServer)
-                        .disabled(engine != nil || downloaded != nil)
+                        .disabled(busy || downloaded != nil)
                     if selectedServer == nil {
                         Text("Try up to three saved VPN servers in order if a connection fails. No direct retry.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    if let downloaded {
+                }
+                if let downloaded {
                         Text("Downloaded through \(downloadedVia)").lineLimit(1)
                         Text("\(downloaded.nodes.count) supported servers · \(downloaded.rejected) skipped")
                             .font(.headline)
@@ -68,15 +71,20 @@ struct SubscriptionSettings: View {
                             Button("Replace servers…") { replacing = true }
                             Button("Discard") { self.downloaded = nil }
                         }
-                    } else if engine != nil {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text("Downloading…").foregroundStyle(.secondary)
-                            Button("Cancel") { engine = nil }
+                } else if busy {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Downloading…").foregroundStyle(.secondary)
+                        Button("Cancel") { engine = nil; initialRequest = nil }
+                    }
+                } else {
+                    HStack {
+                        if !servers.isEmpty {
+                            Button("Refresh subscription…") {
+                                if let bundled = PinnedMihomo.bundled { engine = bundled } else { choosingEngine = true }
+                            }.disabled(selectedServer != nil && !servers.contains { $0.id == selectedServer })
                         }
-                    } else {
-                        Button("Refresh subscription…") { choosingEngine = true }
-                            .disabled(selectedServer != nil && !servers.contains { $0.id == selectedServer })
+                        Button("Import using current network…") { importing = true }
                     }
                 }
             }
@@ -136,6 +144,27 @@ struct SubscriptionSettings: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "Subscription download or validation failed. Saved servers were kept."
+            }
+        }
+        .confirmationDialog("Import subscription over your current network?", isPresented: $importing) {
+            Button("Import") { initialRequest = UUID() }
+        } message: {
+            Text("The subscription provider will see the current connection’s IP address. This action does not change system routing.")
+        }
+        .task(id: initialRequest) {
+            guard let token = initialRequest else { return }
+            defer { if initialRequest == token { initialRequest = nil } }
+            do {
+                guard let subscription = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id)
+                else { throw SubscriptionDownloadError.invalidURL }
+                let result = try await SubscriptionDownload.initialImport(address: subscription)
+                try Task.checkCancellation()
+                downloaded = result
+                downloadedVia = "Current network"
+                error = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "Subscription import or validation failed. Saved servers were kept."
             }
         }
         .confirmationDialog("Replace saved servers for this identity?", isPresented: $replacing) {

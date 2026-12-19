@@ -22,7 +22,7 @@ struct TorClientConfiguration {
         case .automatic:
             bridges = try TorBridgeCandidates(
                 saved: savedBridges, bundled: bundledBridges,
-                managedTransportsAvailable: upstream == nil && usableTransportExecutable != nil
+                managedTransportsAvailable: usableTransportExecutable != nil
             ).bridges
         }
 
@@ -46,7 +46,7 @@ struct TorClientConfiguration {
 
         let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {
-            guard upstream == nil else { throw TorConfigurationError.upstreamRequiresNativeTor }
+            guard upstream == nil || transports == [.obfs4] else { throw TorConfigurationError.upstreamRequiresNativeTor }
             guard let executable = usableTransportExecutable else {
                 throw TorConfigurationError.transportUnavailable
             }

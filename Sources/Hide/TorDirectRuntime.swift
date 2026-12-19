@@ -114,13 +114,22 @@ actor TorDirectRuntime {
         do {
             let torrc = directory.appendingPathComponent("torrc")
             let socket = listener ? directory.appendingPathComponent("socks") : nil
-            let config = try configuration.render(dataDirectory: directory.appendingPathComponent("data"),
+            var runtimeConfig = configuration
+            var pluginPath: URL?
+            if let plugin = configuration.transportExecutable {
+                guard plugin == Self.preferredObfs4() else { throw TorRuntimeError.managedTransportRequiresSupervisor }
+                let link = directory.appendingPathComponent("transport")
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: plugin)
+                pluginPath = link
+                runtimeConfig = .init(bridgePolicy: configuration.bridgePolicy, savedBridges: configuration.savedBridges,
+                                      bundledBridges: configuration.bundledBridges, transportExecutable: link)
+            }
+            let config = try runtimeConfig.render(dataDirectory: directory.appendingPathComponent("data"),
                                                   socksPort: 0, upstream: upstream, socket: socket)
             let managed = config.split(separator: "\n").contains { $0.hasPrefix("ClientTransportPlugin ") }
             if managed {
-                guard upstream == nil, let plugin = Self.homebrewObfs4(),
-                      configuration.transportExecutable == plugin,
-                      config.split(separator: "\n").contains(Substring("ClientTransportPlugin obfs4 exec " + plugin.path))
+                guard let pluginPath,
+                      config.split(separator: "\n").contains(Substring("ClientTransportPlugin obfs4 exec " + pluginPath.path))
                 else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
             let packetListener = packetPort.map { "SocksPort 127.0.0.1:\($0)\n" } ?? ""
@@ -236,8 +245,19 @@ enum TorRuntimeError: Error, Equatable {
 }
 
 extension TorDirectRuntime {
-    static func homebrewTor() -> URL? { homebrew("tor") }
-    static func homebrewObfs4() -> URL? { homebrew("obfs4proxy") }
+    static func preferredTor() -> URL? {
+        bundled("tor/tor") ?? homebrew("tor")
+    }
+
+    static func preferredObfs4() -> URL? {
+        bundled("tor/pluggable_transports/lyrebird") ?? homebrew("obfs4proxy")
+    }
+
+    private static func bundled(_ relativePath: String) -> URL? {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent("Engines/Tor") else { return nil }
+        let path = root.appendingPathComponent(relativePath)
+        return FileManager.default.isExecutableFile(atPath: path.path) ? path : nil
+    }
 
     private static func homebrew(_ name: String) -> URL? {
         for prefix in ["/opt/homebrew", "/usr/local"] {

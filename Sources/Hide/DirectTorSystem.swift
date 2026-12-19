@@ -2,8 +2,8 @@ import Foundation
 import HideEngine
 
 extension TorProfileCheck {
-    /// Direct Tor can keep the guard limited to a fixed vanilla bridge. Bridge-free
-    /// Tor and managed transports need a separate carrier ownership mechanism.
+    /// Direct Tor keeps the guard limited to one numeric vanilla or obfs4 bridge.
+    /// Bridge-free Tor needs a separate carrier ownership mechanism.
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
                          echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool,
                          starting: @escaping @MainActor @Sendable () -> Bool,
@@ -13,8 +13,11 @@ extension TorProfileCheck {
             throw TorConfigurationError.transportUnavailable
         }
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
-        let entries = try TorBridgeCandidates(saved: bridges.filter { $0.transport == .vanilla },
-                                               bundled: [], managedTransportsAvailable: false).bridges
+        let plugin = TorDirectRuntime.preferredObfs4()
+        let bundled = profile.bridges == .automatic && plugin != nil ? TorBridgeDirectory.bundled().shuffled() : []
+        let entries = try TorBridgeCandidates(saved: bridges.filter {
+            $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil)
+        }, bundled: bundled, managedTransportsAvailable: plugin != nil).bridges
         var udpNode: ImportedNode?
         var udpRoute: TransportRoute?
         if profile.policy.udp {
@@ -48,7 +51,7 @@ extension TorProfileCheck {
                 dns: dns, tcp: "Tor", udp: udpNode?.name, resolvedCount: 0, observed: observed)
             let carrier = try MihomoTorUpstreamRuntime(bridge: endpoint, port: LocalListenerPort.reserve(), route: route)
             let config = TorClientConfiguration(bridgePolicy: .manual, savedBridges: [bridge],
-                                                bundledBridges: [], transportExecutable: nil)
+                                                bundledBridges: [], transportExecutable: bridge.transport == .obfs4 ? plugin : nil)
             let port = try LocalListenerPort.reserve()
             let session: TorOverVPNSession
             do {

@@ -3,6 +3,40 @@ import Darwin
 import Foundation
 
 enum SubscriptionDownload {
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// An explicit initial import is possible before any VPN node exists.
+    /// Never call this as a fallback from a failed protected refresh.
+    static func initialImport(address: String) async throws -> MihomoImport {
+        let url = try validatedURL(address)
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        settings.httpCookieStorage = nil
+        settings.urlCredentialStorage = nil
+        settings.urlCache = nil
+        settings.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: settings, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: URLRequest(url: url))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.expectedContentLength <= MihomoImport.maxBytes else {
+            throw SubscriptionDownloadError.upstreamUnavailable
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+            data.append(byte)
+        }
+        return try decode(data)
+    }
+
     static func fetch(address: String, node: ImportedNode, engine: URL,
                       route: TransportRoute?, resolver: CustomDNS?) async throws -> MihomoImport {
         let url = try validatedURL(address)

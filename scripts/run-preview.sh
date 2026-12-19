@@ -3,6 +3,8 @@ set -euo pipefail
 
 cd "${0:A:h:h}"
 swift build
+./scripts/prepare-mihomo.sh
+./scripts/prepare-tor.sh
 products="$(swift build --show-bin-path)"
 if [[ ${1:-} == --package-only ]]; then
     bundle="$PWD/.build/packaged/Hide Preview.app"
@@ -15,6 +17,33 @@ else
     done
 fi
 mkdir -p "$bundle/Contents/"{MacOS,Resources,Helpers}
+mkdir -p "$bundle/Contents/Resources/Engines"
+# Preserve the exact upstream bytes. The runtime stages an executable copy
+# after checking its SHA-256 digest.
+install -m 644 .build/mihomo-check/mihomo "$bundle/Contents/Resources/Engines/mihomo"
+install -m 644 .build/mihomo-check/LICENSE "$bundle/Contents/Resources/Engines/Mihomo-LICENSE.txt"
+cat > "$bundle/Contents/Resources/Engines/Mihomo-SOURCE.txt" <<'NOTICE'
+Mihomo v1.19.35, unmodified upstream Apple Silicon binary
+License: GNU GPL version 3 (included alongside this file).
+Release: https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35
+Corresponding source: https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz
+NOTICE
+tor_bundle="$bundle/Contents/Resources/Engines/Tor"
+# The archive is pinned before extracting. Upstream linker signatures are not
+# valid after packaging, so sign the local preview copies.
+mkdir -p "$tor_bundle"
+tar -xzf .build/tor-expert-check/tor.tar.gz -C "$tor_bundle"
+for executable in "$tor_bundle"/tor/{tor,libevent-2.1.7.dylib,pluggable_transports/lyrebird,pluggable_transports/conjure-client}; do
+    /usr/bin/codesign --force --sign - "$executable"
+done
+cat > "$tor_bundle/SOURCE.txt" <<'TORNOTICE'
+Tor Expert Bundle 16.0.4, Tor 0.4.9.18
+Release and signatures: https://dist.torproject.org/torbrowser/16.0.4/
+Tor Browser build sources: https://gitlab.torproject.org/tpo/applications/tor-browser-build
+Tor source: https://dist.torproject.org/tor-0.4.9.18.tar.gz
+Component license notices are included in docs/.
+The local preview re-signs Mach-O files without modifying source code.
+TORNOTICE
 cp "$products/HideTUNWorker" "$bundle/Contents/Helpers/HideTUNWorker"
 codesign --force --sign - "$bundle/Contents/Helpers/HideTUNWorker"
 

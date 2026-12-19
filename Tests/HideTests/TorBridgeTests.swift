@@ -256,7 +256,7 @@ private func fixtureObfs4() -> String {
     }
 }
 
-@Test(.enabled(if: TorDirectRuntime.homebrewObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+@Test(.enabled(if: TorDirectRuntime.preferredObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
 func publicBridgeSelectionSupervisesOfflineTor() async throws {
     let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
     var profile = ConnectionProfile()
@@ -282,4 +282,44 @@ func publicBridgeSelectionSupervisesOfflineTor() async throws {
 func publicBridgeCatalogFromTorProject() async throws {
     let list = try await TorBridgeDirectory.fetch()
     #expect(!list.isEmpty)
+}
+
+@Test(.enabled(if: TorDirectRuntime.preferredObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+func managedObfs4UsesAuthenticatedSOCKSUpstream() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    let plugin = try #require(TorDirectRuntime.preferredObfs4())
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/tor_managed_proxy_witness.py")
+    let witness = Process()
+    let output = Pipe()
+    witness.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    witness.arguments = ["-B", script.path]
+    witness.standardOutput = output
+    try witness.run()
+    defer { if witness.isRunning { witness.terminate(); witness.waitUntilExit() } }
+    var line = Data()
+    while let byte = try output.fileHandleForReading.read(upToCount: 1), !byte.isEmpty, byte != Data([10]) {
+        line.append(byte)
+    }
+    let port = try #require(UInt16(String(decoding: line, as: UTF8.self)))
+    let bridge = try #require(TorBridge.parseList(fixtureObfs4()).first)
+    let config = TorClientConfiguration(bridgePolicy: .manual, savedBridges: [bridge],
+                                        bundledBridges: [], transportExecutable: plugin)
+    let runtime = TorDirectRuntime()
+    let upstream = try TorSOCKSUpstream(port: port, username: "fixture_user", password: "fixture_password")
+    try await runtime.launchThroughVPN(binary: binary, configuration: config, upstream: upstream, listener: true)
+    do {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(17))
+        while witness.isRunning && ContinuousClock.now < deadline {
+            #expect(await runtime.isRunning)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try #require(!witness.isRunning)
+        #expect(witness.terminationStatus == 0)
+        try await runtime.stop()
+        #expect(await !runtime.isRunning)
+    } catch {
+        try await runtime.stop()
+        throw error
+    }
 }

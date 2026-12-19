@@ -65,7 +65,10 @@ struct NativeTUNPreflightView: View {
                     result = .idle
                 }
             } else {
-                Button("Choose Mihomo binary…") { choosingBinary = true }
+                Button(PinnedMihomo.bundled == nil ? "Choose Mihomo binary…" : "Check packet engine") {
+                    if let bundled = PinnedMihomo.bundled { binary = bundled; result = .running }
+                    else { choosingBinary = true }
+                }
             }
         }
         .onChange(of: selected) { result = .idle }

@@ -14,6 +14,12 @@ enum TorBridgeDirectory {
         }
     }
 
+    static func bundled() -> [TorBridge] {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("Engines/Tor/tor/pluggable_transports/pt_config.json"),
+              let data = try? Data(contentsOf: url), let result = try? decode(data) else { return [] }
+        return result
+    }
+
     static func fetch() async throws -> [TorBridge] {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false

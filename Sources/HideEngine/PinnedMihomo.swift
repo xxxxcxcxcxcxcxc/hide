@@ -6,6 +6,10 @@ package enum PinnedMihomo {
     private static let engineDigest = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05"
     private static let maximumEngineBytes = 96 * 1024 * 1024
 
+    package static var bundled: URL? {
+        Bundle.main.url(forResource: "mihomo", withExtension: nil, subdirectory: "Engines")
+    }
+
     package static func stage(binary: URL, in directory: URL) throws -> URL {
         guard binary.isFileURL else { throw MihomoPreflightError.unverifiedBinary }
         let descriptor = open(binary.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)

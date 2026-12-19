@@ -10,13 +10,15 @@ struct TorBridge: Codable, Equatable {
     let line: String
 
     func directEndpoint() throws -> PacketFilterPolicy.Endpoint {
-        guard transport == .vanilla, try Self.parseList(line) == [self],
-              let endpoint = line.split(separator: " ").first,
-              let split = endpoint.lastIndex(of: ":"),
-              let port = Int(endpoint[endpoint.index(after: split)...]) else {
+        let words = line.split(separator: " ")
+        let index = transport == .vanilla ? 0 : 1
+        guard transport == .vanilla || transport == .obfs4,
+              try Self.parseList(line) == [self], words.indices.contains(index),
+              let split = words[index].lastIndex(of: ":"),
+              let port = Int(words[index][words[index].index(after: split)...]) else {
             throw TorConfigurationError.transportUnavailable
         }
-        let host = String(endpoint[..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let host = String(words[index][..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         return try .init(address: host, port: port, carrier: .tcp)
     }
 

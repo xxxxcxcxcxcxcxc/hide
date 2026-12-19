@@ -21,7 +21,7 @@ struct TorOfflineCheckView: View {
         var message: String {
             switch self {
             case .ready, .running: "Starts and stops a local Tor instance with networking disabled."
-            case .unavailable: "Could not find Tor in a standard Homebrew installation."
+            case .unavailable: "Bundled Tor is unavailable. A standard Homebrew installation also works."
             case .passed: "Tor reported that networking was disabled and the process shut down."
             case .failed: "Tor startup or cleanup could not be verified."
             }
@@ -67,7 +67,7 @@ struct TorOfflineCheckView: View {
 
     private func check() async {
         defer { request = nil }
-        guard let binary = TorDirectRuntime.homebrewTor() else {
+        guard let binary = TorDirectRuntime.preferredTor() else {
             status = .unavailable
             return
         }

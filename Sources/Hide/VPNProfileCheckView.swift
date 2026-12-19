@@ -79,7 +79,9 @@ struct VPNProfileCheckView: View {
                 } else {
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("Choose Mihomo and check…") { choosing = true }
+                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check connection") {
+                        if let bundled = PinnedMihomo.bundled { engine = bundled } else { choosing = true }
+                    }
                         .buttonStyle(.borderedProminent)
                         .disabled(!inputs.ready(udp: identity.profile.policy.udp))
                 }

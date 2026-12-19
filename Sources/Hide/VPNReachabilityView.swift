@@ -1,4 +1,5 @@
 import Darwin
+import HideEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -61,7 +62,9 @@ struct VPNReachabilityView: View {
                     } else {
                         TextField("HTTPS endpoint returning 204", text: $endpoint)
                     }
-                    Button("Choose Mihomo and check…") { choosing = true }
+                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check route") {
+                        if let bundled = PinnedMihomo.bundled { status = "Checking"; request = bundled } else { choosing = true }
+                    }
                         .disabled(attempts.isEmpty || (udp ? target == nil : endpoint.isEmpty))
                 }
                 .disabled(request != nil)
