@@ -20,6 +20,12 @@ If the local suite passed and the scoped administrator check stopped, resume wit
 ./scripts/system-lab.sh --retry
 ```
 
+On December 19, 2026, the scoped system check completed on the Apple Silicon test Mac. Both address families and transports reached the local relay, PF counted blocked packets, unknown and unlisted process probes were rejected, and route and DNS snapshots returned to their initial values. The matching helper was installed and the packaged application launched. The following full-system cases still require a real profile connection. If the app was closed or its terminal administrator session expired, quit other Hide windows and resume the installed preview without repeating the scoped test:
+
+```sh
+./scripts/system-lab.sh --resume
+```
+
 ## Run the live cases in the same session
 
 Use saved profiles and test destinations you control. Confirm the expected behavior independently of the UI, recording a pass, fail or unavailable result for each applicable case.

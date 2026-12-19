@@ -4,7 +4,7 @@ cd "${0:A:h:h}"
 directory=/Library/PrivilegedHelperTools/org.hideclient.system
 helper="$directory/HideTUNWorker"
 if (( EUID == 0 || $# != 1 )); then
-    print -u2 'Run as your ordinary user with --launch, --launch-prepared, --retry or --recover.'
+    print -u2 'Run as your ordinary user with --launch, --launch-prepared, --retry, --resume or --recover.'
     exit 2
 fi
 check_owner() {
@@ -24,8 +24,8 @@ case "$1" in
         /usr/bin/sudo "$helper" --recover-system
         print 'The Hide system anchor is empty.'
         ;;
-    --launch|--launch-prepared|--retry)
-        if [[ "$1" != --launch-prepared ]]; then ./scripts/run-preview.sh --package-only; fi
+    --launch|--launch-prepared|--retry|--resume)
+        if [[ "$1" == --launch || "$1" == --retry ]]; then ./scripts/run-preview.sh --package-only; fi
         bundle="$PWD/.build/packaged/Hide Preview.app"
         worker="$bundle/Contents/Helpers/HideTUNWorker"
         /usr/bin/codesign --verify --deep --strict "$bundle"
@@ -33,7 +33,11 @@ case "$1" in
         print 'Experimental VPN session. Quit other copies of Hide first.'
         print 'To release a stranded block after the tunnel stops, run ./scripts/system-lab.sh --recover.'
         check_owner /Library/PrivilegedHelperTools
-        if [[ "$1" == --retry ]]; then
+        if [[ "$1" == --resume ]]; then
+            check_owner "$directory"
+            check_owner "$helper"
+            print 'Resuming with the previously installed system helper.'
+        elif [[ "$1" == --retry ]]; then
             ./scripts/check-tun-worker.sh --scoped-system-live-only
         else
             ./scripts/check-tun-worker.sh --scoped-system
@@ -52,5 +56,5 @@ case "$1" in
         fi
         exec "$bundle/Contents/MacOS/Hide" --system-lab
         ;;
-    *) print -u2 'Expected --launch, --launch-prepared, --retry or --recover.'; exit 2 ;;
+    *) print -u2 'Expected --launch, --launch-prepared, --retry, --resume or --recover.'; exit 2 ;;
 esac
