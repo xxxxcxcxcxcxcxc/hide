@@ -44,8 +44,10 @@ struct MihomoNativeTUNPreflight {
             }
             result["proxies"] = proxies
             result["rule-providers"] = rendered["rule-providers"]
+            result["proxy-groups"] = rendered["proxy-groups"]
             if let dns = protectedDNS {
-                guard proxies.contains(where: { $0["name"] as? String == dns.outbound }) else {
+                let groups = rendered["proxy-groups"] as? [[String: Any]] ?? []
+                guard (proxies + groups).contains(where: { $0["name"] as? String == dns.outbound }) else {
                     throw MihomoPreflightError.configurationRejected
                 }
                 result["dns"] = dns.configuration
@@ -104,7 +106,17 @@ struct MihomoNativeTUNPreflight {
             if startPreparedProfile, case .numeric(let uplink) = filter, tunnel.stack == .gvisor {
                 let request = try TunnelRequest(uplink: uplink, mtu: tunnel.mtu.rawValue,
                                                 endpoints: bound.filterEndpoints())
-                let data = try configuration(vpn: bound, protectedDNS: dns, tunnel: tunnel)
+                // Only a guarded system session should start the recurring health checks.
+                var startup = bound
+                var startupDNS = dns
+                if bound.fallback != nil {
+                    startup.fallback = nil
+                    if let dns {
+                        let primary = bound.candidates.route(for: .tcp, verified: bound.verified)
+                        startupDNS = try ProtectedDNS(address: dns.address, outbound: primary.outbound)
+                    }
+                }
+                let data = try configuration(vpn: startup, protectedDNS: startupDNS, tunnel: tunnel)
                 try await NativePacketEngine.runProfile(worker: workerURL, binary: binary, profile: data,
                                                         request: request, system: false) { _ in false }
             } else {

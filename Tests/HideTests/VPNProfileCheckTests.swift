@@ -260,3 +260,33 @@ func preparedProfileStartsOnGuardDescriptor() async throws {
             geoRoutes: routes, lookup: fixtureRoute) { _, node, _ in node.id == main.id }
     }
 }
+
+@Test func automaticFallbackUsesOnlyBothVerifiedCarriers() async throws {
+    let primary = server(1), standby = server(2)
+    let endpoint = URL(string: "https://example.test/204")!
+    let resolver = try CustomDNS("https://192.0.2.53/dns-query")
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy,
+        candidates: .init(nodes: [primary, standby]), resolver: resolver,
+        failoverEndpoint: endpoint, lookup: fixtureRoute) { _, _, _ in true }
+    #expect(plan.vpn.fallback?.serverID == standby.id)
+    #expect(try plan.vpn.filterEndpoints().count == 2)
+    #expect(plan.dns?.outbound == "Hide-Fallback")
+    let data = try MihomoNativeTUNPreflight.configuration(vpn: plan.vpn, protectedDNS: plan.dns)
+    let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let group = try #require((config["proxy-groups"] as? [[String: Any]])?.first)
+    #expect(group["proxies"] as? [String] == [VPNSelection.server(primary).outbound, VPNSelection.server(standby).outbound])
+    #expect(config["rules"] as? [String] == ["NETWORK,udp,Hide-Fallback", "NETWORK,tcp,Hide-Fallback", "MATCH,REJECT"])
+    if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: plan.vpn, protectedDNS: plan.dns)
+    }
+    let failed = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy,
+        candidates: .init(nodes: [primary, standby]), resolver: resolver,
+        failoverEndpoint: endpoint, lookup: fixtureRoute) { transport, node, _ in
+            node.id == primary.id || transport == .tcp
+        }
+    #expect(failed.vpn.fallback == nil)
+    let manual = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy,
+        candidates: .init(nodes: [primary, standby], preferences: .init(tcp: primary.id, udp: primary.id)),
+        resolver: resolver, failoverEndpoint: endpoint, lookup: fixtureRoute) { _, _, _ in true }
+    #expect(manual.vpn.fallback == nil)
+}

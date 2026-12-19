@@ -17,7 +17,7 @@ struct ProtectedDNS {
     }
 
     init(address: String, outbound: String) throws {
-        guard Self.supports(address), [Route.torOverVPN.rawValue, Route.tor.rawValue].contains(outbound) ||
+        guard Self.supports(address), [Route.torOverVPN.rawValue, Route.tor.rawValue, MihomoVPNConfiguration.Fallback.name].contains(outbound) ||
               (outbound.hasPrefix("Hide-node-") &&
                UUID(uuidString: String(outbound.dropFirst("Hide-node-".count))) != nil) else {
             throw MihomoPreflightError.configurationRejected

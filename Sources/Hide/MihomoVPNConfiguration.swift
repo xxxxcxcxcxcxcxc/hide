@@ -11,6 +11,26 @@ struct MihomoVPNConfiguration {
     var transportInterface: String? = nil
 
     var geoRoutes: GeoRoutes? = nil
+    var fallback: Fallback? = nil
+
+    struct Fallback {
+        static let name = "Hide-Fallback"
+        let serverID: UUID
+        let healthURL: URL
+    }
+
+    private func fallbackSelection(tcp: VPNSelection, udp: VPNSelection) throws -> VPNSelection {
+        guard let fallback else { return .block }
+        try VPNReachability.validate(fallback.healthURL)
+        guard geoRoutes?.serverID == nil, case .server(let primary) = tcp,
+              !policy.udp || udp == tcp,
+              let standby = candidates.nodes.first(where: { $0.id == fallback.serverID }),
+              standby.id != primary.id, verified.tcp.contains(standby.id),
+              !policy.udp || (standby.supportsUDP && verified.udp.contains(standby.id)) else {
+            throw MihomoPreflightError.configurationRejected
+        }
+        return .server(standby)
+    }
 
     private func splitSelection() throws -> VPNSelection {
         guard let node = try geoRoutes?.node(in: candidates, udp: policy.udp) else { return .block }
@@ -29,7 +49,8 @@ struct MihomoVPNConfiguration {
     func filterEndpoints() throws -> Set<PacketFilterPolicy.Endpoint> {
         let (tcp, udp) = try selections()
         let split = try splitSelection()
-        let endpoints = try Set<PacketFilterPolicy.Endpoint>([tcp, udp, split].compactMap { selection in
+        let standby = try fallbackSelection(tcp: tcp, udp: udp)
+        let endpoints = try Set<PacketFilterPolicy.Endpoint>([tcp, udp, split, standby].compactMap { selection in
             guard case .server(let node) = selection else { return nil }
             // The outer protocol is independent of the traffic inside the VPN.
             let carrier: PacketFilterPolicy.Carrier = switch node.kind {
@@ -88,7 +109,8 @@ struct MihomoVPNConfiguration {
         var proxies: [[String: Any]] = []
         var emittedNames = Set<String>()
         let split = try splitSelection()
-        for selection in [tcp, udp, split] {
+        let standby = try fallbackSelection(tcp: tcp, udp: udp)
+        for selection in [tcp, udp, split, standby] {
             if case .server(let node) = selection, emittedNames.insert(selection.outbound).inserted {
                 var config = node.config(named: selection.outbound)
                 if let transportInterface { config["interface-name"] = transportInterface }
@@ -102,6 +124,15 @@ struct MihomoVPNConfiguration {
             "proxies": proxies,
             "rules": ["NETWORK,udp,\(udp.outbound)", "NETWORK,tcp,\(tcp.outbound)", "MATCH,REJECT"]
         ]
+        if let fallback {
+            let name = Fallback.name
+            result["proxy-groups"] = [[
+                "name": name, "type": "fallback", "proxies": [tcp.outbound, standby.outbound],
+                "url": fallback.healthURL.absoluteString, "interval": 30, "lazy": false,
+                "expected-status": 204, "timeout": 5000, "empty-fallback": "REJECT", "disable-udp": !policy.udp
+            ] as [String: Any]]
+            result["rules"] = ["NETWORK,udp,\(policy.udp ? name : "REJECT")", "NETWORK,tcp,\(name)", "MATCH,REJECT"]
+        }
         geoRoutes?.apply(to: &result, outbound: split.outbound, udp: policy.udp)
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
     }

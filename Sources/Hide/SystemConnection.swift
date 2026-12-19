@@ -123,8 +123,7 @@ extension VPNProfileCheck {
         try SystemHelper.check(worker: worker)
         var endpoints = try vpn.filterEndpoints()
         if let bridge { endpoints.insert(bridge) }
-        guard let baseline = observed.values.first, baseline.interface.hasPrefix("en"),
-              !endpoints.isEmpty else { throw TransportRoute.Failure.unavailable }
+        guard let endpoint = endpoints.first, let baseline = observed[endpoint.address], baseline.interface.hasPrefix("en") else { throw TransportRoute.Failure.unavailable }
         for endpoint in endpoints {
             let current = try await TransportRoute.lookup(endpoint.address)
             guard current == observed[endpoint.address], current.index == baseline.index,

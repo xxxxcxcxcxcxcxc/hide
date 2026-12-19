@@ -17,6 +17,23 @@ enum ProfileInput {
         }
     }
 
+    private static func validGroups(_ raw: Any?) -> Bool {
+        guard let raw else { return true }
+        guard let groups = raw as? [[String: Any]], groups.count == 1, let group = groups.first,
+              Set(group.keys) == ["name", "type", "proxies", "url", "interval", "lazy", "expected-status",
+                                  "timeout", "empty-fallback", "disable-udp"],
+              group["name"] as? String == "Hide-Fallback", group["type"] as? String == "fallback",
+              let members = group["proxies"] as? [String], Set(members).count == 2, members.count == 2,
+              members.allSatisfy({ $0.hasPrefix("Hide-node-") && UUID(uuidString: String($0.dropFirst(10))) != nil }),
+              let url = group["url"] as? String, url.utf8.count <= 2048,
+              let parts = URLComponents(string: url), parts.scheme == "https", parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil, parts.fragment == nil,
+              group["empty-fallback"] as? String == "REJECT", group["interval"] as? Int == 30,
+              group["timeout"] as? Int == 5000, group["lazy"] as? Bool == false,
+              group["expected-status"] as? Int == 204, group["disable-udp"] is Bool else { return false }
+        return true
+    }
+
     static func read() throws -> Data {
         var info = stat()
         let limit = 16 * 1024 * 1024
@@ -27,7 +44,8 @@ enum ProfileInput {
               let data = try FileHandle.standardInput.read(upToCount: limit + 1),
               data.count == info.st_size,
               let profile = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(profile.keys).isSubset(of: ["mode", "allow-lan", "ipv6", "dns", "tun", "proxies", "rules", "rule-providers"]),
+              Set(profile.keys).isSubset(of: ["mode", "allow-lan", "ipv6", "dns", "tun", "proxies", "rules", "rule-providers", "proxy-groups"]),
+              validGroups(profile["proxy-groups"]),
               validProviders(profile["rule-providers"]),
               profile["mode"] as? String == "rule", profile["allow-lan"] as? Bool == false,
               profile["ipv6"] as? Bool == true,

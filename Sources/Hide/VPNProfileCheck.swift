@@ -15,7 +15,7 @@ struct VPNProfileCheck {
     let observed: [String: TransportRoute]
 
     static func prepare(policy: Policy, candidates: VPNCandidates, resolver: CustomDNS?,
-                        geoRoutes: GeoRoutes? = nil,
+                        geoRoutes: GeoRoutes? = nil, failoverEndpoint: URL? = nil,
                         lookup: (String) async throws -> TransportRoute,
                         resolve: (String, CustomDNS) async throws -> String = { _, _ in
                             throw ServerDNS.Failure.missingBootstrap
@@ -64,7 +64,7 @@ struct VPNProfileCheck {
             try await check(.tcp, node)
         }) else { throw Failure.noTCP }
         var verified = VerifiedVPNTransports(tcp: [tcp.node.id])
-        let dns: ProtectedDNS?
+        var dns: ProtectedDNS?
         do {
             dns = try resolver.map {
                 try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(tcp.node).outbound)
@@ -91,18 +91,39 @@ struct VPNProfileCheck {
                 verified.udp.insert(split.id)
             }
         }
+        var fallback: MihomoVPNConfiguration.Fallback?
+        if let failoverEndpoint, geoRoutes?.serverID == nil, candidates.preferences.tcp == nil,
+           (!policy.udp || (candidates.preferences.udp == nil && defaultUDP == tcp.node.id)) {
+            try VPNReachability.validate(failoverEndpoint)
+            let standby = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
+                guard node.id != tcp.node.id, !policy.udp || node.supportsUDP,
+                      try await check(.tcp, node) == true else { return nil }
+                if policy.udp { guard try await check(.udp, node) == true else { return nil } }
+                let primary = pinned[tcp.node.server] ?? tcp.node.server
+                let alternate = pinned[node.server] ?? node.server
+                guard let a = observed[primary], let b = observed[alternate],
+                      a.interface == b.interface, a.index == b.index else { return nil }
+                return true
+            }
+            if let standby {
+                verified.tcp.insert(standby.node.id)
+                if policy.udp { verified.udp.insert(standby.node.id) }
+                fallback = .init(serverID: standby.node.id, healthURL: failoverEndpoint)
+                if let resolver { dns = try ProtectedDNS(address: resolver.address, outbound: MihomoVPNConfiguration.Fallback.name) }
+            }
+        }
         try Task.checkCancellation()
         let prepared = try candidates.nodes.map { node in
             guard let ip = pinned[node.server] else { return node }
             return try node.pinningServer(to: ip)
         }
         var choices = candidates.preferences
-        if split != nil {
+        if split != nil || fallback != nil {
             choices.tcp = tcp.node.id
             choices.udp = defaultUDP
         }
         return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared, preferences: choices),
-                               verified: verified, geoRoutes: geoRoutes),
+                               verified: verified, geoRoutes: geoRoutes, fallback: fallback),
                     dns: dns, tcp: tcp.node.name, udp: udpName, resolvedCount: pinned.count, observed: observed)
     }
 
@@ -110,6 +131,7 @@ struct VPNProfileCheck {
         let tcp: String
         let udp: String?
         let splitRoute: String?
+        let standby: String?
         let includesDNS: Bool
         let resolvedCount: Int
         let filter: MihomoNativeTUNPreflight.FilterCheck
@@ -130,6 +152,7 @@ struct VPNProfileCheck {
         let split = try vpn.geoRoutes.map { routes in
             try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.name ?? "Block"
         }
-        return Report(tcp: tcp, udp: udp, splitRoute: split, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
+        let standby = vpn.fallback.flatMap { fallback in vpn.candidates.nodes.first { $0.id == fallback.serverID }?.name }
+        return Report(tcp: tcp, udp: udp, splitRoute: split, standby: standby, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
     }
 }

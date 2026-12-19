@@ -43,6 +43,9 @@ struct VPNProfileCheckView: View {
                     LabeledContent("HTTPS 204", value: report.tcp)
                     LabeledContent(report.udp == nil ? "UDP policy" : "UDP echo",
                                    value: report.udp ?? "Block · no probe sent")
+                    if let standby = report.standby {
+                        LabeledContent("Automatic fallback", value: standby)
+                    }
                     if let split = report.splitRoute {
                         LabeledContent("GeoIP & GeoSite", value: split)
                     }
@@ -52,7 +55,7 @@ struct VPNProfileCheckView: View {
                         LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
                     }
                 }.lineLimit(1)
-                Text((report.startedProfile ? "Profile started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
+                Text((report.startedProfile ? "Core started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if SystemConnection.enabled, let report {
@@ -114,7 +117,7 @@ struct VPNProfileCheckView: View {
                 let geo = try await Task.detached { [id = identity.id] in try GeoRouteStore.load(id) }.value
                 let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: candidates, resolver: dns, geoRoutes: geo, lookup: TransportRoute.lookup,
+                    candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url, lookup: TransportRoute.lookup,
                     resolve: { name, resolver in
                         message = "Resolving the server through a saved VPN…"
                         return try await ServerDNS.resolve(host: name, resolver: resolver,
