@@ -35,14 +35,23 @@ with socket.socket() as listener, socket.socket(socket.AF_INET, socket.SOCK_DGRA
             assert packet[:22] == expected
         else:
             assert packet[:10] == b"\x00\x00\x00\x01\xc0\x00\x02\x01\x30\x39"
+        response = packet
+        if "--dns" in sys.argv:
+            offset = 22 if "--ipv6" in sys.argv else 10
+            query = packet[offset:]
+            assert query[2:12] == b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+            assert query[12:] == b"\x07example\x03com\x00\x00\x01\x00\x01"
+            # A valid synthetic A answer with no internet traffic.
+            response = (packet[:offset] + query[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"
+                        + query[12:] + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x2a")
         if "--drop-first" not in sys.argv:
-            relay.sendto(packet, peer)
+            relay.sendto(response, peer)
         for _ in range(2):
             readable, _, _ = select.select([client, relay], [], [], 5)
             if relay not in readable:
                 break
             retry, sender = relay.recvfrom(512)
             assert retry == packet and sender == peer
-            relay.sendto(retry, sender)
+            relay.sendto(response, sender)
         else:
             stream.read(1)

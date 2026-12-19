@@ -175,7 +175,7 @@ func udpIPv6ThroughPinnedMihomo() async throws {
     try await exerciseUDP(stack: .gvisor, dropFirst: true, ipv6: true)
 }
 
-private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false, ipv6: Bool = false) async throws {
+private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false, ipv6: Bool = false, dns: Bool = false) async throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -186,14 +186,14 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false, 
     let child = Process()
     let output = Pipe()
     child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-    child.arguments = ["-B", fixture.path] + (dropFirst ? ["--drop-first"] : []) + (ipv6 ? ["--ipv6"] : [])
+    child.arguments = ["-B", fixture.path] + (dropFirst ? ["--drop-first"] : []) + (ipv6 ? ["--ipv6"] : []) + (dns ? ["--dns"] : [])
     child.standardOutput = output
     try child.run()
     defer { if child.isRunning { child.terminate(); child.waitUntilExit() } }
     var line = Data()
     while let b = try output.fileHandleForReading.read(upToCount: 1), !b.isEmpty, b != Data([10]) { line.append(b) }
     let port = try #require(UInt16(String(decoding: line, as: UTF8.self)))
-    let target = try UDPEchoTarget(host: ipv6 ? "2001:db8::1" : "192.0.2.1", port: 12345)
+    let target = try UDPEchoTarget(host: ipv6 ? "2001:db8::1" : "192.0.2.1", port: 12345, mode: dns ? .dns : .echo)
     let node = ImportedNode(name: "Fixture", kind: .hysteria2, server: "127.0.0.1", port: Int(port), options: [:])
     let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), udpProbe: target)
     let data = try await runtime.configuration()
@@ -375,4 +375,12 @@ func nativePacketEngineExposesPrivateTelemetrySocket() async throws {
         try await engine.stop()
         throw error
     }
+}
+
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func udpDNSProbeThroughPinnedMihomo() async throws {
+    try await exerciseUDP(stack: nil, dns: true)
+    try await exerciseUDP(stack: .gvisor, dns: true)
+    try await exerciseUDP(stack: .gvisor, ipv6: true, dns: true)
 }

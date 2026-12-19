@@ -8,7 +8,7 @@ struct TorProfileCheckView: View {
     @State private var connectRequested = false
     @State private var confirmingSystem = false
     @Environment(\.dismiss) private var dismiss
-    @State private var inputs = ProfileCheckInputs()
+    @State private var inputs = ProfileCheckInputs.standard
     @State private var report: TorProfileCheck.Report?
     @State private var choosing = false
     @State private var engine: URL?
@@ -62,7 +62,7 @@ struct TorProfileCheckView: View {
                 }
             }
             Divider()
-            ProfileCheckFields(inputs: $inputs, udp: udp)
+            ProfileCheckFields(inputs: $inputs, udp: udp, needsVPN: needsEngine)
                 .disabled(request != nil)
                 .onChange(of: inputs) { report = nil; message = "" }
             Text(udp
@@ -73,7 +73,7 @@ struct TorProfileCheckView: View {
                 Divider()
                 LabeledContent("HTTPS 204 · Tor entry", value: report.entry).lineLimit(1)
                 if let server = report.udp {
-                    LabeledContent("UDP echo · VPN", value: server).lineLimit(1)
+                    LabeledContent("UDP reply · VPN", value: server).lineLimit(1)
                 }
             }
             if let connection, SystemConnection.enabled {
@@ -117,12 +117,11 @@ struct TorProfileCheckView: View {
                 do {
                     guard let connection, let tor = TorDirectRuntime.homebrewTor(),
                           let endpoint = URL(string: inputs.endpoint),
-                          let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id),
-                          identity.tunnelSettings.stack == .gvisor,
-                          ProtectedDNS.supports(resolver.address) else {
+                          identity.tunnelSettings.stack == .gvisor else {
                         message = "Install Tor and choose gVisor and numeric HTTPS DNS before connecting."
                         return
                     }
+                    let resolver = try CustomDNS.effective(identity: identity.id)
                     let candidates = try VPNCandidates.load(identity.id)
                     let bridges = identity.profile.bridges == .off ? [] :
                         try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
@@ -136,7 +135,7 @@ struct TorProfileCheckView: View {
                         }
                     }
                     connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
-                                          resolver: resolver, echo: inputs.echo)
+                                          resolver: resolver, echo: inputs.echo, allowBootstrap: inputs.allowBootstrap)
                     dismiss()
                 } catch {
                     message = "Cannot prepare Tor over VPN. Review saved servers, DNS and bridges."
@@ -160,7 +159,7 @@ struct TorProfileCheckView: View {
                 let bridges = identity.profile.bridges == .off ? [] :
                     try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
                 let candidates = needsEngine ? try VPNCandidates.load(identity.id) : VPNCandidates(nodes: [])
-                let resolver = needsEngine ? try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) : nil
+                let resolver = needsEngine ? try CustomDNS.effective(identity: identity.id) : nil
                 try Task.checkCancellation()
                 var plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
                 if publicBridges && canDiscover {
@@ -168,7 +167,7 @@ struct TorProfileCheckView: View {
                     try await plan.addPublicBridges()
                 }
                 let result = try await plan.run(engine: binary, candidates: candidates, resolver: resolver,
-                                                echo: inputs.echo, tunnel: identity.tunnelSettings) { stage in
+                                                echo: inputs.echo, tunnel: identity.tunnelSettings, allowBootstrap: inputs.allowBootstrap) { stage in
                     if request == token && !Task.isCancelled { message = stage }
                 }
                 try Task.checkCancellation()
@@ -184,8 +183,8 @@ struct TorProfileCheckView: View {
                     chained ? "Tor over VPN requires vanilla bridges." : "Use vanilla or install obfs4proxy for obfs4."
                 case TorProfileCheck.Failure.directoryUnavailable: "Cannot load the public list. Add a saved bridge or retry."
                 case TorProfileCheck.Failure.missingVPN: "Import a VPN server in Servers first."
-                case TorProfileCheck.Failure.noUDP: "No eligible VPN server returned the UDP echo."
-                case TorProfileCheck.Failure.missingEcho: "Enter an IPv4 or IPv6 echo server and port."
+                case TorProfileCheck.Failure.noUDP: "No eligible VPN server returned the UDP probe."
+                case TorProfileCheck.Failure.missingEcho: "Enter an IPv4 or IPv6 UDP probe server and port."
                 case TorProfileCheck.Failure.torStopped: "Tor stopped during the check. Results discarded."
                 case TorProfileCheck.Failure.rejected: "The HTTPS endpoint did not return 204 through Tor."
                 case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."

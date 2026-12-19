@@ -15,7 +15,7 @@ struct VPNProfileCheck {
     let observed: [String: TransportRoute]
 
     static func prepare(policy: Policy, candidates: VPNCandidates, resolver: CustomDNS?,
-                        geoRoutes: GeoRoutes? = nil, failoverEndpoint: URL? = nil,
+                        geoRoutes: GeoRoutes? = nil, failoverEndpoint: URL? = nil, allowBootstrap: Bool = false,
                         lookup: (String) async throws -> TransportRoute,
                         resolve: (String, CustomDNS) async throws -> String = { _, _ in
                             throw ServerDNS.Failure.missingBootstrap
@@ -26,7 +26,7 @@ struct VPNProfileCheck {
         guard Set(candidates.nodes.map(\.id)).count == candidates.nodes.count else {
             throw Failure.duplicateServer
         }
-        try candidates.validate(policy, resolver: resolver)
+        try candidates.validate(policy, resolver: resolver, allowNamedSelection: allowBootstrap)
         if let resolver, let node = candidates.nodes.first {
             do { _ = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound) }
             catch { throw Failure.invalidDNS }

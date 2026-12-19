@@ -54,7 +54,7 @@ struct VPNCandidates: Sendable {
     }
 
     /// Reject stale choices for every required path before any network activity.
-    func validate(_ policy: Policy, resolver: CustomDNS?) throws {
+    func validate(_ policy: Policy, resolver: CustomDNS?, allowNamedSelection: Bool = false) throws {
         for transport in [Transport.tcp, .udp] {
             if transport == .tcp && policy.tcp != .vpn && policy.tcp != .chained { continue }
             if transport == .udp && !policy.udp { continue }
@@ -62,7 +62,7 @@ struct VPNCandidates: Sendable {
             let matches = nodes.filter { $0.id == id }
             guard matches.count == 1, let node = matches.first,
                   transport != .udp || node.supportsUDP else { throw Unavailable.selection(transport) }
-            if resolver != nil && !TransportRoute.isNumeric(node.server) {
+            if resolver != nil && !allowNamedSelection && !TransportRoute.isNumeric(node.server) {
                 throw ServerDNS.Failure.missingBootstrap
             }
         }

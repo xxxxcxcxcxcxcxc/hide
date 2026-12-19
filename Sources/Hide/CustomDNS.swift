@@ -4,6 +4,10 @@ import Foundation
 struct CustomDNS: Codable, Equatable {
     let address: String
 
+    static func effective(identity: UUID) throws -> Self {
+        try IdentityVault.load(Self.self, secret: .dns, identity: identity) ?? Self("https://1.1.1.1/dns-query")
+    }
+
     init(_ input: String) throws {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.utf8.count <= 2048,

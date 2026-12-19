@@ -60,3 +60,7 @@ Inspector checks Hide! itself with synthetic traffic and controlled test endpoin
 | Multiple Tor circuits or missing city data | Select a flow or show uncertainty instead of inventing a route |
 | Switch identities while resolving a name | No old result or location appears in the new session |
 | Engine failure or incomplete evidence | Distinguish verified blocking from unverified protection |
+
+### Connection defaults
+
+The profile check starts with editable HTTPS 204 and UDP DNS probe endpoints. The UDP request asks for example.com and checks the response transaction ID and question through the selected VPN. A controlled echo server is also supported. Connection DNS defaults to numeric Cloudflare DoH when no custom resolver is saved. Carrier hostnames are resolved via an eligible numeric VPN first. The connection form allows an explicit encrypted bootstrap on the current network only if no eligible numeric VPN exists, before system protection begins. TLS or VPN resolver failures stop the operation rather than retrying on the current network.

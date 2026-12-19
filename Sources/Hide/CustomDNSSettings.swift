@@ -14,9 +14,9 @@ struct CustomDNSSettings: View {
                 Label("DNS over HTTPS", systemImage: "network")
                     .font(.headline)
                 Spacer()
-                Text(saved ? "Custom" : "Automatic").foregroundStyle(.secondary)
+                Text(saved ? "Custom" : "Automatic · Cloudflare").foregroundStyle(.secondary)
             }
-            Text("Profile checks and subscription refresh use this resolver through VPN. Use a numeric HTTPS address. System DNS stays unchanged.")
+            Text("Connections use this resolver through the active VPN or Tor route. Automatic uses https://1.1.1.1/dns-query. Set a numeric HTTPS endpoint to use your own provider.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 SecureField("https://192.0.2.53/dns-query", text: $address)

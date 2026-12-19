@@ -3,13 +3,15 @@ import Darwin
 import Foundation
 
 struct UDPEchoTarget {
+    enum Mode: String, CaseIterable { case dns = "DNS reply", echo = "Echo server" }
+    let mode: Mode
     let host: String
     let address: [UInt8]
     var isIPv6: Bool { address.count == 16 }
     var rule: String { isIPv6 ? "IP-CIDR6,\(host)/128" : "IP-CIDR,\(host)/32" }
     let port: UInt16
 
-    init(host: String, port: UInt16) throws {
+    init(host: String, port: UInt16, mode: Mode = .echo) throws {
         guard port > 0, !host.utf8.contains(0) else { throw UDPProbeError.invalidAddress }
         var ip = in_addr()
         var v6 = in6_addr()
@@ -27,6 +29,23 @@ struct UDPEchoTarget {
         } else { throw UDPProbeError.invalidAddress }
         self.host = host
         self.port = port
+        self.mode = mode
+    }
+
+    func payload() -> [UInt8] {
+        if mode == .echo { return withUnsafeBytes(of: UUID().uuid) { Array($0) } }
+        let id = UInt16.random(in: 1...UInt16.max)
+        let header: [UInt8] = [UInt8(id >> 8), UInt8(truncatingIfNeeded: id), 1,0, 0,1, 0,0, 0,0, 0,0]
+        return header + [7] + Array("example".utf8) + [3] + Array("com".utf8) + [0,0,1,0,1]
+    }
+
+    func matches(request: [UInt8], response: [UInt8]) -> Bool {
+        if mode == .echo { return request == response }
+        guard request.count >= 12, response.count >= request.count,
+              response.prefix(2) == request.prefix(2), response[2] & 0xfa == 0x80,
+              response[3] & 0x0f == 0, response[4...5] == [0,1],
+              response[6] != 0 || response[7] != 0 else { return false }
+        return response[12..<request.count] == request[12...]
     }
 }
 
@@ -150,10 +169,11 @@ enum UDPReachability {
         let relayPort = UInt16(reply[8]) << 8 | UInt16(reply[9])
         guard relayPort != 0 else { throw UDPProbeError.failed }
         try await connectTo(udp, in_addr_t(INADDR_LOOPBACK).bigEndian, relayPort)
-        let nonce = Array(UUID().uuidString.utf8)
+        let nonce = target.payload()
         var packet: [UInt8] = [0, 0, 0, target.isIPv6 ? 4 : 1]
         packet += target.address
         packet += [UInt8(target.port >> 8), UInt8(truncatingIfNeeded: target.port)]
+        let header = packet
         packet += nonce
         // Keep the association and nonce across retries. A second handshake
         // would test a different relay and discard late replies.
@@ -169,7 +189,10 @@ enum UDPReachability {
                 sends = sends.dropFirst()
             }
             let count = Darwin.recv(udp, &received, received.count, 0)
-            if count >= 0 { return count == packet.count && received.prefix(count).elementsEqual(packet) }
+            if count >= 0 {
+                guard count >= header.count, received.prefix(header.count).elementsEqual(header) else { return false }
+                return target.matches(request: nonce, response: Array(received[header.count..<count]))
+            }
             guard errno == EAGAIN || errno == EINTR else { throw UDPProbeError.failed }
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -256,25 +279,29 @@ extension UDPReachability {
 
 private struct EchoPacket {
     let frame: [UInt8]
+    let target: UDPEchoTarget
+    let payload: [UInt8]
 
     init(target: UDPEchoTarget) {
-        let payload = withUnsafeBytes(of: UUID().uuid) { Array($0) }
+        self.target = target
+        payload = target.payload()
         let source = UInt16.random(in: 49152...65535)
         let port = target.port
+        let length = UInt8(8 + payload.count)
         var udp: [UInt8] = [UInt8(source >> 8), UInt8(truncatingIfNeeded: source),
-                            UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,24,0,0]
+                            UInt8(port >> 8), UInt8(truncatingIfNeeded: port), 0,length,0,0]
         udp += payload
         if target.isIPv6 {
             let local: [UInt8] = [0xfd,0x7d,0x25,0xca,0x35,0x10,0,0x90,0,0,0,0,0,0,0,2]
             let addresses = local + target.address
-            let pseudo: [UInt8] = addresses + [0,0,0,24,0,0,0,17]
+            let pseudo: [UInt8] = addresses + [0,0,0,length,0,0,0,17]
             let sum = Self.checksum(pseudo + udp)
             udp.replaceSubrange(6..<8, with: sum == [0,0] ? [255,255] : sum)
-            var bytes: [UInt8] = [0,0,0,UInt8(AF_INET6), 0x60,0,0,0, 0,24,17,64]
+            var bytes: [UInt8] = [0,0,0,UInt8(AF_INET6), 0x60,0,0,0, 0,length,17,64]
             bytes += addresses
             frame = bytes + udp
         } else {
-            var header: [UInt8] = [0x45,0,0,44, 0,0,0,0, 64,17,0,0, 198,18,0,2]
+            var header: [UInt8] = [0x45,0,0,length+20, 0,0,0,0, 64,17,0,0, 198,18,0,2]
             header += target.address
             header.replaceSubrange(10..<12, with: Self.checksum(header))
             frame = [0,0,0,UInt8(AF_INET)] + header + udp
@@ -284,7 +311,7 @@ private struct EchoPacket {
     private static func checksum(_ data: [UInt8]) -> [UInt8] {
         var sum = 0
         for i in stride(from: 0, to: data.count, by: 2) {
-            sum += Int(data[i]) * 256 + Int(data[i+1])
+            sum += Int(data[i]) * 256 + (i + 1 < data.count ? Int(data[i+1]) : 0)
         }
         while sum > 65535 { sum = (sum & 65535) + (sum >> 16) }
         return [UInt8(truncatingIfNeeded: ~sum >> 8), UInt8(truncatingIfNeeded: ~sum)]
@@ -297,22 +324,24 @@ private struct EchoPacket {
     }
 
     func matches(_ response: [UInt8]) -> Bool {
-        guard response.count == frame.count, response[..<4] == frame[..<4] else { return false }
         let ipv6 = frame[3] == UInt8(AF_INET6)
         let offset = ipv6 ? 44 : 24
+        guard response.count >= offset + 8, response[..<4] == frame[..<4] else { return false }
+        func word(_ index: Int) -> Int { Int(response[index]) * 256 + Int(response[index + 1]) }
+        let length = word(offset + 4)
+        guard length == response.count - offset,
+              response[offset..<(offset+2)] == frame[(offset+2)..<(offset+4)],
+              response[(offset+2)..<(offset+4)] == frame[offset..<(offset+2)] else { return false }
         if ipv6 {
-            guard response[4] >> 4 == 6, response[8...10] == frame[8...10],
+            guard response[4] >> 4 == 6, word(8) == length, response[10] == 17,
                   response[12..<28] == frame[28..<44], response[28..<44] == frame[12..<28],
                   response[50] != 0 || response[51] != 0 else { return false }
-            let pseudo: [UInt8] = Array(response[12..<44]) + [0,0,0,24,0,0,0,17]
+            let pseudo = Array(response[12..<44]) + [0,0,response[48],response[49],0,0,0,17]
             guard Self.checksum(pseudo + response[offset...]) == [0,0] else { return false }
         } else {
-            guard response[4] == 0x45, response[6...7] == frame[6...7], response[13] == 17,
+            guard response[4] == 0x45, word(6) == response.count - 4, response[13] == 17,
                   response[16..<20] == frame[20..<24], response[20..<24] == frame[16..<20] else { return false }
         }
-        return response[offset..<(offset+2)] == frame[(offset+2)..<(offset+4)] &&
-            response[(offset+2)..<(offset+4)] == frame[offset..<(offset+2)] &&
-            response[(offset+4)..<(offset+6)] == frame[(offset+4)..<(offset+6)] &&
-            response[(offset+8)...] == frame[(offset+8)...]
+        return target.matches(request: payload, response: Array(response[(offset+8)...]))
     }
 }

@@ -8,7 +8,7 @@ struct VPNProfileCheckView: View {
     @State private var prepared: (plan: VPNProfileCheck, binary: URL, expires: ContinuousClock.Instant)?
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
-    @State private var inputs = ProfileCheckInputs()
+    @State private var inputs = ProfileCheckInputs.standard
     @State private var choosing = false
     @State private var engine: URL?
     @State private var report: VPNProfileCheck.Report?
@@ -32,7 +32,7 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Custom DNS uses a saved VPN with a numeric address. Checks leave system routing unchanged.")
+            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Automatic DNS uses Cloudflare unless a custom resolver is saved. Checks leave system routing unchanged.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
                 .disabled(engine != nil)
@@ -41,7 +41,7 @@ struct VPNProfileCheckView: View {
             if let report {
                 Group {
                     LabeledContent("HTTPS 204", value: report.tcp)
-                    LabeledContent(report.udp == nil ? "UDP policy" : "UDP echo",
+                    LabeledContent(report.udp == nil ? "UDP policy" : "UDP reply",
                                    value: report.udp ?? "Block · no probe sent")
                     if let standby = report.standby {
                         LabeledContent("Automatic fallback", value: standby)
@@ -113,15 +113,15 @@ struct VPNProfileCheckView: View {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
                 let candidates = try VPNCandidates.load(identity.id)
                 guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
-                let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let dns = try CustomDNS.effective(identity: identity.id)
                 let geo = try await Task.detached { [id = identity.id] in try GeoRouteStore.load(id) }.value
                 let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url, lookup: TransportRoute.lookup,
+                    candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url, allowBootstrap: inputs.allowBootstrap, lookup: TransportRoute.lookup,
                     resolve: { name, resolver in
                         message = "Resolving the server through a saved VPN…"
-                        return try await ServerDNS.resolve(host: name, resolver: resolver,
-                                                           candidates: candidates, engine: engine)
+                        return try await ServerDNS.resolveForConnection(host: name, resolver: resolver,
+                            candidates: candidates, engine: engine, allowBootstrap: inputs.allowBootstrap)
                     }) { transport, node, route in
                     try Task.checkCancellation()
                     switch transport {
@@ -153,7 +153,7 @@ struct VPNProfileCheckView: View {
                 case ServerDNS.Failure.missingBootstrap: "Custom DNS needs a saved VPN server with a numeric address."
                 case is ServerDNS.Failure, is SubscriptionDownloadError: "The VPN DNS lookup failed. No system DNS retry."
                 case VPNProfileCheck.Failure.noTCP: "No server returned HTTPS 204."
-                case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP echo."
+                case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP probe."
                 case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."
                 case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
                 case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."
@@ -169,10 +169,16 @@ struct ProfileCheckInputs: Equatable {
     var endpoint = ""
     var host = ""
     var port = ""
+    var mode = UDPEchoTarget.Mode.echo
+    var allowBootstrap = false
+
+    static var standard: Self {
+        .init(endpoint: "https://www.gstatic.com/generate_204", host: "1.1.1.1", port: "53", mode: .dns, allowBootstrap: true)
+    }
 
     var echo: UDPEchoTarget? {
         guard let port = UInt16(port) else { return nil }
-        return try? UDPEchoTarget(host: host, port: port)
+        return try? UDPEchoTarget(host: host, port: port, mode: mode)
     }
 
     func ready(udp: Bool) -> Bool {
@@ -184,17 +190,33 @@ struct ProfileCheckInputs: Equatable {
 struct ProfileCheckFields: View {
     @Binding var inputs: ProfileCheckInputs
     let udp: Bool
+    var needsVPN = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("TCP · HTTPS").font(.callout.weight(.semibold))
             TextField("HTTPS endpoint returning 204", text: $inputs.endpoint)
+            if needsVPN {
+                Toggle("Allow encrypted VPN server bootstrap", isOn: $inputs.allowBootstrap)
+                Text("If no numeric VPN server is available, DNS queries for VPN server names use the selected DoH resolver over your current network before connection.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if udp {
                 HStack {
-                    Text("UDP · gVisor echo").font(.callout.weight(.semibold))
+                    Text("UDP · Packet check").font(.callout.weight(.semibold))
                     Spacer()
-                    Text("Use a server you control").font(.callout).foregroundStyle(.secondary)
+                    Picker("Probe", selection: $inputs.mode) {
+                        ForEach(UDPEchoTarget.Mode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }.labelsHidden().frame(maxWidth: 180)
+                        .onChange(of: inputs.mode) {
+                            if inputs.mode == .dns { inputs.host = "1.1.1.1"; inputs.port = "53" }
+                            else { inputs.host = ""; inputs.port = "" }
+                        }
                 }.padding(.top, 4)
+                Text(inputs.mode == .dns ? "Send an example.com DNS query through the chosen VPN." : "Use an echo server you control.")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     TextField("IPv4 or IPv6 address", text: $inputs.host)
                     TextField("Port", text: $inputs.port).frame(width: 85)

@@ -5,7 +5,7 @@ extension TorProfileCheck {
     /// Direct Tor can keep the guard limited to a fixed vanilla bridge. Bridge-free
     /// Tor and managed transports need a separate carrier ownership mechanism.
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
-                         echo: UDPEchoTarget?, tunnel: TunnelSettings,
+                         echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool,
                          starting: @escaping @MainActor @Sendable () -> Bool,
                          observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                          keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
@@ -19,10 +19,10 @@ extension TorProfileCheck {
         var udpRoute: TransportRoute?
         if profile.policy.udp {
             guard let echo else { throw Failure.missingEcho }
-            try candidates.validate(profile.policy, resolver: resolver)
+            try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
             let result = try await candidates.firstSuccess(for: .udp, selected: nil) { node -> (ImportedNode, TransportRoute)? in
                 try await candidates.withServerRoute(node: node, selected: candidates.preferences.udp,
-                                                     resolver: resolver, engine: engine) { pinned, route in
+                                                     resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) { pinned, route in
                     guard let route, route.interface.hasPrefix("en"), await starting() else { return nil }
                     guard try await UDPReachability.verifyPacket(node: pinned, engine: engine, target: echo,
                                                                    route: route, tunnel: tunnel) else { return nil }

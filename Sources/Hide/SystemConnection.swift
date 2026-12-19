@@ -54,20 +54,20 @@ final class SystemConnection {
     }
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
-                    resolver: CustomDNS, echo: UDPEchoTarget?) {
+                    resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
         routeNames = candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
-                    echo: echo, tunnel: identity.tunnelSettings, starting: { self.phase == .starting },
+                    echo: echo, tunnel: identity.tunnelSettings, allowBootstrap: allowBootstrap, starting: { self.phase == .starting },
                     observe: { await self.observe($0) }, keepRunning: keepRunning)
                 return
             }
             let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
-                candidates: candidates, resolver: resolver, lookup: TransportRoute.lookup,
+                candidates: candidates, resolver: resolver, allowBootstrap: allowBootstrap, lookup: TransportRoute.lookup,
                 resolve: { name, dns in
-                    try await ServerDNS.resolve(host: name, resolver: dns, candidates: candidates, engine: engine)
+                    try await ServerDNS.resolveForConnection(host: name, resolver: dns, candidates: candidates, engine: engine, allowBootstrap: allowBootstrap)
                 }) { transport, node, route in
                     guard self.phase == .starting else { throw CancellationError() }
                     switch transport {
@@ -117,7 +117,7 @@ final class SystemConnection {
                 case VPNProfileCheck.Failure.noTCP:
                     detail = "No selected VPN server passed the HTTPS check."
                 case VPNProfileCheck.Failure.noUDP:
-                    detail = "No selected VPN server returned the UDP echo."
+                    detail = "No selected VPN server returned the UDP probe."
                 case TorProfileCheck.Failure.noRoute, TorProfileCheck.Failure.rejected:
                     detail = "Tor did not establish the checked route through the selected VPN."
                 case TorProfileCheck.Failure.torStopped:

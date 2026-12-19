@@ -81,12 +81,12 @@ struct TorProfileCheck {
     }
 
     func run(engine: URL?, candidates: VPNCandidates, resolver: CustomDNS?,
-             echo: UDPEchoTarget? = nil, tunnel: TunnelSettings = .init(),
+             echo: UDPEchoTarget? = nil, tunnel: TunnelSettings = .init(), allowBootstrap: Bool = false,
              timeout: Duration = .seconds(45), networkEnabled: Bool = true,
              progress: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> Report {
         try VPNReachability.validate(endpoint)
         guard profile.policy.tcp.usesTor else { throw Failure.noRoute }
-        try candidates.validate(profile.policy, resolver: resolver)
+        try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
         let configs = try configurations()
         if profile.policy.udp {
             guard engine != nil, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
@@ -106,7 +106,7 @@ struct TorProfileCheck {
                     guard let engine, let echo else { throw Failure.missingEcho }
                     await progress("HTTPS 204 · Checking UDP through " + node.name)
                     return try await candidates.withServerRoute(node: node, selected: candidates.preferences.udp,
-                                                                 resolver: resolver, engine: engine) { server, route in
+                                                                 resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) { server, route in
                         try Task.checkCancellation()
                         guard await running() else { throw Failure.torStopped }
                         return try await UDPReachability.verifyPacket(node: server, engine: engine, target: echo,
@@ -125,7 +125,7 @@ struct TorProfileCheck {
         if profile.policy.tcp == .chained {
             guard let engine, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
             let winner = try await candidates.firstSuccess(for: .tcp, selected: nil) { node -> Report? in
-                try await candidates.withServerRoute(node: node, selected: candidates.preferences.tcp, resolver: resolver, engine: engine) {
+                try await candidates.withServerRoute(node: node, selected: candidates.preferences.tcp, resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) {
                     server, route -> Report? in
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()

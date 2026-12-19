@@ -106,6 +106,60 @@ struct ServerDNS {
 }
 
 extension ServerDNS {
+    static func resolveForConnection(host: String, resolver: CustomDNS, candidates: VPNCandidates,
+                                     engine: URL, allowBootstrap: Bool) async throws -> String {
+        do {
+            return try await resolve(host: host, resolver: resolver, candidates: candidates, engine: engine)
+        } catch Failure.missingBootstrap where allowBootstrap {
+            // Only initial carrier hostname resolution may use the current network.
+            // A failed TLS request or failed VPN resolver never triggers this path.
+            return try await bootstrap(host: host, resolver: resolver)
+        }
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private static func bootstrap(host: String, resolver: CustomDNS) async throws -> String {
+        guard ProtectedDNS.supports(resolver.address) else { throw Failure.invalid }
+        let dns = try ProtectedDNS(address: resolver.address, outbound: Route.tor.rawValue)
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        settings.httpCookieStorage = nil
+        settings.urlCredentialStorage = nil
+        settings.urlCache = nil
+        settings.timeoutIntervalForResource = 10
+        let session = URLSession(configuration: settings, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        for type in [Record.a, .aaaa] {
+            try Task.checkCancellation()
+            let query = try ServerDNS(host: host, type: type, resolver: dns)
+            var request = URLRequest(url: query.url)
+            request.setValue("application/dns-message", forHTTPHeaderField: "Accept")
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.mimeType == "application/dns-message" else { throw Failure.invalid }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 65_535 else { throw Failure.invalid }
+                data.append(byte)
+            }
+            for address in try query.addresses(data).prefix(8) {
+                do {
+                    let route = try await TransportRoute.lookup(address)
+                    if PacketFilterPolicy.supportsUplink(route.interface) { return address }
+                } catch TransportRoute.Failure.unavailable { continue }
+            }
+        }
+        throw Failure.noAnswer
+    }
+
     static func resolve(host: String, resolver: CustomDNS, candidates: VPNCandidates,
                         engine: URL) async throws -> String {
         let pool = VPNCandidates(nodes: candidates.nodes.filter {
@@ -201,7 +255,7 @@ extension VPNCandidates {
     /// A manual choice never borrows another provider for bootstrap DNS.
     func withServerRoute<Value: Sendable>(
         node: ImportedNode, selected: UUID?, resolver: CustomDNS?, engine: URL,
-        lookup: (String) async throws -> TransportRoute = TransportRoute.lookup,
+        allowBootstrap: Bool = false, lookup: (String) async throws -> TransportRoute = TransportRoute.lookup,
         isolation: isolated (any Actor)? = #isolation,
         perform: (ImportedNode, TransportRoute?) async throws -> Value?
     ) async throws -> Value? {
@@ -210,9 +264,9 @@ extension VPNCandidates {
         if let resolver {
             guard ProtectedDNS.supports(resolver.address) else { throw ServerDNS.Failure.invalid }
             if !TransportRoute.isNumeric(node.server) {
-                guard selected == nil else { throw ServerDNS.Failure.missingBootstrap }
-                let ip = try await ServerDNS.resolve(host: node.server, resolver: resolver,
-                                                     candidates: self, engine: engine)
+                guard selected == nil || allowBootstrap else { throw ServerDNS.Failure.missingBootstrap }
+                let ip = try await ServerDNS.resolveForConnection(host: node.server, resolver: resolver,
+                    candidates: self, engine: engine, allowBootstrap: allowBootstrap)
                 pinned = try node.pinningServer(to: ip)
             }
         }

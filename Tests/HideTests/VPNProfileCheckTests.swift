@@ -290,3 +290,28 @@ func preparedProfileStartsOnGuardDescriptor() async throws {
         resolver: resolver, failoverEndpoint: endpoint, lookup: fixtureRoute) { _, _, _ in true }
     #expect(manual.vpn.fallback == nil)
 }
+
+@Test func initialCarrierHostnameCanBePinnedWithExplicitBootstrapChoice() async throws {
+    let node = ImportedNode(name: "Named VPN", kind: .vless, server: "vpn.example.test", port: 443,
+                            options: ["uuid": .text("8fa00acf-56a2-42d2-8e90-27720be0f052"), "tls": .flag(true)])
+    let pool = VPNCandidates(nodes: [node], preferences: .init(tcp: node.id))
+    let resolver = try CustomDNS("https://192.0.2.53/dns-query")
+    await #expect(throws: ServerDNS.Failure.missingBootstrap) {
+        try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: false), candidates: pool,
+            resolver: resolver, lookup: fixtureRoute) { _, _, _ in true }
+    }
+    let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: false), candidates: pool,
+        resolver: resolver, allowBootstrap: true, lookup: fixtureRoute, resolve: { name, _ in
+            #expect(name == "vpn.example.test")
+            return "192.0.2.19"
+        }) { _, pinned, _ in
+            #expect(pinned.server == "192.0.2.19")
+            #expect(pinned.options["servername"] == .text("vpn.example.test"))
+            return true
+        }
+    #expect(plan.resolvedCount == 1)
+    #expect(try plan.vpn.filterEndpoints().first?.address == "192.0.2.19")
+    let defaults = ProfileCheckInputs.standard
+    #expect(defaults.ready(udp: true))
+    #expect(defaults.echo?.mode == .dns)
+}
