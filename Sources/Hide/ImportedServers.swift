@@ -5,6 +5,7 @@ struct ImportedServers: View {
     var onServersChanged: () -> Void = {}
     @State private var nodes: [ImportedNode] = []
     @State private var error: String?
+    @State private var preferences = VPNPreferences()
     @State private var removing: ImportedNode?
 
     private var udpCount: Int { VPNCandidates(nodes: nodes).eligible(for: .udp).count }
@@ -15,6 +16,16 @@ struct ImportedServers: View {
             if let error {
                 Text(error).foregroundStyle(.secondary)
                 Button("Retry") { load() }
+            }
+            if !nodes.isEmpty || preferences != VPNPreferences() {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
+                    ServerChoice(title: "TCP · VPN entry", nodes: nodes, selection: choice(.tcp))
+                    ServerChoice(title: "UDP · VPN", nodes: nodes.filter(\.supportsUDP), selection: choice(.udp))
+                    Text("Manual choices stay fixed. Auto follows server order. Your profile controls which routes are used.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
             }
             if nodes.isEmpty && error == nil {
                 Text("No saved servers for this identity.").foregroundStyle(.secondary)
@@ -42,8 +53,6 @@ struct ImportedServers: View {
                     }
                     Divider()
                 }
-                Text("Server order sets the preference for fallback.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .task(id: identity.id) { load() }
@@ -56,12 +65,30 @@ struct ImportedServers: View {
         }
     }
 
+    private func choice(_ transport: Transport) -> Binding<UUID?> {
+        Binding(get: { preferences[transport] }, set: { value in
+            var updated = preferences
+            updated[transport] = value
+            do {
+                try IdentityVault.save(updated, secret: .vpnPreferences, identity: identity.id)
+                preferences = updated
+                error = nil
+                onServersChanged()
+            } catch {
+                self.error = "Unable to save the profile route."
+            }
+        })
+    }
+
     private func load() {
         do {
-            nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+            let saved = try VPNCandidates.load(identity.id)
+            nodes = saved.nodes
+            preferences = saved.preferences
             error = nil
         } catch {
             nodes = []
+            preferences = VPNPreferences()
             self.error = "Unable to load saved servers from Keychain."
         }
     }
@@ -105,6 +132,37 @@ struct ImportedServers: View {
             onServersChanged()
         } catch {
             self.error = "Unable to save the UDP setting."
+        }
+    }
+}
+
+struct ServerChoice: View {
+    let title: String
+    let nodes: [ImportedNode]
+    @Binding var selection: UUID?
+
+    private var missing: Bool {
+        selection != nil && !nodes.contains { $0.id == selection }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.callout.weight(.medium)).fixedSize()
+            Spacer(minLength: 0)
+            Picker(title, selection: $selection) {
+                Text("Auto · first 3 in order").tag(nil as UUID?)
+                if missing { Text("Unavailable · choose again").tag(selection) }
+                ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
+                    Text("\(index + 1) · \(node.name) · \(node.protocolName)").tag(Optional(node.id))
+                }
+            }
+            .labelsHidden().lineLimit(1).truncationMode(.middle)
+            .frame(minWidth: 100, maxWidth: 300)
+            .accessibilityLabel(title)
+        }
+        if missing {
+            Text("This route needs a new selection. No other server will be tried.")
+                .font(.callout).foregroundStyle(.orange)
         }
     }
 }

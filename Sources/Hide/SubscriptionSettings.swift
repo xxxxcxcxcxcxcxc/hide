@@ -50,11 +50,8 @@ struct SubscriptionSettings: View {
                 if servers.isEmpty {
                     Text("Import a VPN server to refresh this subscription.").foregroundStyle(.secondary)
                 } else {
-                    Picker("VPN server", selection: $selectedServer) {
-                        Text("Auto · first 3 in order").tag(nil as UUID?)
-                        ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
-                    }
-                    .disabled(engine != nil || downloaded != nil)
+                    ServerChoice(title: "Refresh through", nodes: servers, selection: $selectedServer)
+                        .disabled(engine != nil || downloaded != nil)
                     if selectedServer == nil {
                         Text("Try up to three saved VPN servers in order if a connection fails. No direct retry.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -79,6 +76,7 @@ struct SubscriptionSettings: View {
                         }
                     } else {
                         Button("Refresh subscription…") { choosingEngine = true }
+                            .disabled(selectedServer != nil && !servers.contains { $0.id == selectedServer })
                     }
                 }
             }
@@ -93,8 +91,9 @@ struct SubscriptionSettings: View {
         .task(id: identity.id) {
             do {
                 saved = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) != nil
-                servers = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
-                selectedServer = servers.first?.id
+                let pool = try VPNCandidates.load(identity.id)
+                servers = pool.nodes
+                selectedServer = pool.preferences.tcp
                 error = nil
             } catch {
                 saved = false
@@ -175,12 +174,11 @@ struct SubscriptionSettings: View {
     private func saveDownloaded(merge: Bool) {
         guard let downloaded else { return }
         do {
-            let existing = merge ? try IdentityVault.load([ImportedNode].self, secret: .nodes,
-                                                          identity: identity.id) ?? [] : []
-            let combined = try ImportedNode.merging(existing, with: downloaded.nodes)
+            let existing = try IdentityVault.load([ImportedNode].self, secret: .nodes,
+                                                  identity: identity.id) ?? []
+            let combined = try ImportedNode.merging(existing, with: downloaded.nodes, replace: !merge)
             try IdentityVault.save(combined, secret: .nodes, identity: identity.id)
             servers = combined
-            if !servers.contains(where: { $0.id == selectedServer }) { selectedServer = servers.first?.id }
             self.downloaded = nil
             error = nil
             onServersChanged()

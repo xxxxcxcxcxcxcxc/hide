@@ -92,3 +92,11 @@ private func pool() -> VPNCandidates {
         #expect(throws: UDPProbeError.invalidAddress) { try UDPEchoTarget(host: invalid, port: 12345) }
     }
 }
+
+@Test func savedRoutesKeepHybridUDPOnChosenServer() async throws {
+    var servers = pool()
+    servers.preferences.udp = servers.nodes.last?.id
+    let report = try await check(Preset.hybrid.policy).checkTraffic(entry: "Current network",
+        candidates: servers, running: { true }, https: { true }, udp: { _ in true })
+    #expect(report.udp == "Node 5")
+}

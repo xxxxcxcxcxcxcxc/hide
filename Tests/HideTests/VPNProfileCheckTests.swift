@@ -139,3 +139,55 @@ func profileChecksCombinedTunAndFilterSyntax() async throws {
     }
     #expect(calls == 2)
 }
+
+@Test func savedRoutesSelectIndependentCarriersBeyondAutoLimit() async throws {
+    let nodes = (1...5).map(server)
+    let preferences = VPNPreferences(tcp: nodes[4].id, udp: nodes[3].id)
+    let restored = try JSONDecoder().decode(VPNPreferences.self, from: JSONEncoder().encode(preferences))
+    let pool = VPNCandidates(nodes: nodes, preferences: restored)
+    var attempts: [UUID] = []
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: pool,
+        resolver: nil, lookup: fixtureRoute) { _, node, _ in
+            attempts.append(node.id)
+            return true
+        }
+    #expect(attempts == [nodes[4].id, nodes[3].id])
+    #expect(try plan.vpn.filterEndpoints().map(\.address).sorted() == ["192.0.2.4", "192.0.2.5"])
+    let result = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> Bool? in
+        #expect(node.id == nodes[4].id)
+        return nil
+    }
+    #expect(result == nil)
+}
+
+@Test func savedRoutesSurviveExactRefreshAndRejectChangedCredentials() throws {
+    let old = server(1)
+    let same = try ImportedNode.merging([old], with: [server(2), server(1)], replace: true)
+    #expect(same.last?.id == old.id)
+    var changed = server(1)
+    changed.options["password"] = .text("replaced")
+    let refreshed = try ImportedNode.merging(same, with: [changed], replace: true)
+    let pool = VPNCandidates(nodes: refreshed, preferences: .init(tcp: old.id))
+    #expect(pool.attempts(for: .tcp, selected: nil).isEmpty)
+    #expect(throws: VPNCandidates.Unavailable.self) { try pool.validate(Preset.chained.policy, resolver: nil) }
+    try pool.validate(Preset.hybrid.policy, resolver: nil)
+}
+
+@Test func savedRoutesRejectInvalidUDPBeforeTCPOrDNS() async throws {
+    let tcp = server(1)
+    let udp = ImportedNode(name: "Disabled", kind: .vless, server: "192.0.2.2", port: 443, options: [:])
+    let pool = VPNCandidates(nodes: [tcp, udp], preferences: .init(tcp: tcp.id, udp: udp.id))
+    await #expect(throws: VPNCandidates.Unavailable.self) {
+        try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: pool,
+            resolver: nil, lookup: { _ in Issue.record("Unexpected lookup"); return fixtureRoute("") }) { _, _, _ in
+                Issue.record("Unexpected probe")
+                return true
+            }
+    }
+    try pool.validate(Preset.chained.policy, resolver: nil)
+    let named = ImportedNode(name: "Named", kind: .vless, server: "server.invalid", port: 443, options: [:])
+    let manual = VPNCandidates(nodes: [tcp, named], preferences: .init(tcp: named.id))
+    #expect(throws: ServerDNS.Failure.missingBootstrap) {
+        try manual.validate(Preset.chained.policy, resolver: CustomDNS("https://192.0.2.53/dns-query"))
+    }
+}

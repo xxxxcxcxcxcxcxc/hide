@@ -225,8 +225,8 @@ struct ImportProfile: View {
 
     private func save(_ importResult: MihomoImport, merge: Bool = false) {
         do {
-            let existing = merge ? try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? [] : []
-            let combined = try ImportedNode.merging(existing, with: importResult.nodes)
+            let existing = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+            let combined = try ImportedNode.merging(existing, with: importResult.nodes, replace: !merge)
             try IdentityVault.save(combined, secret: .nodes, identity: identity.id)
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()

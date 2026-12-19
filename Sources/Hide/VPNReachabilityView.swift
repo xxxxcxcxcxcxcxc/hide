@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct VPNReachabilityView: View {
     let identity: Identity
     @State private var servers: [ImportedNode] = []
+    @State private var preferences = VPNPreferences()
     @State private var selected: UUID?
     @State private var endpoint = ""
     @State private var udp = false
@@ -40,10 +41,7 @@ struct VPNReachabilityView: View {
                 Text("Import a server first.").foregroundStyle(.secondary)
             } else {
                 Group {
-                    Picker("Server", selection: $selected) {
-                        Text("Auto · first 3 in order").tag(nil as UUID?)
-                        ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
-                    }
+                    ServerChoice(title: "Server", nodes: udp ? servers.filter(\.supportsUDP) : servers, selection: $selected)
                     Picker("Protocol", selection: $udp) {
                         Text("TCP · HTTPS").tag(false)
                         Text("UDP · Echo").tag(true)
@@ -73,12 +71,14 @@ struct VPNReachabilityView: View {
             }
         }
         .onChange(of: selected) { status = "Not tested" }
-        .onChange(of: udp) { status = "Not tested" }
+        .onChange(of: udp) { selected = preferences[udp ? .udp : .tcp]; status = "Not tested" }
         .onChange(of: [endpoint, host, echoPort]) { status = "Not tested" }
         .task(id: identity.id) {
             do {
-                servers = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
-                selected = servers.first?.id
+                let pool = try VPNCandidates.load(identity.id)
+                servers = pool.nodes
+                preferences = pool.preferences
+                selected = preferences[udp ? .udp : .tcp]
                 loadError = false
             } catch {
                 servers = []

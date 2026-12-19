@@ -29,7 +29,7 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Try up to three servers per protocol. Custom DNS uses a saved VPN with a numeric address. System protection stays off.")
+            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Custom DNS uses a saved VPN with a numeric address. System protection stays off.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
                 .disabled(engine != nil)
@@ -79,16 +79,16 @@ struct VPNProfileCheckView: View {
             }
             do {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
-                let nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
-                guard !nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
+                let candidates = try VPNCandidates.load(identity.id)
+                guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
                 let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: .init(nodes: nodes), resolver: dns, lookup: TransportRoute.lookup,
+                    candidates: candidates, resolver: dns, lookup: TransportRoute.lookup,
                     resolve: { name, resolver in
                         message = "Resolving the server through a saved VPN…"
                         return try await ServerDNS.resolve(host: name, resolver: resolver,
-                                                           candidates: .init(nodes: nodes), engine: engine)
+                                                           candidates: candidates, engine: engine)
                     }) { transport, node, route in
                     try Task.checkCancellation()
                     switch transport {
@@ -111,6 +111,7 @@ struct VPNProfileCheckView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 message = switch error {
+                case let error as VPNCandidates.Unavailable: error.localizedDescription
                 case let route as TransportRoute.Failure: route.localizedDescription
                 case ServerDNS.Failure.missingBootstrap: "Custom DNS needs a saved VPN server with a numeric address."
                 case is ServerDNS.Failure, is SubscriptionDownloadError: "The VPN DNS lookup failed. No system DNS retry."

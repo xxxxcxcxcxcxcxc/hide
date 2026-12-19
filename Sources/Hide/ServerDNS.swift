@@ -108,7 +108,9 @@ struct ServerDNS {
 extension ServerDNS {
     static func resolve(host: String, resolver: CustomDNS, candidates: VPNCandidates,
                         engine: URL) async throws -> String {
-        let pool = VPNCandidates(nodes: candidates.nodes.filter { TransportRoute.isNumeric($0.server) })
+        let pool = VPNCandidates(nodes: candidates.nodes.filter {
+            TransportRoute.isNumeric($0.server) && (candidates.preferences.tcp == nil || candidates.preferences.tcp == $0.id)
+        })
         guard !pool.nodes.isEmpty else { throw Failure.missingBootstrap }
         let result = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> String? in
             let dns = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)

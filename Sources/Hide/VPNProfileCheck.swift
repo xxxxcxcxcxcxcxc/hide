@@ -25,6 +25,7 @@ struct VPNProfileCheck {
         guard Set(candidates.nodes.map(\.id)).count == candidates.nodes.count else {
             throw Failure.duplicateServer
         }
+        try candidates.validate(policy, resolver: resolver)
         if let resolver, let node = candidates.nodes.first {
             do { _ = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound) }
             catch { throw Failure.invalidDNS }
@@ -80,7 +81,7 @@ struct VPNProfileCheck {
             guard let ip = pinned[node.server] else { return node }
             return try node.pinningServer(to: ip)
         }
-        return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared), verified: verified),
+        return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared, preferences: candidates.preferences), verified: verified),
                     dns: dns, tcp: tcp.node.name, udp: udpName, resolvedCount: pinned.count, observed: observed)
     }
 

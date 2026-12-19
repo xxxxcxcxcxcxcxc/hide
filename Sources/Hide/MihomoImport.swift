@@ -10,14 +10,17 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
     let port: Int
     var options: [String: Value]
 
-    static func merging(_ existing: [ImportedNode], with incoming: [ImportedNode]) throws -> [ImportedNode] {
-        var merged = existing
+    static func merging(_ existing: [ImportedNode], with incoming: [ImportedNode],
+                        replace: Bool = false) throws -> [ImportedNode] {
+        var merged = replace ? [] : existing
         for node in incoming {
-            if !merged.contains(where: {
-                $0.name == node.name && $0.kind == node.kind && $0.server == node.server &&
-                $0.port == node.port && $0.options == node.options
-            }) {
-                merged.append(node)
+            func matches(_ other: ImportedNode) -> Bool {
+                other.name == node.name && other.kind == node.kind && other.server == node.server &&
+                    other.port == node.port && other.options == node.options
+            }
+            if !merged.contains(where: matches) {
+                // Only an unchanged entry may inherit an existing manual selection.
+                merged.append(replace ? existing.first(where: matches) ?? node : node)
             }
         }
         guard merged.count <= 128 else { throw MihomoImportError.tooLarge }

@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 
 enum Transport {
     case tcp, udp
@@ -16,8 +17,56 @@ struct VerifiedVPNTransports: Sendable {
     }
 }
 
+struct VPNPreferences: Codable, Equatable, Sendable {
+    var tcp: UUID?
+    var udp: UUID?
+
+    subscript(transport: Transport) -> UUID? {
+        get { transport == .tcp ? tcp : udp }
+        set {
+            if transport == .tcp { tcp = newValue } else { udp = newValue }
+        }
+    }
+
+    static func load(_ identity: UUID) throws -> Self {
+        try IdentityVault.load(Self.self, secret: .vpnPreferences, identity: identity) ?? Self()
+    }
+}
+
 struct VPNCandidates: Sendable {
     var nodes: [ImportedNode]
+    var preferences = VPNPreferences()
+
+    static func load(_ identity: UUID) throws -> Self {
+        let nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity) ?? []
+        return Self(nodes: nodes, preferences: try VPNPreferences.load(identity))
+    }
+
+    enum Unavailable: LocalizedError {
+        case selection(Transport)
+
+        var errorDescription: String? {
+            switch self {
+            case .selection(.tcp): "The saved TCP server is unavailable. Choose another server or Auto in Servers."
+            case .selection(.udp): "The saved UDP server is missing or UDP is disabled. Review Servers."
+            }
+        }
+    }
+
+    /// Reject stale choices for every required path before any network activity.
+    func validate(_ policy: Policy, resolver: CustomDNS?) throws {
+        for transport in [Transport.tcp, .udp] {
+            if transport == .tcp && policy.tcp != .vpn && policy.tcp != .chained { continue }
+            if transport == .udp && !policy.udp { continue }
+            guard let id = preferences[transport] else { continue }
+            let matches = nodes.filter { $0.id == id }
+            guard matches.count == 1, let node = matches.first,
+                  transport != .udp || node.supportsUDP else { throw Unavailable.selection(transport) }
+            if resolver != nil && !TransportRoute.isNumeric(node.server) {
+                throw ServerDNS.Failure.missingBootstrap
+            }
+        }
+    }
 
     func eligible(for transport: Transport) -> [ImportedNode] {
         switch transport {
@@ -29,7 +78,8 @@ struct VPNCandidates: Sendable {
     /// The caller supplies results from end-to-end checks for each transport.
     func route(for transport: Transport, verified: VerifiedVPNTransports) -> VPNSelection {
         let verifiedServers = verified.servers(for: transport)
-        return eligible(for: transport).first { verifiedServers.contains($0.id) }
+        return eligible(for: transport).first { verifiedServers.contains($0.id) &&
+            (preferences[transport] == nil || preferences[transport] == $0.id) }
             .map(VPNSelection.server) ?? .block
     }
 }
@@ -53,11 +103,11 @@ extension ImportedNode {
 }
 
 extension VPNCandidates {
-    /// A nil selection explicitly opts into ordered fallback. A missing manual
-    /// selection must never silently change which provider sees the request.
+    /// Operation overrides take precedence over the identity preference.
+    /// Only Auto may try another provider.
     func attempts(for transport: Transport, selected: UUID?) -> [ImportedNode] {
         let eligible = eligible(for: transport)
-        if let selected { return Array(eligible.filter { $0.id == selected }.prefix(1)) }
+        if let selected = selected ?? preferences[transport] { return Array(eligible.filter { $0.id == selected }.prefix(1)) }
         return Array(eligible.prefix(3))
     }
 

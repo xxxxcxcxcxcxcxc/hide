@@ -34,7 +34,7 @@ struct TorProfileCheckView: View {
                 }.fixedSize()
             }
             Text(chained
-                 ? "Tor connects through a saved VPN server. Up to three servers can be tried. There is no direct retry."
+                 ? "Tor connects through a saved VPN server. Auto tries up to three servers. There is no direct retry."
                  : "Tor connects over your current network. Your provider may see Tor traffic.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LabeledContent("Bridges", value: identity.profile.bridges.rawValue)
@@ -97,11 +97,11 @@ struct TorProfileCheckView: View {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
                 let bridges = identity.profile.bridges == .off ? [] :
                     try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
-                let nodes = needsEngine ? try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? [] : []
+                let candidates = needsEngine ? try VPNCandidates.load(identity.id) : VPNCandidates(nodes: [])
                 let resolver = needsEngine ? try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) : nil
                 try Task.checkCancellation()
                 let plan = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: url)
-                let result = try await plan.run(engine: binary, candidates: .init(nodes: nodes), resolver: resolver,
+                let result = try await plan.run(engine: binary, candidates: candidates, resolver: resolver,
                                                 echo: inputs.echo, tunnel: identity.tunnelSettings) { stage in
                     if request == token && !Task.isCancelled { message = stage }
                 }
@@ -111,6 +111,7 @@ struct TorProfileCheckView: View {
             } catch {
                 guard !Task.isCancelled, request == token else { return }
                 message = switch error {
+                case let error as VPNCandidates.Unavailable: error.localizedDescription
                 case TorRuntimeError.invalidBinary: "Install Tor with Homebrew to run this check."
                 case TorConfigurationError.bridgesUnavailable: "Add a vanilla bridge in Bridges or change the bridge policy."
                 case TorConfigurationError.transportUnavailable: "This check supports vanilla bridges only."
