@@ -129,6 +129,16 @@ import Testing
         try await SubscriptionDownload.request(url: redirect, port: ports[0], username: "test", password: "secret",
                                                certificateAuthority: certificate, isRunning: { true })
     }
+    let opaque = try #require(URL(string: "https://vpn.test:\(ports[1])/OpaqueAb12Cd34"))
+    let opaqueData = try await SubscriptionDownload.request(
+        url: opaque, port: ports[0], username: "test", password: "secret", certificateAuthority: certificate,
+        resolver: resolver, subscription: true, isRunning: { true })
+    #expect(try SubscriptionDownload.decode(opaqueData).nodes.first?.kind == .hysteria2)
+    let loop = try #require(URL(string: "https://localhost:\(ports[1])/RedirectLoop"))
+    await #expect(throws: SubscriptionDownloadError.failed) {
+        try await SubscriptionDownload.request(url: loop, port: ports[0], username: "test", password: "secret",
+            certificateAuthority: certificate, subscription: true, isRunning: { true })
+    }
     let first = ImportedNode(name: "First", kind: .vless, server: "192.0.2.1", port: 443, options: [:])
     let second = ImportedNode(name: "Second", kind: .vless, server: "192.0.2.2", port: 443, options: [:])
     let pool = VPNCandidates(nodes: [first, second])
@@ -147,6 +157,17 @@ import Testing
     await #expect(throws: SubscriptionDownloadError.tooLarge) {
         try await SubscriptionDownload.request(url: large, port: ports[0], username: "test", password: "secret",
                                                certificateAuthority: certificate, isRunning: { true })
+    }
+}
+
+@Test func opaqueSubscriptionRedirectsRequireSafeHTTPSDestinations() throws {
+    let url = try SubscriptionDownload.validatedURL("https://short.example/AbCd14EfGh")
+    #expect(try SubscriptionDownload.redirectTarget("/another-token", from: url).absoluteString == "https://short.example/another-token")
+    #expect(try SubscriptionDownload.redirectTarget("https://provider.example/sub?token=sample", from: url).host == "provider.example")
+    for unsafe in ["http://provider.example/sub", "https://user:pass@provider.example/sub", "https://127.0.0.1/sub", "https://router.local/sub"] {
+        #expect(throws: SubscriptionDownloadError.invalidURL) {
+            try SubscriptionDownload.redirectTarget(unsafe, from: url)
+        }
     }
 }
 

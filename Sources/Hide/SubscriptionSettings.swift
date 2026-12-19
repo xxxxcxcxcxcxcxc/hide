@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct SubscriptionSettings: View {
     let identity: Identity
+    var prefilledAddress: String? = nil
+    var onPrefillUsed: () -> Void = {}
     var onServersChanged: () -> Void = {}
     @State private var address = ""
     @State private var saved = false
@@ -29,14 +31,15 @@ struct SubscriptionSettings: View {
                 Spacer()
                 Text(saved ? "Saved" : "Not configured").foregroundStyle(.secondary)
             }
-            Text("Import a subscription using the current network, or refresh it through a saved VPN. Review the supported servers before saving.")
+            Text("Import an HTTPS subscription link using the current network, or refresh it through a saved VPN. Review the supported servers before saving.")
                 .font(.callout).foregroundStyle(.secondary)
             if editing {
                 SecureField("HTTPS subscription URL", text: $address)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("HTTPS subscription URL")
                 HStack {
-                    Button("Save") { save() }.buttonStyle(.borderedProminent)
+                    Button("Save and import…") { if save() { importing = true } }.buttonStyle(.borderedProminent)
+                    Button("Save") { _ = save() }
                     Button("Cancel") { address = ""; editing = false; error = nil }
                 }
             } else {
@@ -95,6 +98,13 @@ struct SubscriptionSettings: View {
         .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+        }
+        .task(id: prefilledAddress) {
+            guard let prefilledAddress else { return }
+            address = prefilledAddress
+            editing = true
+            error = nil
+            onPrefillUsed()
         }
         .task(id: identity.id) {
             do {
@@ -183,11 +193,11 @@ struct SubscriptionSettings: View {
         }
     }
 
-    private func save() {
+    private func save() -> Bool {
         let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (try? SubscriptionDownload.validatedURL(value)) != nil else {
             error = "Enter a valid HTTPS URL without embedded credentials or a fragment."
-            return
+            return false
         }
         do {
             try IdentityVault.save(value, secret: .subscription, identity: identity.id)
@@ -195,8 +205,10 @@ struct SubscriptionSettings: View {
             address = ""
             editing = false
             error = nil
+            return true
         } catch {
             self.error = VaultError.unavailable.errorDescription
+            return false
         }
     }
 

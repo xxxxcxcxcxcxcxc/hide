@@ -39,6 +39,7 @@ final class Workspace {
     }
     var destination: Destination? = .overview
     var sheet: EditorSheet?
+    var subscriptionDraft: (identity: UUID, address: String)?
     let connection = SystemConnection()
     var forUDP = false
 

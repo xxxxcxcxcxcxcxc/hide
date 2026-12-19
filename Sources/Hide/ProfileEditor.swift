@@ -128,7 +128,7 @@ struct ImportProfile: View {
             .pickerStyle(.segmented)
             .onChange(of: format) { _, _ in resetReview() }
             if profile == nil && nodes == nil {
-                Text("Paste a configuration or an Amnezia vpn:// link.")
+                Text("Paste a configuration, HTTPS subscription link, or VLESS, Hysteria2 or Amnezia link.")
                     .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
@@ -206,12 +206,20 @@ struct ImportProfile: View {
         resetReview()
         do {
             let source = Data(text.utf8)
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("vpn://") {
+            let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if input.lowercased().hasPrefix("https://") {
+                _ = try SubscriptionDownload.validatedURL(input)
+                model.subscriptionDraft = (identity.id, input)
+                model.destination = .servers
+                dismiss()
+                return
+            }
+            if input.hasPrefix("vpn://") {
                 nodes = try AmneziaLink.decode(source)
                 return
             }
             switch format {
-            case .mihomo: nodes = try MihomoImport.decode(source)
+            case .mihomo: nodes = try SubscriptionDownload.decode(source)
             case .wireguard: nodes = try WireGuardImport.decode(source)
             case .profile: profile = try ConnectionProfile.decodeImport(source)
             }

@@ -232,6 +232,21 @@ proxies:
     #expect(throws: (any Error).self) { try SubscriptionDownload.decode(Data(invalid.utf8)) }
 }
 
+@Test func importsMixedLinksFromOpaqueSubscriptions() throws {
+    let vless = "vless://8fa00acf-56a2-42d2-8e90-27720be0f052@relay.example:443?encryption=none&security=reality&type=raw&headerType=none&host=&path=%2F&sni=relay.example&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=&spx=%2F#Example"
+    let hy2 = "hy2://sample%3Asecret@relay.example:443?sni=relay.example&insecure=0&obfs=salamander&obfs-password=sample#UDP"
+    let mixed = "ss://unsupported\n\(vless)\n\(hy2)\n"
+    for input in [mixed, Data(mixed.utf8).base64EncodedString()] {
+        let result = try SubscriptionDownload.decode(Data(input.utf8))
+        #expect(result.nodes.map(\.kind) == [.vless, .hysteria2])
+        #expect(result.rejected == 1)
+        #expect(result.nodes[1].options["password"] == .text("sample:secret"))
+    }
+    #expect(throws: (any Error).self) {
+        try SubscriptionDownload.decode(Data(hy2.replacingOccurrences(of: "insecure=0", with: "insecure=1").utf8))
+    }
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil,
                "Set HIDE_TEST_PINNED_MIHOMO to validate VLESS URI transports."))
 func pinnedMihomoAcceptsImportedVLESSSubscriptionTransports() throws {

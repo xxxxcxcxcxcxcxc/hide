@@ -25,6 +25,24 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
             self.wfile.write(bytes.fromhex("000081800001000100000000") + question +
                              b"\xc0\x0c" + question[-4:] + bytes.fromhex("0000003c00") + bytes([len(address)]) + address)
             return
+        if self.path == "/OpaqueAb12Cd34":
+            if self.headers.get("User-Agent") != "mihomo/1.19.35":
+                self.send_error(406)
+                return
+            self.send_response(302)
+            self.send_header("Location", "/OpaqueSubscription")
+            self.end_headers()
+            return
+        if self.path == "/OpaqueSubscription":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"hy2://sample@node.example:443?sni=node.example#Example")
+            return
+        if self.path == "/RedirectLoop":
+            self.send_response(302)
+            self.send_header("Location", "/RedirectLoop")
+            self.end_headers()
+            return
         status = 204 if self.path == "/ok" else 200 if self.path in ("/subscription", "/large") else 302
         self.send_response(status)
         self.end_headers()

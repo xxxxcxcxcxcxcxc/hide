@@ -257,7 +257,9 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
-            SubscriptionSettings(identity: model.identity) { serverRevision += 1 }
+            SubscriptionSettings(identity: model.identity,
+                prefilledAddress: model.subscriptionDraft?.identity == model.identity.id ? model.subscriptionDraft?.address : nil,
+                onPrefillUsed: { model.subscriptionDraft = nil }) { serverRevision += 1 }
                 .id("\(model.identity.id)-\(serverRevision)")
             ImportedServers(identity: model.identity) { serverRevision += 1 }
                 .id("\(model.identity.id)-\(serverRevision)")
