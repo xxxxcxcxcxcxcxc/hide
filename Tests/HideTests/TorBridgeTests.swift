@@ -294,6 +294,23 @@ func publicBridgeCatalogFromTorProject() async throws {
     #expect(!list.isEmpty)
 }
 
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR_LIVE_BRIDGES"] == "1",
+               "Opt in to a live public obfs4 bridge and Tor HTTPS check."))
+func publicBridgeLiveConnectivity() async throws {
+    let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    var profile = ConnectionProfile()
+    profile.policy = Preset.tor.policy
+    profile.bridges = .automatic
+    let plan = TorProfileCheck(profile: profile, bridges: [], tor: binary,
+                               endpoint: VPNReachability.carrierHealthEndpoint)
+    let report = try await plan.run(engine: nil, candidates: .init(nodes: []), resolver: nil,
+                                    timeout: .seconds(45), includePublicBridges: true) { stage in
+        print(stage)
+    }
+    #expect(report.entry == "Current network")
+    #expect(report.udp == nil)
+}
+
 @Test(.enabled(if: TorDirectRuntime.preferredObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
 func managedObfs4UsesAuthenticatedSOCKSUpstream() async throws {
     let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
