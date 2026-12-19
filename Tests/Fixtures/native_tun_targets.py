@@ -54,6 +54,14 @@ class NativeTunTargets(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no PF counter"):
                 witness(targets, "utun7", check)
 
+    def test_system_check_cli_dispatches_to_live_mode(self):
+        main = lab["main"]
+        dispatch = Mock()
+        with patch.dict(main.__globals__, {"run_live": dispatch}), \
+                patch("sys.argv", ["native-tun-lab.py", "--run", "--system-check"]):
+            self.assertEqual(main(), 0)
+        dispatch.assert_called_once_with("both", False, True)
+
     def test_live_launcher_refuses_root(self):
         with patch("os.geteuid", return_value=0), patch("subprocess.run") as run:
             with self.assertRaisesRegex(RuntimeError, "normal user"):

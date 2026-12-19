@@ -574,6 +574,8 @@ def main():
     mode.add_argument("--check", action="store_true", help="Validate the config without changing routes.")
     mode.add_argument("--run", action="store_true", help="Run the time-limited, privileged two-address lab.")
     parser.add_argument("--interface-only", action="store_true", help="Create the test interface without installing routes.")
+    parser.add_argument("--system-check", action="store_true",
+                        help="Allow only witnessed process rejections when testing system-wide routing.")
     parser.add_argument("--probe-family", choices=("both", "ipv4", "ipv6"), default="both",
                         help="Check traffic for both families or only the selected family.")
     parser.add_argument("--engine", type=Path, default=ENGINE)
