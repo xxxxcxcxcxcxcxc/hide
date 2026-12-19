@@ -4,17 +4,27 @@ Hide! is evaluating Mihomo's native `utun` backend. The preview stays unprivileg
 
 Inspector can validate the initial blocking configuration against the pinned Apple Silicon engine. Hide! checks the binary digest and runs a private copy in configuration test mode. The configuration declares IPv4 and IPv6 default coverage, rejects all routed traffic, and exposes no proxy or controller listener. The live test still needs to confirm which traffic macOS captures and whether a separate guard prevents egress if the engine exits.
 
+## Experimental system launch
+
+The ordinary preview stays unprivileged. On a controlled Mac with a recovery terminal, the opt-in launcher is `./scripts/system-lab.sh --launch`. It stops on an existing tunnel default or a split-route conflict, runs the scoped checks, and requires an already enabled PF firewall. It installs a root-owned, non-setuid helper in `/Library/PrivilegedHelperTools/org.hideclient.system` and starts the UI as the current user. It never edits sudoers. An expired terminal authorization or a mismatched helper stops activation.
+
+In Overview choose **Connect VPN**, run the endpoint checks, then select **Connect system tunnel** and confirm within 60 seconds. Only a VPN profile with gVisor, numeric carrier addresses, an Ethernet or Wi-Fi uplink and numeric HTTPS DNS is eligible. The system helper accepts the caller UID from sudo, checks the local channel peer, holds an exclusive lock and owns the fixed PF anchor `com.apple/hide.system`. The menu bar and window share the session and Disconnect action.
+
+**Recovery** — An engine crash, quitting without disconnecting or a failed transition can leave the Mac offline. After the session and its interface stop, run `./scripts/system-lab.sh --recover` from the checkout. It checks ownership, obtains the same exclusive lock and clears only the marked Hide anchor when no conflicting routes remain. This explicitly restores ordinary network access. Keep the installed helper for recovery. The launcher refuses to overwrite another build.
+
+No live system session has been verified. Existing PF states, interface-specific traffic and system services can bypass the proposed guard. Do not rely on this lab for privacy. Run it only on a controlled test host where temporary loss of connectivity is acceptable.
+
 ## System route ownership
 
 Inspector reads the Darwin routing table locally after the configuration check. It reports an unscoped utun default or a collision with any required IPv4 or IPv6 half-default. Interface-scoped routes do not count as global defaults. This check cannot rule out more specific routes, application exclusions or existing firewall states.
 
-The helper has an internal system installation path with no command-line entry point. It derives the interface from a newly opened descriptor, checks the guard before every add and after the last one, and verifies all four unscoped prefixes against that interface index. It refuses to replace another route. On error the sender closes the untransferred descriptor. Live route removal, transport reachability, guard enforcement and recovery remain unverified. Keep this path disconnected from the UI until the system guard can survive failures and the scoped lab passes.
+Only the experimental launcher requests system installation. It derives the interface from a newly opened descriptor, checks the guard before every add and after the last one, and verifies all four unscoped prefixes against that interface index. It refuses to replace another route. On error the sender closes the untransferred descriptor. Live route removal, transport reachability, guard enforcement and recovery remain unverified.
 
 ## System guard lifecycle
 
 The system helper prepares a private PF anchor in blocking mode. Startup permits only the selected transport endpoints. The interface owner supplies the new tunnel index, and the guard checks its four routes and lease before and after adding the tunnel exception, then at 500 ms intervals. A failed transition, changed rule listing or closed lease requests blocking rules again. Failed readback leaves protection unverified. Only an explicit disconnect after a shutdown check may clear the anchor.
 
-The combined offline test runs `--check-system-guard` as the ordinary user. It parses the transitions with `pfctl -nv` and simulates readback and engine loss. No system guard is installed. Live activation remains unavailable. Verify existing PF states, rule precedence, real anchor readback, engine lease ownership, route cleanup and independent recovery before exposing privileged activation. A UID exception alone cannot isolate the engine from other processes under that account.
+The combined offline test runs `--check-system-guard` as the ordinary user. It parses the transitions with `pfctl -nv` and simulates readback and engine loss. No system guard is installed. Live activation is confined to the experimental launcher. Verify existing PF states, rule precedence, real anchor readback, engine lease ownership, route cleanup and independent recovery before general use. A UID exception alone cannot isolate the engine from other processes under that account.
 
 ## Native packet engine
 
@@ -38,7 +48,7 @@ Inspector uses a fixed blocking gVisor configuration on a local socket. Overview
 
 After successful VPN checks, the app sends a bounded request containing only the uplink, MTU and one or two numeric transport endpoints to the offline guard. The helper validates those fields and hands back a local packet descriptor on the same control channel. The ordinary user process starts the selected gVisor configuration and waits for the packet reader before requesting the tunnel exception. This stage tests the combined configuration and startup. It does not repeat the traffic probes inside that instance.
 
-During explicit shutdown the helper acknowledges blocking first. The app then stops Mihomo and requests release. The helper requires EOF on the independent engine pipe before release. An unsolicited disconnect or early release fails the session. The preview only dispatches the unprivileged local variant. The internal system variant additionally requires interface disappearance and a route check. Privileged authorization, persistent recovery and independent traffic evidence are still required before enabling it.
+During explicit shutdown the helper acknowledges blocking first. The app then stops Mihomo and requests release. The helper requires EOF on the independent engine pipe before release. An unsolicited disconnect or early release fails the session. The ordinary preview dispatches the unprivileged local variant. The experimental system variant additionally requires interface disappearance and a route check. Privileged authorization and recovery still need live tests and independent traffic evidence.
 
 ## Profile handoff
 

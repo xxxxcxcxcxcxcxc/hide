@@ -4,13 +4,16 @@ import HideEngine
 
 /// One private anchor. Never enable PF, replace the main rules or flush states.
 final class SystemAnchor {
-    private let anchor = "com.apple/hide." + UUID().uuidString.prefix(16)
+    private static let systemName = "com.apple/hide.system"
+    private static let marker = "label \"hide-system-block\""
+    private let anchor: String
     private let offline: Bool
     private var simulated = ""
 
     private init(offline: Bool) throws {
         guard (geteuid() != 0) == offline else { throw WorkerFailure.invalidRequest }
         self.offline = offline
+        anchor = offline ? "com.apple/hide." + UUID().uuidString.prefix(16) : Self.systemName
         guard try inspect().isEmpty else { throw WorkerFailure.invalidRequest }
     }
 
@@ -29,10 +32,27 @@ final class SystemAnchor {
 
     private func replace(_ rules: String) throws -> String {
         let args = ["-a", String(anchor), "-f", "-"]
-        let canonical = try pf(["-n", "-v"] + args, input: rules)
+        let marked = rules.replacingOccurrences(of: "block drop out quick all\n",
+                                               with: "block drop out quick all " + Self.marker + "\n")
+        let canonical = try pf(["-n", "-v"] + args, input: marked)
+        guard rules.isEmpty || canonical.contains(Self.marker) else { throw WorkerFailure.invalidRequest }
         if offline { simulated = canonical }
-        else { _ = try pf(args, input: rules) }
+        else { _ = try pf(args, input: marked) }
         return canonical
+    }
+
+    /// Explicit administrator recovery after a crash. The directory lock
+    /// excludes a second live owner. Never clear an unmarked or foreign anchor.
+    static func recover() throws {
+        let args = ["-a", systemName]
+        let report = try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"])
+        if report.isEmpty { return }
+        guard report.split(separator: "\n").last?.hasSuffix(marker) == true,
+              try SystemRoutes.read().warning == nil else { throw SystemHelper.Failure.recoveryRequired }
+        try LabInterface.run("/sbin/pfctl", args + ["-f", "-"], input: "")
+        guard try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"]).isEmpty else {
+            throw SystemHelper.Failure.recoveryRequired
+        }
     }
 
     static func prepare(uplink: String, uid: uid_t, endpoints: Set<PacketFilterPolicy.Endpoint>,
@@ -114,7 +134,8 @@ final class SystemAnchor {
         }
         let request = try TunnelRequest.receive(from: STDOUT_FILENO)
         if !offline {
-            guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
+            guard request.uplink.hasPrefix("en"), if_nametoindex(request.uplink) != 0,
+                  try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
         }
         let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline)
         do {

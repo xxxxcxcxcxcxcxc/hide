@@ -1,16 +1,21 @@
 import Darwin
 import Foundation
 
-
 /// The engine and its owner hold independent leases. Either closing retires
 /// exceptions. The guard never receives a profile, a PID or an engine path.
 package final class EngineLease {
     package enum Failure: Error { case invalidRequest, lostClient }
     package let lifetime = Pipe()
+    private let system: Bool
     private let channel: FileHandle
     private let guardProcess = Process()
 
-    package init(worker: URL, request: TunnelRequest? = nil) throws {
+    package init(worker: URL, request: TunnelRequest? = nil, system: Bool = false) throws {
+        self.system = system
+        if system {
+            guard let request, request.uplink.hasPrefix("en") else { throw Failure.invalidRequest }
+            try SystemHelper.check(worker: worker)
+        }
         var pair: [Int32] = [-1, -1]
         guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
             throw Failure.invalidRequest
@@ -18,8 +23,14 @@ package final class EngineLease {
         channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
         let peer = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
         defer { try? peer.close() }
-        guardProcess.executableURL = worker
-        guardProcess.arguments = [request == nil ? "--offline-engine-guard" : "--offline-profile-guard"]
+        if system {
+            guardProcess.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+            guardProcess.arguments = ["-n", SystemHelper.path, "--system-profile-guard"]
+        } else {
+            guardProcess.executableURL = worker
+            guardProcess.arguments = [request == nil ? "--offline-engine-guard" : "--offline-profile-guard"]
+        }
+        guardProcess.standardError = FileHandle.nullDevice
         guardProcess.standardInput = lifetime.fileHandleForReading
         guardProcess.standardOutput = peer
         guardProcess.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
@@ -39,8 +50,8 @@ package final class EngineLease {
     package func receiveInterface() throws -> FileHandle {
         let fd = channel.fileDescriptor
         var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&pending, 1, 6000) == 1 else { throw Failure.lostClient }
-        let socket = try PacketHandoff.receive(channel: fd, fixture: true)
+        guard poll(&pending, 1, system ? 20000 : 6000) == 1 else { throw Failure.lostClient }
+        let socket = try PacketHandoff.receive(channel: fd, fixture: !system)
         try Self.expect(1, on: fd)
         return socket
     }

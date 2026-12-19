@@ -54,7 +54,7 @@ enum LabInterface {
         try lendConfigured(mtu: 1380, targets: targets, requireGuard: nil)
     }
 
-    // No CLI dispatch until the system guard and restoration checks are live.
+    // Only the authorized guard can supply this session.
     static func lendSystem(mtu: Int, session: SystemGuard) throws -> UInt32 {
         guard [1280, 1380, 1400, 1500].contains(mtu) else { throw WorkerFailure.invalidRequest }
         do {

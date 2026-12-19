@@ -152,24 +152,31 @@ package final class NativePacketEngine {
 extension NativePacketEngine {
     /// A descriptor from the guard and the engine lifetime pipe share one
     /// session. Keep credentials in the ordinary user process.
-    package static func withLocalInterface(worker: URL, binary: URL, profile: Data,
-                                           request: TunnelRequest, ready: () async throws -> Void) async throws {
+    package static func runProfile(worker: URL, binary: URL, profile: Data, request: TunnelRequest,
+                                   system: Bool, keepRunning: @Sendable (Int32) async throws -> Bool) async throws {
         try Task.checkCancellation()
-        let lease = try EngineLease(worker: worker, request: request)
+        let lease = try EngineLease(worker: worker, request: request, system: system)
         let socket = try lease.receiveInterface()
         defer { try? socket.close() }
         let core = try NativePacketEngine(binary: binary, profile: profile, packetSocket: socket.fileDescriptor,
                                           lifetime: lease.lifetime.fileHandleForWriting)
         do {
             try lease.lifetime.fileHandleForWriting.close()
+            let index = PacketHandoff.index(socket)
             try await core.waitForReader(fd: socket.fileDescriptor)
             try socket.close()
             try lease.activate()
-            try lease.check()
-            guard core.running else { throw EngineLease.Failure.lostClient }
-            try await ready()
-            try lease.check()
-            guard core.running else { throw EngineLease.Failure.lostClient }
+            while true {
+                try Task.checkCancellation()
+                try lease.check()
+                guard core.running else { throw EngineLease.Failure.lostClient }
+                if system {
+                    guard index > 0 else { throw EngineLease.Failure.lostClient }
+                    try SystemRoutes.read().verify(index: UInt32(index))
+                }
+                guard try await keepRunning(index) else { break }
+                try await Task.sleep(for: .milliseconds(300))
+            }
             try await lease.disconnect { try await core.stop() }
         } catch {
             if core.running { try await core.stop() }

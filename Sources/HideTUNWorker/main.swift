@@ -152,6 +152,14 @@ do {
     switch Array(CommandLine.arguments.dropFirst()) {
     case let args where args.count == 3 && ["--guard-lab", "--check-guard"].contains(args[0]):
         try await LabGuard(targets: Array(args.dropFirst()), offline: args[0] == "--check-guard").run()
+    case ["--check-system-host"]:
+        guard geteuid() != 0 else { throw WorkerFailure.invalidRequest }
+        if let warning = try SystemRoutes.read().warning {
+            FileHandle.standardError.write(Data((warning + " System launch stopped.\n").utf8))
+            exit(1)
+        }
+    case ["--system-profile-guard"]: try SystemAuthorization.run(recover: false)
+    case ["--recover-system"]: try SystemAuthorization.run(recover: true)
     case ["--offline-profile-guard"]: try SystemAnchor.serveProfile(uid: geteuid(), offline: true)
     case ["--offline-engine-guard"]: try SystemAnchor.offlineEngineGuard()
     case ["--check-system-guard"]: try SystemAnchor.check()

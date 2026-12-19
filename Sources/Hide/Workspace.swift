@@ -39,6 +39,7 @@ final class Workspace {
     }
     var destination: Destination? = .overview
     var sheet: EditorSheet?
+    let connection = SystemConnection()
     var forUDP = false
 
     init() {
@@ -68,7 +69,7 @@ final class Workspace {
     }
 
     func selectIdentity(_ id: UUID) {
-        guard preferences.identities.contains(where: { $0.id == id }) else { return }
+        guard !connection.busy, preferences.identities.contains(where: { $0.id == id }) else { return }
         preferences.activeID = id
         forUDP = false
     }

@@ -20,6 +20,12 @@ ENGINE = ROOT / ".build/mihomo-check/mihomo"
 
 @unittest.skipIf(os.geteuid() == 0, "Run as a normal user")
 class WorkerTests(unittest.TestCase):
+    def test_system_guard_requires_installed_authorized_helper(self):
+        for action in ("--system-profile-guard", "--recover-system"):
+            result = subprocess.run([WORKER, action], input=b"", capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+
     def test_refuses_untrusted_inputs(self):
         for args in (["--offline", "/usr/bin/true"], ["--interface-only"], ["--lend-utun"], ["--lend-lab"],
                      ["--lend-lab", "0.0.0.0/0", "::/0"], ["--lend-fixture"],

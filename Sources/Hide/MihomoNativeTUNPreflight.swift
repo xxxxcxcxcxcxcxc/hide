@@ -65,7 +65,7 @@ struct MihomoNativeTUNPreflight {
         try await check(workerURL, ["--check-profile", binary.path], in: directory, input: input)
     }
 
-    private static var workerURL: URL {
+    static var workerURL: URL {
         let bundle = Bundle(for: WorkerLifetime.self)
         if bundle.bundleURL.pathExtension == "xctest" {
             return bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("HideTUNWorker")
@@ -93,10 +93,8 @@ struct MihomoNativeTUNPreflight {
                 let request = try TunnelRequest(uplink: uplink, mtu: tunnel.mtu.rawValue,
                                                 endpoints: bound.filterEndpoints())
                 let data = try configuration(vpn: bound, protectedDNS: dns, tunnel: tunnel)
-                try await NativePacketEngine.withLocalInterface(worker: workerURL, binary: binary,
-                                                                 profile: data, request: request) {
-                    try Task.checkCancellation()
-                }
+                try await NativePacketEngine.runProfile(worker: workerURL, binary: binary, profile: data,
+                                                        request: request, system: false) { _ in false }
             } else {
                 try await checkLifecycle()
             }

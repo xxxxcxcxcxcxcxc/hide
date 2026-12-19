@@ -205,3 +205,16 @@ func preparedProfileStartsOnGuardDescriptor() async throws {
     #expect(report.tcp == b.name)
     #expect(report.udp == a.name)
 }
+
+@Test func systemSessionRefusesMissingDNSOrUnsupportedStack() async throws {
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy,
+        candidates: .init(nodes: [server(1)]), resolver: nil, lookup: fixtureRoute) { _, _, _ in true }
+    for stack in TunnelSettings.Stack.allCases {
+        await #expect(throws: MihomoPreflightError.configurationRejected) {
+            try await plan.runSystem(engine: URL(fileURLWithPath: "/unused"), tunnel: .init(stack: stack)) { _ in
+                Issue.record("Unexpected system session")
+                return false
+            }
+        }
+    }
+}

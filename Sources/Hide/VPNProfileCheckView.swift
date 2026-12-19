@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct VPNProfileCheckView: View {
     let identity: Identity
+    let connection: SystemConnection
+    @State private var prepared: (plan: VPNProfileCheck, binary: URL, expires: ContinuousClock.Instant)?
+    @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
     @State private var inputs = ProfileCheckInputs()
     @State private var choosing = false
@@ -29,11 +32,11 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Custom DNS uses a saved VPN with a numeric address. System protection stays off.")
+            Text("Use saved TCP and UDP choices. Auto tries up to three servers. Custom DNS uses a saved VPN with a numeric address. Checks leave system routing unchanged.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
                 .disabled(engine != nil)
-                .onChange(of: inputs) { report = nil; message = "" }
+                .onChange(of: inputs) { report = nil; prepared = nil; message = "" }
             Divider()
             if let report {
                 Group {
@@ -48,6 +51,16 @@ struct VPNProfileCheckView: View {
                 }.lineLimit(1)
                 Text((report.startedProfile ? "Profile started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if SystemConnection.enabled, let report {
+                if report.startedProfile && report.includesDNS {
+                    Button("Connect system tunnel…") { confirming = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(prepared == nil || connection.busy)
+                } else {
+                    Text("System lab requires gVisor, numeric VPN endpoints and numeric HTTPS DNS.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             if !message.isEmpty {
                 Text(message).font(.callout).lineLimit(3).truncationMode(.middle)
@@ -67,8 +80,21 @@ struct VPNProfileCheckView: View {
             }
         }
         .padding(24).frame(width: 460)
+        .confirmationDialog("Route this Mac through the VPN?", isPresented: $confirming) {
+            Button("Connect") {
+                guard let prepared, ContinuousClock.now < prepared.expires else {
+                    message = "Results expired. Check the profile again."
+                    self.prepared = nil
+                    return
+                }
+                connection.connect(plan: prepared.plan, engine: prepared.binary, identity: identity)
+                dismiss()
+            }
+        } message: {
+            Text("Experimental. Changes IPv4, IPv6 and firewall rules. Existing connections may bypass protection. A failure can block internet access until administrator recovery.")
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) {
-            if case .success(let url) = $0 { report = nil; engine = url }
+            if case .success(let url) = $0 { report = nil; prepared = nil; engine = url }
         }
         .task(id: engine) {
             guard let engine else { return }
@@ -106,6 +132,9 @@ struct VPNProfileCheckView: View {
                 message = "Checking the packet engine and firewall rules…"
                 let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings)
                 try Task.checkCancellation()
+                if SystemConnection.enabled && result.startedProfile && result.includesDNS {
+                    prepared = (plan, engine, ContinuousClock.now.advanced(by: .seconds(60)))
+                }
                 report = result
                 message = ""
             } catch {

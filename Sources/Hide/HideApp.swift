@@ -12,7 +12,7 @@ struct HideApp: App {
         .defaultSize(width: 1050, height: 690)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("New Identity") { model.sheet = .identity }
+                Button("New Identity") { model.sheet = .identity }.disabled(model.connection.busy)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
         }
@@ -28,16 +28,22 @@ private struct MenuControls: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text("Design preview · Tunnel inactive")
+        Text(model.connection.title)
+        if model.connection.busy {
+            Button("Disconnect") { model.connection.disconnect() }
+                .disabled(model.connection.phase == .stopping)
+        }
         Picker("Identity", selection: model.identityBinding) {
             ForEach(model.preferences.identities) { identity in
                 Text(identity.name).tag(identity.id)
             }
         }
+        .disabled(model.connection.busy)
         Button("New Identity…") {
             model.sheet = .identity
             openMainWindow()
         }
+        .disabled(model.connection.busy)
         Divider()
         Button("Open Hide!") { openMainWindow() }
     }

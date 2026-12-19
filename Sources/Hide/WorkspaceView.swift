@@ -54,6 +54,23 @@ struct WorkspaceView: View {
         }
         .tint(model.preferences.appearance.accent)
         .frame(minWidth: 720, minHeight: 535)
+        .disabled(model.connection.busy)
+        .safeAreaInset(edge: .top) {
+            if model.connection.phase != .idle {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.connection.title).font(.headline)
+                        Text(model.connection.detail).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if model.connection.busy {
+                        Button("Disconnect") { model.connection.disconnect() }
+                            .disabled(model.connection.phase == .stopping)
+                    }
+                }
+                .padding().background(.regularMaterial)
+            }
+        }
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
                 ImportProfile(model: model, identity: model.identity)
@@ -385,7 +402,7 @@ private struct Overview: View {
     @State private var compactRoute = false
     @State private var checkingProfile = false
     private var checkTitle: String {
-        guard profile.policy.tcp.usesTor else { return "Check VPN profile…" }
+        guard profile.policy.tcp.usesTor else { return SystemConnection.enabled ? "Connect VPN…" : "Check VPN profile…" }
         return profile.policy.udp ? "Check both routes…" : "Check Tor route…"
     }
     private var profile: ConnectionProfile { model.identity.profile }
@@ -394,7 +411,7 @@ private struct Overview: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
-                Label("Tunnel inactive", systemImage: "circle.dotted")
+                Label(model.connection.title, systemImage: model.connection.active ? "network" : "circle.dotted")
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.45)
                     .accessibilityAddTraits(.isHeader)
@@ -464,7 +481,7 @@ private struct Overview: View {
             if profile.policy.tcp.usesTor {
                 TorProfileCheckView(identity: model.identity).id(model.identity.id)
             } else {
-                VPNProfileCheckView(identity: model.identity).id(model.identity.id)
+                VPNProfileCheckView(identity: model.identity, connection: model.connection).id(model.identity.id)
             }
         }
         .onChange(of: model.identity) { checkingProfile = false }
