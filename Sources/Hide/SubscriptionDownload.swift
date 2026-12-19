@@ -24,6 +24,10 @@ enum SubscriptionDownload {
     }
 
     static func decode(_ data: Data) throws -> MihomoImport {
+        guard data.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+        if data.drop(while: { [9, 10, 13, 32].contains($0) }).starts(with: "vpn://".utf8) {
+            return try AmneziaLink.decode(data)
+        }
         do { return try MihomoImport.decode(data) }
         catch { return try VLESSSubscription.decode(data) }
     }

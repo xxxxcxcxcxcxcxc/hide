@@ -2,12 +2,17 @@ import Foundation
 import Yams
 
 enum WireGuardImport {
-    static func decode(_ source: Data) throws -> MihomoImport {
+    static func decode(_ source: Data, extra: [String: String] = [:]) throws -> MihomoImport {
         guard source.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
         guard let text = String(data: source, encoding: .utf8) else { throw WireGuardImportError.invalid }
         let sections = try parse(text)
         var endpoint = try peer(sections.peer)
-        let (interface, omitted) = try localInterface(sections.interface)
+        var local = sections.interface
+        for (key, value) in extra {
+            guard local[key] == nil || local[key] == value else { throw WireGuardImportError.invalid }
+            local[key] = value
+        }
+        let (interface, omitted) = try localInterface(local)
         endpoint.merge(interface) { first, _ in first }
         let node = try MihomoImport.makeEndpoint(Node(endpoint.map { (Node($0.key), $0.value) }))
         return MihomoImport(nodes: [node], rejected: 0, omittedSections: omitted)
@@ -41,9 +46,8 @@ enum WireGuardImport {
     }
 
     private static func localInterface(_ fields: Fields) throws -> ([String: Node], Int) {
-        let options: Set<String> = ["jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
-                                     "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"]
-        let known = options.union(["address", "privatekey", "mtu", "dns"])
+        let aliases = AWGFields.aliases
+        let known = Set(aliases.keys).union(["address", "privatekey", "mtu", "dns"])
         guard Set(fields.keys).isSubset(of: known),
               let addresses = fields["address"], let key = fields["privatekey"] else {
             throw WireGuardImportError.invalid
@@ -55,7 +59,19 @@ enum WireGuardImport {
             guard result[field] == nil else { throw WireGuardImportError.invalid }
             result[field] = Node(address)
         }
-        let amnezia = fields.filter { options.contains($0.key) }
+        var amnezia: Fields = [:]
+        for (field, raw) in fields {
+            guard let key = aliases[field] else { continue }
+            guard amnezia[key] == nil else { throw WireGuardImportError.invalid }
+            if AWGFields.flags.contains(key) && (raw == "1" || raw == "0") {
+                amnezia[key] = raw == "1" ? "true" : "false"
+            } else {
+                amnezia[key] = raw
+            }
+        }
+        if amnezia["version"] == nil && !Set(amnezia.keys).isDisjoint(with: AWGFields.modern) {
+            amnezia["version"] = "3"
+        }
         if !amnezia.isEmpty {
             result["amnezia-wg-option"] = Node(amnezia.map { (Node($0.key), Node($0.value)) })
         }

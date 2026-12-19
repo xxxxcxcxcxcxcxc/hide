@@ -2,6 +2,27 @@ import Foundation
 import Yams
 internal import CYaml
 
+/// Shared allowlist for the Mihomo and single-peer configuration importers.
+enum AWGFields {
+    static let aliases: [String: String] = {
+        var aliases = Dictionary(uniqueKeysWithValues: AWGFields.all.map { ($0, $0) })
+        for name in AWGFields.modern {
+            aliases[name.replacingOccurrences(of: "-", with: "")] = name
+            aliases[name.replacingOccurrences(of: "-", with: "_")] = name
+        }
+        return aliases
+    }()
+    static let sizes: Set<String> = ["jmin", "jmax", "s1", "s2", "s3", "s4"]
+    static let flags: Set<String> = ["random-trailers", "disable-cookies"]
+    static let modern = flags.union(["header-protection-key", "content-padding-addition",
+        "rekey-after-time", "rekey-timeout", "reject-after-time", "keepalive-timeout",
+        "max-handshake-attempts"])
+    static let legacy: Set<String> = ["j1", "j2", "j3", "itime"]
+    static let text = modern.subtracting(flags).union(legacy.subtracting(["itime"]))
+        .union(["h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"])
+    static let all = sizes.union(text).union(flags).union(["jc", "version", "itime"])
+}
+
 struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     let name: String
@@ -243,21 +264,28 @@ struct MihomoImport {
         try copyInteger("persistent-keepalive", range: 0...65535, from: fields, to: &options)
         if let node = fields["amnezia-wg-option"] {
             let amnezia = try mapping(node)
-            let integers: Set<String> = ["version", "jc", "jmin", "jmax", "s1", "s2", "s3", "s4"]
-            let strings: Set<String> = ["h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"]
-            guard !amnezia.isEmpty, Set(amnezia.keys).isSubset(of: integers.union(strings)) else {
+            let keys = Set(amnezia.keys)
+            let version = amnezia["version"]?.int
+            guard !keys.isEmpty, keys.isSubset(of: AWGFields.all),
+                  version == 3 || keys.isDisjoint(with: AWGFields.modern),
+                  (version ?? 1) == 1 || keys.isDisjoint(with: AWGFields.legacy) else {
                 throw MihomoImportError.unsupportedNode
             }
             var projected: [String: ImportedNode.Value] = [:]
-            try copyInteger("version", range: 1...2, from: amnezia, to: &projected)
+            try copyInteger("version", range: 1...3, from: amnezia, to: &projected)
             try copyInteger("jc", range: 0...128, from: amnezia, to: &projected)
-            for field in integers.subtracting(["version", "jc"]) {
+            try copyInteger("itime", range: 0...Int.max, from: amnezia, to: &projected)
+            for field in AWGFields.sizes {
                 try copyInteger(field, range: 0...65535, from: amnezia, to: &projected)
             }
             if let min = amnezia["jmin"]?.int, let max = amnezia["jmax"]?.int, min > max {
                 throw MihomoImportError.unsupportedNode
             }
-            try copyText(strings, from: amnezia, to: &projected)
+            for field in AWGFields.flags where keys.contains(field) {
+                guard let enabled = amnezia[field]?.bool else { throw MihomoImportError.unsupportedNode }
+                projected[field] = .flag(enabled)
+            }
+            try copyText(AWGFields.text, from: amnezia, to: &projected)
             options["amnezia-wg-option"] = .group(projected)
         }
         return options

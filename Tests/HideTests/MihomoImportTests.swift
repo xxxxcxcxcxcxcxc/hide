@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Hide
@@ -71,7 +72,8 @@ func mihomoParsesImportedEndpointTypes() throws {
 
     let sampleNodes = try MihomoImport.decode(Data(sample.utf8)).nodes
     let amneziaNodes = try MihomoImport.decode(Data(exampleAmnezia.utf8)).nodes
-    for node in sampleNodes + amneziaNodes {
+    let modern = try MihomoImport.decode(Data(exampleAmnezia3.utf8)).nodes
+    for node in sampleNodes + amneziaNodes + modern {
         let config = MihomoVPNConfiguration(
             policy: Preset.vpn.policy,
             candidates: VPNCandidates(nodes: [node]),
@@ -142,7 +144,7 @@ proxies:
     #expect(config["allowed-ips"] as? [String] == ["0.0.0.0/0", "::/0"])
     #expect((config["amnezia-wg-option"] as? [String: Any])?["version"] as? Int == 2)
     for malformed in [
-        exampleAmnezia.replacingOccurrences(of: "version: 2", with: "version: 3"),
+        exampleAmnezia.replacingOccurrences(of: "version: 2", with: "version: 4"),
         exampleAmnezia.replacingOccurrences(of: "jmin: 24", with: "jmin: 70"),
         exampleAmnezia.replacingOccurrences(of: "192.0.2.10/32", with: "192.0.2.10/33")
     ] {
@@ -260,5 +262,83 @@ func pinnedMihomoAcceptsImportedVLESSSubscriptionTransports() throws {
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0, "Mihomo rejected an imported VLESS transport.")
+    }
+}
+
+private let exampleAmnezia3 = exampleAmnezia.replacingOccurrences(of: "version: 2", with: """
+version: 3
+      random-trailers: true
+      disable-cookies: false
+""")
+
+@Test func amneziaVersionsPreserveTypesAndRejectMixedSettings() throws {
+    let peer = try #require(MihomoImport.decode(Data(exampleAmnezia3.utf8)).nodes.first)
+    guard case .group(let opts) = peer.options["amnezia-wg-option"] else {
+        Issue.record("Missing AmneziaWG options")
+        return
+    }
+    #expect(opts["random-trailers"] == .flag(true))
+    #expect(opts["disable-cookies"] == .flag(false))
+    #expect(opts["version"] == .integer(3))
+    let old = exampleAmnezia.replacingOccurrences(of: "version: 2", with: "version: 1\n      itime: 100")
+    #expect(try MihomoImport.decode(Data(old.utf8)).nodes.count == 1)
+    for bad in ["version: 2\n      itime: 1", "version: 3\n      j1: legacy", "random-trailers: true",
+                "version: 3\n      random-trailers: invalid", "version: 1\n      rekey-timeout: '5'"] {
+        let input = exampleAmnezia.replacingOccurrences(of: "version: 2", with: bad)
+        #expect(throws: MihomoImportError.noSupportedNodes) { try MihomoImport.decode(Data(input.utf8)) }
+    }
+}
+
+@Test func amneziaConfAcceptsExplicitVersionAndRefusesAmbiguousAliases() throws {
+    let input = """
+    [Interface]
+    Address = 192.0.2.10/32
+    PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+    Version = 3
+    RandomTrailers = 1
+    DisableCookies = 0
+    [Peer]
+    PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+    Endpoint = 192.0.2.23:51820
+    AllowedIPs = 0.0.0.0/0
+    """
+    let peer = try #require(WireGuardImport.decode(Data(input.utf8)).nodes.first)
+    guard case .group(let opts) = peer.options["amnezia-wg-option"] else {
+        Issue.record("Missing AmneziaWG options")
+        return
+    }
+    #expect(opts["version"] == .integer(3))
+    #expect(opts["random-trailers"] == .flag(true))
+    #expect(opts["disable-cookies"] == .flag(false))
+    let duplicate = input.replacingOccurrences(of: "RandomTrailers = 1", with: "RandomTrailers = 1\nrandom_trailers = 0")
+    #expect(throws: WireGuardImportError.invalid) { try WireGuardImport.decode(Data(duplicate.utf8)) }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func amneziaPacketEngineContactsOnlyLocalFixture() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    for profile in [exampleAmnezia, exampleAmnezia3] {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        let port = try LocalListenerPort.bindLoopback(fd)
+        let local = profile.replacingOccurrences(of: "awg.example", with: "127.0.0.1")
+            .replacingOccurrences(of: "51820", with: String(port))
+        let node = try #require(MihomoImport.decode(Data(local.utf8)).nodes.first)
+        let task = Task {
+            try await UDPReachability.verifyPacket(node: node, engine: URL(fileURLWithPath: path),
+                target: UDPEchoTarget(host: "192.0.2.90", port: 12345), route: nil, tunnel: .init())
+        }
+        defer { task.cancel() }
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        var largest = 0
+        while ContinuousClock.now < deadline && largest < 100 {
+            largest = max(largest, recv(fd, &buffer, buffer.count, MSG_DONTWAIT))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        task.cancel()
+        _ = await task.result
+        #expect(largest >= 100)
     }
 }

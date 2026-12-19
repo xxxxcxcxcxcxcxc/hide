@@ -128,6 +128,8 @@ struct ImportProfile: View {
             .pickerStyle(.segmented)
             .onChange(of: format) { _, _ in resetReview() }
             if profile == nil && nodes == nil {
+                Text("Paste a configuration or an Amnezia vpn:// link.")
+                    .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
                     .frame(height: 145)
@@ -204,6 +206,10 @@ struct ImportProfile: View {
         resetReview()
         do {
             let source = Data(text.utf8)
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("vpn://") {
+                nodes = try AmneziaLink.decode(source)
+                return
+            }
             switch format {
             case .mihomo: nodes = try MihomoImport.decode(source)
             case .wireguard: nodes = try WireGuardImport.decode(source)
