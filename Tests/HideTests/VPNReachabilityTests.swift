@@ -334,3 +334,45 @@ func nativePacketEngineRejectsStreamSocketAndHonorsCancellation() async throws {
         try NativePacketEngine(binary: engine, profile: profile, packetSocket: pair[1])
     }
 }
+
+@Test func trafficSnapshotAggregatesOnlyTransportAndRoute() throws {
+    let outbound = "Hide-node-8FA00ACF-56A2-42D2-8E90-27720BE0F052"
+    let data = Data("""
+    {"downloadTotal":128,"uploadTotal":64,"connections":[
+      {"metadata":{"network":"tcp","host":"private.example"},"chains":["\(outbound)","Hide-Fallback"]},
+      {"metadata":{"network":"udp","host":"private.example"},"chains":["\(outbound)"]},
+      {"metadata":{"network":"tcp"},"chains":["Hide-Tor"]},
+      {"metadata":{"network":"unknown"},"chains":["unexpected"]}]}
+    """.utf8)
+    let snapshot = try TrafficSnapshot.decode(data)
+    #expect(snapshot.download == 128 && snapshot.upload == 64)
+    let vpn = try #require(snapshot.routes.first { $0.outbound == outbound })
+    #expect(vpn.tcp == 1 && vpn.udp == 1)
+    #expect(snapshot.routes.first { $0.outbound == "Hide-Tor" }?.tcp == 1)
+    #expect(snapshot.routes.first { $0.outbound == "Unclassified" }?.other == 1)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func nativePacketEngineExposesPrivateTelemetrySocket() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    var pair: [Int32] = [-1, -1]
+    try #require(socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0)
+    defer { close(pair[0]); close(pair[1]) }
+    let engine = try NativePacketEngine(binary: URL(fileURLWithPath: path),
+        profile: MihomoNativeTUNPreflight.configuration(), packetSocket: pair[1], telemetry: true)
+    let socket = try #require(engine.controller)
+    do {
+        var snapshot: TrafficSnapshot?
+        for _ in 0..<20 {
+            snapshot = await TrafficSnapshot.read(socket: socket)
+            if snapshot != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let result = try #require(snapshot)
+        #expect(result.download == 0 && result.upload == 0 && result.routes.isEmpty)
+        try await engine.stop()
+    } catch {
+        try await engine.stop()
+        throw error
+    }
+}

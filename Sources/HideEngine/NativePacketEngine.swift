@@ -5,18 +5,21 @@ import Foundation
 /// belong to the interface owner, never to this process.
 package final class NativePacketEngine {
     private let directory: URL
+    package let controller: URL?
     private var pid: pid_t = 0
 
     package init(binary: URL, profile: Data, packetSocket: Int32, lifetime: FileHandle? = nil,
-                 labDiagnostics: Bool = false) throws {
+                 labDiagnostics: Bool = false, telemetry: Bool = false) throws {
         var type: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         guard geteuid() != 0, packetSocket >= 3,
               getsockopt(packetSocket, SOL_SOCKET, SO_TYPE, &type, &size) == 0, type == SOCK_DGRAM else {
             throw MihomoPreflightError.configurationRejected
         }
-        let data = try Self.configuration(profile: profile, labDiagnostics: labDiagnostics)
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
+        let base = telemetry ? URL(fileURLWithPath: "/private/tmp") : FileManager.default.temporaryDirectory
+        directory = base.appendingPathComponent("Hide-Packets-" + UUID().uuidString)
+        controller = telemetry ? directory.appendingPathComponent("control.sock") : nil
+        let data = try Self.configuration(profile: profile, labDiagnostics: labDiagnostics, controller: controller)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         do {
@@ -32,7 +35,7 @@ package final class NativePacketEngine {
     }
 
     /// Both the syntax checker and the packet reader consume this representation.
-    package static func configuration(profile: Data, labDiagnostics: Bool = false) throws -> Data {
+    package static func configuration(profile: Data, labDiagnostics: Bool = false, controller: URL? = nil) throws -> Data {
         guard var config = try JSONSerialization.jsonObject(with: profile) as? [String: Any],
               var tun = config["tun"] as? [String: Any], tun["enable"] as? Bool == true,
               let rules = config["rules"] as? [String], rules.last == "MATCH,REJECT",
@@ -53,6 +56,7 @@ package final class NativePacketEngine {
         tun.removeValue(forKey: "route-address")
         config["tun"] = tun
         config["log-level"] = labDiagnostics ? "info" : "silent"
+        if let controller { config["external-controller-unix"] = controller.path }
         return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
@@ -153,19 +157,21 @@ extension NativePacketEngine {
     /// A descriptor from the guard and the engine lifetime pipe share one
     /// session. Keep credentials in the ordinary user process.
     package static func runProfile(worker: URL, binary: URL, profile: Data, request: TunnelRequest,
-                                   system: Bool, keepRunning: @Sendable (Int32) async throws -> Bool) async throws {
+                                   system: Bool, observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+                                   keepRunning: @Sendable (Int32) async throws -> Bool) async throws {
         try Task.checkCancellation()
         let lease = try EngineLease(worker: worker, request: request, system: system)
         let socket = try lease.receiveInterface()
         defer { try? socket.close() }
         let core = try NativePacketEngine(binary: binary, profile: profile, packetSocket: socket.fileDescriptor,
-                                          lifetime: lease.lifetime.fileHandleForWriting)
+                                          lifetime: lease.lifetime.fileHandleForWriting, telemetry: system && observe != nil)
         do {
             try lease.lifetime.fileHandleForWriting.close()
             let index = PacketHandoff.index(socket)
             try await core.waitForReader(fd: socket.fileDescriptor)
             try socket.close()
             try lease.activate()
+            var nextReport = ContinuousClock.now
             while true {
                 try Task.checkCancellation()
                 try lease.check()
@@ -175,6 +181,10 @@ extension NativePacketEngine {
                     try SystemRoutes.read().verify(index: UInt32(index))
                 }
                 guard try await keepRunning(index) else { break }
+                if let observe, let controller = core.controller, ContinuousClock.now >= nextReport {
+                    await observe(TrafficSnapshot.read(socket: controller))
+                    nextReport = ContinuousClock.now.advanced(by: .seconds(2))
+                }
                 try await Task.sleep(for: .milliseconds(300))
             }
             try await lease.disconnect { try await core.stop() }

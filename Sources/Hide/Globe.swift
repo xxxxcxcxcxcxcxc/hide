@@ -3,6 +3,8 @@ import SwiftUI
 struct Globe: View {
     let cities: [String]
     let accent: Color
+    var live = false
+    var blocked = false
     private static let pins = ["London": (-0.12,51.5), "Frankfurt": (8.68,50.11),
                                "Stockholm": (18.07,59.33), "Paris": (2.35,48.86)]
     // Orthographic projection showing the Atlantic and Europe, using Natural Earth 1:50m land.
@@ -87,9 +89,13 @@ struct Globe: View {
         }
         .background(.primary.opacity(0.035))
         .overlay {
-            if cities.isEmpty { Text("Blocked by profile").padding().background(.regularMaterial, in: Capsule()) }
+            if cities.isEmpty {
+                Text(live && !blocked ? "Geographic route unavailable" : "Blocked by profile")
+                    .padding().background(.regularMaterial, in: Capsule())
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel(cities.isEmpty ? "Illustrative route, blocked by profile" : "Illustrative route, " + cities.joined(separator: " to "))
+        .accessibilityLabel(live ? (blocked ? "Blocked by profile" : "Geographic route unavailable") :
+            (cities.isEmpty ? "Illustrative route, blocked by profile" : "Illustrative route, " + cities.joined(separator: " to ")))
     }
 }

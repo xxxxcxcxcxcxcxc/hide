@@ -7,6 +7,7 @@ extension TorProfileCheck {
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
                          echo: UDPEchoTarget?, tunnel: TunnelSettings,
                          starting: @escaping @MainActor @Sendable () -> Bool,
+                         observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                          keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard profile.policy.tcp == .tor, profile.bridges != .off, tunnel.stack == .gvisor else {
             throw TorConfigurationError.transportUnavailable
@@ -61,7 +62,7 @@ extension TorProfileCheck {
                                                            isRunning: { await session.isRunning }) else { throw Failure.rejected }
                 guard await starting() else { throw CancellationError() }
                 try await plan.runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session,
-                                         bridge: endpoint, keepRunning: keepRunning)
+                                         bridge: endpoint, observe: observe, keepRunning: keepRunning)
             } catch {
                 try await session.stop()
                 throw error

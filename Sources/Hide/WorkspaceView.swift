@@ -43,7 +43,7 @@ struct WorkspaceView: View {
                     if model.destination ?? .overview == .overview {
                         Overview(model: model)
                     } else {
-                        pageContent(model.destination ?? .overview)
+                        pageContent(model.destination ?? .overview).disabled(model.connection.busy)
                     }
                 }
                 .frame(maxWidth: 1050, alignment: .leading)
@@ -54,13 +54,32 @@ struct WorkspaceView: View {
         }
         .tint(model.preferences.appearance.accent)
         .frame(minWidth: 720, minHeight: 535)
-        .disabled(model.connection.busy)
         .safeAreaInset(edge: .top) {
             if model.connection.phase != .idle {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.connection.title).font(.headline)
                         Text(model.connection.detail).font(.callout).foregroundStyle(.secondary)
+                        if model.connection.active {
+                            if let traffic = model.connection.traffic {
+                                HStack(spacing: 14) {
+                                    Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
+                                          systemImage: "arrow.down").monospacedDigit()
+                                    Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),
+                                          systemImage: "arrow.up").monospacedDigit()
+                                }.font(.caption).foregroundStyle(.secondary)
+                                ForEach(traffic.routes, id: \.outbound) { route in
+                                    HStack {
+                                        Text(model.connection.routeName(route.outbound)).lineLimit(1)
+                                        Text("TCP \(route.tcp) · UDP \(route.udp)" + (route.other > 0 ? " · Other \(route.other)" : ""))
+                                            .monospacedDigit()
+                                    }.font(.caption)
+                                }
+                                if traffic.routes.isEmpty { Text("No active core flows").font(.caption).foregroundStyle(.secondary) }
+                            } else {
+                                Text("Waiting for core telemetry").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     Spacer()
                     if model.connection.busy {
@@ -405,7 +424,12 @@ private struct Overview: View {
         return profile.policy.udp ? "Check both routes…" : "Check Tor route…"
     }
     private var profile: ConnectionProfile { model.identity.profile }
-    private var cities: [String] { profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
+    private var cities: [String] { model.connection.active ? [] : profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
+    private var blocked: Bool { model.forUDP && !profile.policy.udp }
+    private var observedRoutes: [String] {
+        (model.connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }
+            .map { model.connection.routeName($0.outbound) }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -414,7 +438,7 @@ private struct Overview: View {
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.45)
                     .accessibilityAddTraits(.isHeader)
-                identityMenu
+                identityMenu.disabled(model.connection.busy)
             }
             Spacer()
             Button { model.sheet = .identity } label: {
@@ -426,12 +450,13 @@ private struct Overview: View {
                     .background(model.preferences.appearance.accent, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
+            .disabled(model.connection.busy)
         }
         Group {
             if compactRoute {
                 compactRouteView
             } else {
-                Globe(cities: cities, accent: model.preferences.appearance.accent)
+                Globe(cities: cities, accent: model.preferences.appearance.accent, live: model.connection.active, blocked: blocked)
                     .frame(height: 300)
             }
         }
@@ -447,7 +472,7 @@ private struct Overview: View {
                 .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
-                Text("Illustrative route")
+                Text(model.connection.active ? "Live flows · no city data" : "Illustrative route")
                     .font(.callout)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -468,10 +493,12 @@ private struct Overview: View {
             }
             detail("Kill switch", "Not tested") { model.destination = .inspector }
         }
+        .disabled(model.connection.busy)
         HStack {
             Button(checkTitle) {
                 checkingProfile = true
             }
+            .disabled(model.connection.busy)
             Button("View checks") { model.destination = .inspector }
                 .buttonStyle(.link)
                 .foregroundStyle(model.preferences.appearance.accent)
@@ -527,10 +554,12 @@ private struct Overview: View {
 
     private var compactRouteView: some View {
         VStack(spacing: 16) {
-            Image(systemName: cities.isEmpty ? "hand.raised" : "point.3.connected.trianglepath.dotted")
+            Image(systemName: blocked ? "hand.raised" : "point.3.connected.trianglepath.dotted")
                 .font(.largeTitle)
                 .foregroundStyle(model.preferences.appearance.accent)
-            Text(cities.isEmpty ? "Blocked by profile" : cities.joined(separator: "  →  "))
+            Text(model.connection.active ? (blocked ? "Blocked by profile" :
+                observedRoutes.isEmpty ? "No active flows for this transport" : observedRoutes.joined(separator: " · ")) :
+                (cities.isEmpty ? "Blocked by profile" : cities.joined(separator: "  →  ")))
                 .font(.headline)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)

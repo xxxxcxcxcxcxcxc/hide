@@ -10,6 +10,18 @@ final class SystemConnection {
 
     private(set) var phase = Phase.idle
     private(set) var detail = ""
+    private(set) var traffic: TrafficSnapshot?
+    private var routeNames: [String: String] = [:]
+
+    func routeName(_ outbound: String) -> String {
+        routeNames[outbound] ?? (outbound == Route.tor.rawValue ? "Tor" :
+            outbound == Route.torOverVPN.rawValue ? "Tor over VPN" : "Unclassified")
+    }
+
+    private func observe(_ snapshot: TrafficSnapshot?) {
+        guard active else { return }
+        traffic = snapshot
+    }
     var busy: Bool { phase == .starting || phase == .stopping || active }
     var active: Bool {
         if case .active = phase { return true }
@@ -34,18 +46,22 @@ final class SystemConnection {
 
     func connect(plan: VPNProfileCheck, engine: URL, identity: Identity) {
         guard !busy, Self.enabled else { return }
+        routeNames = Dictionary(uniqueKeysWithValues: plan.vpn.candidates.nodes.map { (VPNSelection.server($0).outbound, $0.name) })
         start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked")) {
-            try await plan.runSystem(engine: engine, tunnel: identity.tunnelSettings, keepRunning: $0)
+            try await plan.runSystem(engine: engine, tunnel: identity.tunnelSettings,
+                                     observe: { await self.observe($0) }, keepRunning: $0)
         }
     }
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
                     resolver: CustomDNS, echo: UDPEchoTarget?) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
+        routeNames = candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
-                    echo: echo, tunnel: identity.tunnelSettings, starting: { self.phase == .starting }, keepRunning: keepRunning)
+                    echo: echo, tunnel: identity.tunnelSettings, starting: { self.phase == .starting },
+                    observe: { await self.observe($0) }, keepRunning: keepRunning)
                 return
             }
             let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
@@ -66,17 +82,21 @@ final class SystemConnection {
                 }
             guard self.phase == .starting else { throw CancellationError() }
             try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings,
-                                        starting: { self.phase == .starting }, keepRunning: keepRunning)
+                                        starting: { self.phase == .starting }, observe: { await self.observe($0) }, keepRunning: keepRunning)
         }
     }
 
     private func start(engine: URL, detail connectionDetail: String,
                        run: @escaping (@escaping @MainActor @Sendable (Int32) -> Bool) async throws -> Void) {
         phase = .starting
+        traffic = nil
         self.detail = connectionDetail
         Task {
             let access = engine.startAccessingSecurityScopedResource()
-            defer { if access { engine.stopAccessingSecurityScopedResource() } }
+            defer {
+                if access { engine.stopAccessingSecurityScopedResource() }
+                traffic = nil
+            }
             do {
                 try await run { index in
                     if self.phase == .starting { self.phase = .active(index) }
@@ -115,7 +135,8 @@ final class SystemConnection {
 extension VPNProfileCheck {
     func runSystem(engine: URL, tunnel: TunnelSettings,
                    torPort: UInt16? = nil, tor: TorOverVPNSession? = nil,
-                   bridge: PacketFilterPolicy.Endpoint? = nil, keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
+                   bridge: PacketFilterPolicy.Endpoint? = nil, observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
+                   keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard (torPort == nil) == (tor == nil), let dns, tunnel.stack == .gvisor, vpn.policy.tcp == .vpn else {
             throw MihomoPreflightError.configurationRejected
         }
@@ -141,7 +162,7 @@ extension VPNProfileCheck {
                 protectedDNS: systemDNS, tunnel: tunnel, torPort: torPort, torRoute: torRoute)
         }
         try await NativePacketEngine.runProfile(worker: worker, binary: engine, profile: data,
-                                                 request: request, system: true) { index in
+                                                 request: request, system: true, observe: observe) { index in
             if let tor, !(await tor.isRunning) { throw TorProfileCheck.Failure.torStopped }
             return await keepRunning(index)
         }
@@ -149,6 +170,7 @@ extension VPNProfileCheck {
 
     func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings,
                       starting: @escaping @MainActor @Sendable () -> Bool,
+                      observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                       keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard check.profile.policy.tcp == .chained, dns != nil, tunnel.stack == .gvisor,
               case .server(let entry) = vpn.candidates.route(for: .tcp, verified: vpn.verified),
@@ -174,7 +196,7 @@ extension VPNProfileCheck {
                     throw TorProfileCheck.Failure.rejected
                 }
                 guard await starting() else { throw CancellationError() }
-                try await runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session, keepRunning: keepRunning)
+                try await runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session, observe: observe, keepRunning: keepRunning)
             } catch {
                 try await session.stop()
                 throw error

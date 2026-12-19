@@ -132,3 +132,7 @@ The [PF fixture](../Tests/Fixtures/pf_scoped_lab.conf) contains only reserved te
 Run `python3 scripts/pf-lab-check.py` to validate generated host-specific IPv4 and IPv6 blocking rules with `pfctl -n`. The generator accepts only documentation addresses and does not load rules.
 
 Run `python3 scripts/pf-route-preflight.py` for read-only PF and default-route observations. Depending on system permissions, some information may be unavailable. This diagnostic does not establish guard compatibility, modify the firewall or prove traffic protection.
+
+### Live observations
+
+The system packet reader enables the Mihomo API on a Unix socket below its private 0700 session directory. No TCP controller listener is configured. The app retrieves a bounded local connections snapshot every two seconds and retains only total uploaded/downloaded bytes and counts grouped by transport and recognized outbound. It does not persist the connection destination or process fields. Unknown outbound paths are shown as unclassified. These are core observations and do not establish system-wide capture or geographic location.
