@@ -255,6 +255,18 @@ struct SubscriptionSettings: View {
             return "The device-bound subscription redirected to another origin. Use the provider’s subscription URL."
         case SubscriptionDownloadError.tooLarge, MihomoImportError.tooLarge:
             return "Subscription exceeds the supported size or server limit. Saved servers were kept."
+        case let error as URLError where [.secureConnectionFailed, .serverCertificateHasBadDate,
+                                          .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                                          .serverCertificateNotYetValid, .clientCertificateRejected,
+                                          .clientCertificateRequired].contains(error.code):
+            return "Could not establish a trusted HTTPS connection to the subscription server. Saved servers were kept."
+        case let error as URLError where error.code == .timedOut:
+            return "The subscription request timed out. Check the current network or refresh through a saved VPN. Saved servers were kept."
+        case let error as URLError where [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                                          .notConnectedToInternet, .networkConnectionLost].contains(error.code):
+            return "Cannot reach the subscription server. Check your connection or refresh through a saved VPN. Saved servers were kept."
+        case SubscriptionDownloadError.upstreamUnavailable:
+            return "The selected VPN could not reach the subscription server. Saved servers were kept."
         default:
             return "Subscription import or validation failed. Saved servers were kept."
         }
