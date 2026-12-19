@@ -25,6 +25,17 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
             self.wfile.write(bytes.fromhex("000081800001000100000000") + question +
                              b"\xc0\x0c" + question[-4:] + bytes.fromhex("0000003c00") + bytes([len(address)]) + address)
             return
+        if self.path == "/device-bound":
+            if self.headers.get("User-Agent") != "Happ/1.0 Hide/0.4" or self.headers.get("X-HWID") != "a" * 32:
+                self.send_error(403)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"hy2://sample@node.example:443?sni=node.example#Example")
+            return
+        if self.path == "/unavailable":
+            self.send_error(502)
+            return
         if self.path == "/OpaqueAb12Cd34":
             if self.headers.get("User-Agent") != "mihomo/1.19.35":
                 self.send_error(406)

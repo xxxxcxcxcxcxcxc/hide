@@ -7,6 +7,7 @@ enum IdentitySecret: String, CaseIterable {
     case nodes = "imported-nodes"
     case bridges = "tor-bridges"
     case subscription = "subscription-url"
+    case subscriptionDeviceBinding = "subscription-device-binding"
     case dns = "dns-resolver"
 }
 

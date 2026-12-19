@@ -7,13 +7,16 @@ enum SubscriptionDownload {
     private static let userAgent = "mihomo/1.19.35"
     private static let accept = "application/yaml, text/yaml, text/plain, application/json, */*"
 
-    static func redirectTarget(_ location: String, from url: URL) throws -> URL {
+    static func redirectTarget(_ location: String, from url: URL, device: SubscriptionDevice? = nil) throws -> URL {
         guard location.utf8.count <= 4096,
               !location.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               let absolute = URL(string: location, relativeTo: url)?.absoluteURL else {
             throw SubscriptionDownloadError.invalidURL
         }
         let next = try validatedURL(absolute.absoluteString)
+        if device != nil && (next.host?.lowercased() != url.host?.lowercased() || (next.port ?? 443) != (url.port ?? 443)) {
+            throw SubscriptionDownloadError.deviceRedirect
+        }
         if next.host?.lowercased() != url.host?.lowercased() {
             // A shortened link can move to another named HTTPS host, but not a local or numeric target.
             guard let host = next.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")),
@@ -37,33 +40,34 @@ enum SubscriptionDownload {
 
     /// An explicit initial import is possible before any VPN node exists.
     /// Never call this as a fallback from a failed protected refresh.
-    static func initialImport(address: String) async throws -> MihomoImport {
+    static func initialImport(address: String, device: SubscriptionDevice? = nil) async throws -> MihomoImport {
         var url = try validatedURL(address)
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.httpCookieStorage = nil
         settings.urlCredentialStorage = nil
         settings.urlCache = nil
-        settings.httpAdditionalHeaders = ["User-Agent": userAgent, "Accept": accept]
+        settings.httpAdditionalHeaders = ["User-Agent": device == nil ? userAgent : SubscriptionDevice.userAgent, "Accept": accept]
         settings.timeoutIntervalForResource = 20
         let session = URLSession(configuration: settings, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var visited = Set<URL>()
         for hop in 0...maximumRedirects {
             guard visited.insert(url).inserted else { throw SubscriptionDownloadError.failed }
-            let (bytes, response) = try await session.bytes(for: URLRequest(url: url))
+            var request = URLRequest(url: url)
+            for (name, value) in device?.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
+            let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw SubscriptionDownloadError.failed }
             if [301, 302, 303, 307, 308].contains(http.statusCode) {
                 guard hop < maximumRedirects, let location = http.value(forHTTPHeaderField: "Location") else {
                     throw SubscriptionDownloadError.failed
                 }
                 bytes.task.cancel()
-                url = try redirectTarget(location, from: url)
+                url = try redirectTarget(location, from: url, device: device)
                 continue
             }
-            guard http.statusCode == 200, http.expectedContentLength <= MihomoImport.maxBytes else {
-                throw SubscriptionDownloadError.upstreamUnavailable
-            }
+            guard http.statusCode == 200 else { throw SubscriptionDownloadError.httpStatus(http.statusCode) }
+            guard http.expectedContentLength <= MihomoImport.maxBytes else { throw SubscriptionDownloadError.tooLarge }
             var data = Data()
             for try await byte in bytes {
                 guard data.count < MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
@@ -75,7 +79,7 @@ enum SubscriptionDownload {
     }
 
     static func fetch(address: String, node: ImportedNode, engine: URL,
-                      route: TransportRoute?, resolver: CustomDNS?) async throws -> MihomoImport {
+                      route: TransportRoute?, resolver: CustomDNS?, device: SubscriptionDevice? = nil) async throws -> MihomoImport {
         let url = try validatedURL(address)
         let port = try LocalListenerPort.reserve()
         let dns = try resolver.map {
@@ -85,7 +89,7 @@ enum SubscriptionDownload {
         try await runtime.launch(binary: engine)
         do {
             let data = try await request(url: url, port: runtime.port, username: runtime.username,
-                                         password: runtime.password, resolver: dns, subscription: true, isRunning: { await runtime.isRunning })
+                                         password: runtime.password, resolver: dns, subscription: true, device: device, isRunning: { await runtime.isRunning })
             try await runtime.stop()
             return try decode(data)
         } catch {
@@ -99,6 +103,7 @@ enum SubscriptionDownload {
         if data.drop(while: { [9, 10, 13, 32].contains($0) }).starts(with: "vpn://".utf8) {
             return try AmneziaLink.decode(data)
         }
+        if let xray = try XraySubscription.decodeIfPresent(data) { return xray }
         do { return try MihomoImport.decode(data) }
         catch { return try ProxyLinkSubscription.decode(data) }
     }
@@ -120,8 +125,9 @@ enum SubscriptionDownload {
     /// This layer accepts an injected trust root only for local tests.
     static func request(url: URL, port: UInt16, username: String, password: String,
                         certificateAuthority: URL? = nil, dnsMessage: Bool = false,
-                        resolver: ProtectedDNS? = nil, subscription: Bool = false,
+                        resolver: ProtectedDNS? = nil, subscription: Bool = false, device: SubscriptionDevice? = nil,
                         isRunning: @Sendable () async -> Bool) async throws -> Data {
+        guard device == nil || (subscription && !dnsMessage) else { throw SubscriptionDownloadError.failed }
         var next = url
         var visited = Set<URL>()
         for hop in 0...(subscription ? maximumRedirects : 0) {
@@ -130,20 +136,20 @@ enum SubscriptionDownload {
             do {
                 response = try await requestOnce(url: next, port: port, username: username, password: password,
                                                  certificateAuthority: certificateAuthority, dnsMessage: dnsMessage,
-                                                 resolver: resolver, subscription: subscription, isRunning: isRunning)
+                                                 resolver: resolver, subscription: subscription, device: device, isRunning: isRunning)
             } catch SubscriptionDownloadError.upstreamUnavailable where hop > 0 {
                 throw SubscriptionDownloadError.failed
             }
             guard let redirect = response.redirect else { return response.data }
             guard subscription, hop < maximumRedirects else { throw SubscriptionDownloadError.failed }
-            next = try redirectTarget(redirect, from: next)
+            next = try redirectTarget(redirect, from: next, device: device)
         }
         throw SubscriptionDownloadError.failed
     }
 
     private static func requestOnce(url: URL, port: UInt16, username: String, password: String,
                                     certificateAuthority: URL?, dnsMessage: Bool, resolver: ProtectedDNS?,
-                                    subscription: Bool, isRunning: @Sendable () async -> Bool) async throws -> (data: Data, redirect: String?) {
+                                    subscription: Bool, device: SubscriptionDevice?, isRunning: @Sendable () async -> Bool) async throws -> (data: Data, redirect: String?) {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
@@ -171,7 +177,10 @@ enum SubscriptionDownload {
         fail
         """
         if dnsMessage { config += "\nheader = \"Accept: application/dns-message\"" }
-        if subscription { config += "\nuser-agent = \"\(userAgent)\"\nheader = \"Accept: \(accept)\"" }
+        if subscription {
+            config += "\nuser-agent = \"\(device == nil ? userAgent : SubscriptionDevice.userAgent)\"\nheader = \"Accept: \(accept)\""
+            for (name, value) in device?.headers ?? [:] { config += "\nheader = \"\(name): \(escaped(value))\"" }
+        }
         config += try await ServerDNS.connectionOverride(
             url: url, resolver: resolver, port: port, username: username, password: password,
             certificateAuthority: certificateAuthority, isRunning: isRunning)
@@ -244,6 +253,9 @@ enum SubscriptionDownload {
            http == "000", body.isEmpty {
             throw SubscriptionDownloadError.upstreamUnavailable
         }
+        if subscription, let code = Int(http), (400...599).contains(code) {
+            throw SubscriptionDownloadError.httpStatus(code)
+        }
         guard process.terminationStatus == 0 else { throw SubscriptionDownloadError.failed }
         if subscription, ["301", "302", "303", "307", "308"].contains(http),
            statusParts.count == 2, !statusParts[1].isEmpty {
@@ -256,6 +268,8 @@ enum SubscriptionDownload {
 
 enum SubscriptionDownloadError: Error, Equatable {
     case invalidURL
+    case deviceRedirect
+    case httpStatus(Int)
     case upstreamUnavailable
     case tooLarge
     case failed

@@ -181,12 +181,12 @@ struct MihomoImport {
 
     private static func vless(_ fields: [String: Node]) throws -> [String: ImportedNode.Value] {
         let supported = common.union(["uuid", "udp", "tls", "servername", "flow", "client-fingerprint",
-                                      "network", "reality-opts", "ws-opts", "grpc-opts"])
+                                      "network", "alpn", "reality-opts", "ws-opts", "grpc-opts", "xhttp-opts"])
         try checkKeys(fields, allowed: supported)
         guard let uuid = fields["uuid"]?.string, UUID(uuidString: uuid) != nil,
               fields["tls"]?.bool == true else { throw MihomoImportError.unsupportedNode }
         let network = fields["network"]?.string ?? "tcp"
-        guard ["tcp", "ws", "grpc"].contains(network) else { throw MihomoImportError.unsupportedNode }
+        guard ["tcp", "ws", "grpc", "xhttp"].contains(network) else { throw MihomoImportError.unsupportedNode }
         var options: [String: ImportedNode.Value] = [
             "uuid": .text(uuid), "tls": .flag(true), "network": .text(network)
         ]
@@ -194,15 +194,45 @@ struct MihomoImport {
             guard let enabled = udp.bool else { throw MihomoImportError.unsupportedNode }
             options["udp"] = .flag(enabled)
         }
+        if let alpn = fields["alpn"] {
+            guard case .sequence(let sequence) = alpn, !sequence.isEmpty else { throw MihomoImportError.unsupportedNode }
+            let values = sequence.compactMap(\.string)
+            guard values.count == sequence.count, Set(values).count == values.count,
+                  values.allSatisfy({ ["h2", "http/1.1", "h3"].contains($0) }) else {
+                throw MihomoImportError.unsupportedNode
+            }
+            options["alpn"] = .list(values)
+        }
         try copyText(["servername", "client-fingerprint", "flow"], from: fields, to: &options)
         try copyGroup("reality-opts", keys: ["public-key", "short-id"], from: fields, to: &options)
-        if fields["ws-opts"] != nil {
+        if let websocket = fields["ws-opts"] {
             guard network == "ws" else { throw MihomoImportError.unsupportedNode }
-            try copyGroup("ws-opts", keys: ["path"], from: fields, to: &options)
+            let values = try mapping(websocket)
+            guard Set(values.keys).isSubset(of: ["path", "headers"]) else { throw MihomoImportError.unsupportedNode }
+            var group: [String: ImportedNode.Value] = [:]
+            try copyText(["path"], from: values, to: &group)
+            if let headers = values["headers"] {
+                let headerFields = try mapping(headers)
+                guard Set(headerFields.keys).isSubset(of: ["Host"]) else { throw MihomoImportError.unsupportedNode }
+                var imported: [String: ImportedNode.Value] = [:]
+                try copyText(["Host"], from: headerFields, to: &imported)
+                group["headers"] = .group(imported)
+            }
+            options["ws-opts"] = .group(group)
         }
         if fields["grpc-opts"] != nil {
             guard network == "grpc" else { throw MihomoImportError.unsupportedNode }
             try copyGroup("grpc-opts", keys: ["grpc-service-name"], from: fields, to: &options)
+        }
+        if let xhttp = fields["xhttp-opts"] {
+            guard network == "xhttp" else { throw MihomoImportError.unsupportedNode }
+            let values = try mapping(xhttp)
+            if let mode = values["mode"] {
+                guard let value = mode.string, ["auto", "stream-one", "stream-up", "packet-up"].contains(value) else {
+                    throw MihomoImportError.unsupportedNode
+                }
+            }
+            try copyGroup("xhttp-opts", keys: ["host", "path", "mode"], from: fields, to: &options)
         }
         return options
     }

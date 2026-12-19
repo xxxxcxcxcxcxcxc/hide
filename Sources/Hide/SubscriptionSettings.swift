@@ -9,6 +9,8 @@ struct SubscriptionSettings: View {
     var onServersChanged: () -> Void = {}
     @State private var address = ""
     @State private var saved = false
+    @State private var savedAddress: String?
+    @State private var deviceBinding = false
     @State private var editing = false
     @State private var removing = false
     @State private var error: String?
@@ -54,6 +56,10 @@ struct SubscriptionSettings: View {
             }
             if saved && !editing {
                 Divider()
+                Toggle("Happ-compatible device binding", isOn: Binding(get: { deviceBinding }, set: { changeDeviceBinding($0) }))
+                    .disabled(busy || downloaded != nil)
+                Text("Sends one persistent Hide! installation ID and macOS information to this subscription provider. The provider may count it as a device.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if !servers.isEmpty {
                     ServerChoice(title: "Refresh through", nodes: servers, selection: $selectedServer)
                         .disabled(busy || downloaded != nil)
@@ -108,7 +114,10 @@ struct SubscriptionSettings: View {
         }
         .task(id: identity.id) {
             do {
-                saved = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id) != nil
+                savedAddress = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id)
+                saved = savedAddress != nil
+                let binding = try IdentityVault.load(String.self, secret: .subscriptionDeviceBinding, identity: identity.id)
+                deviceBinding = savedAddress != nil && savedAddress == binding
                 let pool = try VPNCandidates.load(identity.id)
                 servers = pool.nodes
                 selectedServer = pool.preferences.tcp
@@ -137,12 +146,13 @@ struct SubscriptionSettings: View {
                     throw SubscriptionDownloadError.invalidURL
                 }
                 let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let device = try deviceBinding ? SubscriptionDevice.current() : nil
                 let candidates = VPNCandidates(nodes: servers)
                 guard let result = try await candidates.firstSuccess(for: .tcp, selected: selectedServer, perform: { node in
                     try await candidates.withServerRoute(node: node, selected: selectedServer,
                                                          resolver: resolver, engine: engine) { server, route in
                         try await SubscriptionDownload.fetch(address: address, node: server, engine: engine,
-                                                             route: route, resolver: resolver)
+                                                             route: route, resolver: resolver, device: device)
                     }
                 }) else { throw SubscriptionDownloadError.upstreamUnavailable }
                 try Task.checkCancellation()
@@ -153,13 +163,15 @@ struct SubscriptionSettings: View {
                 if !Task.isCancelled { error = "Custom DNS needs a VPN server with a numeric address. Choose one or use Auto." }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = "Subscription download or validation failed. Saved servers were kept."
+                self.error = importError(error)
             }
         }
         .confirmationDialog("Import subscription over your current network?", isPresented: $importing) {
             Button("Import") { initialRequest = UUID() }
         } message: {
-            Text("The subscription provider will see the current connection’s IP address. This action does not change system routing.")
+            Text(deviceBinding
+                 ? "The provider will see the current connection’s IP address and the persistent Hide! device ID. This may register a device on the subscription."
+                 : "The subscription provider will see the current connection’s IP address. This action does not change system routing.")
         }
         .task(id: initialRequest) {
             guard let token = initialRequest else { return }
@@ -167,14 +179,15 @@ struct SubscriptionSettings: View {
             do {
                 guard let subscription = try IdentityVault.load(String.self, secret: .subscription, identity: identity.id)
                 else { throw SubscriptionDownloadError.invalidURL }
-                let result = try await SubscriptionDownload.initialImport(address: subscription)
+                let device = try deviceBinding ? SubscriptionDevice.current() : nil
+                let result = try await SubscriptionDownload.initialImport(address: subscription, device: device)
                 try Task.checkCancellation()
                 downloaded = result
                 downloadedVia = "Current network"
                 error = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = "Subscription import or validation failed. Saved servers were kept."
+                self.error = importError(error)
             }
         }
         .confirmationDialog("Replace saved servers for this identity?", isPresented: $replacing) {
@@ -184,6 +197,9 @@ struct SubscriptionSettings: View {
             Button("Remove subscription", role: .destructive) {
                 do {
                     try IdentityVault.remove(.subscription, identity: identity.id)
+                    try IdentityVault.remove(.subscriptionDeviceBinding, identity: identity.id)
+                    savedAddress = nil
+                    deviceBinding = false
                     saved = false
                     error = nil
                 } catch {
@@ -201,6 +217,8 @@ struct SubscriptionSettings: View {
         }
         do {
             try IdentityVault.save(value, secret: .subscription, identity: identity.id)
+            if savedAddress != value { deviceBinding = false }
+            savedAddress = value
             saved = true
             address = ""
             editing = false
@@ -209,6 +227,36 @@ struct SubscriptionSettings: View {
         } catch {
             self.error = VaultError.unavailable.errorDescription
             return false
+        }
+    }
+
+    private func changeDeviceBinding(_ enabled: Bool) {
+        guard let savedAddress else { return }
+        do {
+            if enabled {
+                try IdentityVault.save(savedAddress, secret: .subscriptionDeviceBinding, identity: identity.id)
+            } else {
+                try IdentityVault.remove(.subscriptionDeviceBinding, identity: identity.id)
+            }
+            deviceBinding = enabled
+            error = nil
+        } catch {
+            self.error = VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func importError(_ failure: Error) -> String {
+        switch failure {
+        case XraySubscription.Failure.deviceBindingRequired:
+            return "The provider requires a device ID. Enable Happ-compatible device binding and import again."
+        case SubscriptionDownloadError.httpStatus(let code):
+            return "Subscription server returned HTTP \(code). Check the link or enable Happ-compatible device binding if required. Saved servers were kept."
+        case SubscriptionDownloadError.deviceRedirect:
+            return "The device-bound subscription redirected to another origin. Use the provider’s subscription URL."
+        case SubscriptionDownloadError.tooLarge, MihomoImportError.tooLarge:
+            return "Subscription exceeds the supported size or server limit. Saved servers were kept."
+        default:
+            return "Subscription import or validation failed. Saved servers were kept."
         }
     }
 
