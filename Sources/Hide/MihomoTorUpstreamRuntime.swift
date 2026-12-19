@@ -7,7 +7,8 @@ actor MihomoTorUpstreamRuntime {
     nonisolated let port: UInt16
     nonisolated let username = UUID().uuidString
     nonisolated let password = UUID().uuidString
-    private let node: ImportedNode
+    private let node: ImportedNode?
+    private let bridge: PacketFilterPolicy.Endpoint?
     private let route: TransportRoute?
     private let udpProbe: UDPEchoTarget?
     private var session: Session?
@@ -24,6 +25,7 @@ actor MihomoTorUpstreamRuntime {
         }
         self.port = port
         self.node = node
+        self.bridge = nil
         self.route = nil
         self.udpProbe = nil
     }
@@ -34,8 +36,21 @@ actor MihomoTorUpstreamRuntime {
         guard udpProbe == nil || probeNode.supportsUDP else { throw MihomoTorUpstreamError.noVerifiedVPN }
         self.port = port
         node = probeNode
+        bridge = nil
         self.route = route
         self.udpProbe = udpProbe
+    }
+
+    /// A direct Tor carrier may connect only to one saved numeric bridge.
+    init(bridge: PacketFilterPolicy.Endpoint, port: UInt16, route: TransportRoute) throws {
+        guard port >= 1024, bridge.carrier == .tcp, route.interface.hasPrefix("en") else {
+            throw MihomoTorUpstreamError.invalidPort
+        }
+        self.port = port
+        self.bridge = bridge
+        self.node = nil
+        self.route = route
+        self.udpProbe = nil
     }
 
     deinit {
@@ -45,8 +60,23 @@ actor MihomoTorUpstreamRuntime {
     var isRunning: Bool { session?.process.isRunning == true }
 
     func configuration() throws -> Data {
-        let name = VPNSelection.server(node).outbound
-        var proxy = node.config(named: name)
+        let name: String
+        var proxy: [String: Any]
+        let rules: [String]
+        if let node {
+            name = VPNSelection.server(node).outbound
+            proxy = node.config(named: name)
+            rules = udpProbe.map { target in
+                ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(\(target.rule),no-resolve)),\(name)", "MATCH,REJECT"]
+            } ?? ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
+        } else if let bridge {
+            name = "Hide-Bridge"
+            proxy = ["name": name, "type": "direct", "udp": false]
+            let cidr = bridge.address.contains(":") ? "IP-CIDR6,\(bridge.address)/128" : "IP-CIDR,\(bridge.address)/32"
+            rules = ["AND,((NETWORK,tcp),(DST-PORT,\(bridge.port)),(\(cidr),no-resolve)),\(name)", "MATCH,REJECT"]
+        } else {
+            throw MihomoTorUpstreamError.noVerifiedVPN
+        }
         if let route { proxy["interface-name"] = route.interface }
         return try JSONSerialization.data(withJSONObject: [
             "mode": "rule",
@@ -57,10 +87,7 @@ actor MihomoTorUpstreamRuntime {
             ]],
             "log-level": "silent",
             "proxies": [proxy],
-            "rules": udpProbe.map { target in
-                ["AND,((NETWORK,udp),(DST-PORT,\(target.port)),(\(target.rule),no-resolve)),\(name)",
-                 "MATCH,REJECT"]
-            } ?? ["NETWORK,tcp,\(name)", "MATCH,REJECT"]
+            "rules": rules
         ], options: [.sortedKeys, .withoutEscapingSlashes])
     }
 

@@ -76,10 +76,10 @@ struct TorProfileCheckView: View {
                     LabeledContent("UDP echo · VPN", value: server).lineLimit(1)
                 }
             }
-            if chained, let connection, SystemConnection.enabled {
+            if let connection, SystemConnection.enabled {
                 Button("Connect system tunnel…") { confirmingSystem = true }
-                    .disabled(connection.busy || request != nil || !inputs.ready(udp: udp))
-                Text("The system lab uses the Tor entry VPN for TCP carrier traffic and the selected UDP VPN if enabled. DNS goes through Tor.")
+                    .disabled(connection.busy || request != nil || !inputs.ready(udp: udp) || (!chained && identity.profile.bridges == .off))
+                Text(chained ? "The system lab uses the Tor entry VPN and the selected UDP VPN if enabled. DNS goes through Tor." : "Direct system Tor requires a saved vanilla bridge. DNS goes through Tor. Hybrid uses the selected VPN for UDP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !message.isEmpty {
@@ -105,10 +105,10 @@ struct TorProfileCheckView: View {
             }
         }
         .padding(24).frame(width: 460)
-        .confirmationDialog("Route this Mac through Tor over VPN?", isPresented: $confirmingSystem) {
+        .confirmationDialog(chained ? "Route this Mac through Tor over VPN?" : "Route this Mac through Tor?", isPresented: $confirmingSystem) {
             Button("Choose Mihomo and connect") { connectRequested = true; choosing = true }
         } message: {
-            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies both routes before applying the system guard.")
+            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies required routes before applying the system guard.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { selection in
             guard case .success(let url) = selection else { return }
@@ -127,7 +127,14 @@ struct TorProfileCheckView: View {
                     let bridges = identity.profile.bridges == .off ? [] :
                         try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
                     let check = TorProfileCheck(profile: identity.profile, bridges: bridges, tor: tor, endpoint: endpoint)
-                    _ = try check.configurations()
+                    if chained {
+                        _ = try check.configurations()
+                    } else {
+                        guard identity.profile.bridges != .off, bridges.contains(where: { $0.transport == .vanilla }) else {
+                            message = "Save a vanilla bridge for direct system Tor."
+                            return
+                        }
+                    }
                     connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
                                           resolver: resolver, echo: inputs.echo)
                     dismiss()

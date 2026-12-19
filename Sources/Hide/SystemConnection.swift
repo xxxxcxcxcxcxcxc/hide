@@ -41,8 +41,13 @@ final class SystemConnection {
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
                     resolver: CustomDNS, echo: UDPEchoTarget?) {
-        guard !busy, Self.enabled, identity.profile.policy.tcp == .chained else { return }
-        start(engine: engine, detail: identity.name + " · Tor over VPN") { keepRunning in
+        guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
+        start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
+            if identity.profile.policy.tcp == .tor {
+                try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
+                    echo: echo, tunnel: identity.tunnelSettings, starting: { self.phase == .starting }, keepRunning: keepRunning)
+                return
+            }
             let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
                 candidates: candidates, resolver: resolver, lookup: TransportRoute.lookup,
                 resolve: { name, dns in
@@ -110,13 +115,14 @@ final class SystemConnection {
 extension VPNProfileCheck {
     func runSystem(engine: URL, tunnel: TunnelSettings,
                    torPort: UInt16? = nil, tor: TorOverVPNSession? = nil,
-                   keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
+                   bridge: PacketFilterPolicy.Endpoint? = nil, keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
         guard (torPort == nil) == (tor == nil), let dns, tunnel.stack == .gvisor, vpn.policy.tcp == .vpn else {
             throw MihomoPreflightError.configurationRejected
         }
         let worker = MihomoNativeTUNPreflight.workerURL
         try SystemHelper.check(worker: worker)
-        let endpoints = try vpn.filterEndpoints()
+        var endpoints = try vpn.filterEndpoints()
+        if let bridge { endpoints.insert(bridge) }
         guard let baseline = observed.values.first, baseline.interface.hasPrefix("en"),
               !endpoints.isEmpty else { throw TransportRoute.Failure.unavailable }
         for endpoint in endpoints {
@@ -127,12 +133,13 @@ extension VPNProfileCheck {
         var bound = vpn
         bound.transportInterface = baseline.interface
         let request = try TunnelRequest(uplink: baseline.interface, mtu: tunnel.mtu.rawValue, endpoints: endpoints)
-        let systemDNS = try torPort == nil ? dns : ProtectedDNS(address: dns.address, outbound: Route.torOverVPN.rawValue)
+        let torRoute: Route = bridge == nil ? .torOverVPN : .tor
+        let systemDNS = try torPort == nil ? dns : ProtectedDNS(address: dns.address, outbound: torRoute.rawValue)
         let data = try MihomoNativeTUNPreflight.configuration(vpn: bound, protectedDNS: systemDNS,
-                                                              tunnel: tunnel, torPort: torPort)
+                                                              tunnel: tunnel, torPort: torPort, torRoute: torRoute)
         if let torPort {
             try await MihomoNativeTUNPreflight.validate(binary: engine, vpn: bound,
-                protectedDNS: systemDNS, tunnel: tunnel, torPort: torPort)
+                protectedDNS: systemDNS, tunnel: tunnel, torPort: torPort, torRoute: torRoute)
         }
         try await NativePacketEngine.runProfile(worker: worker, binary: engine, profile: data,
                                                  request: request, system: true) { index in

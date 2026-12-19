@@ -1,4 +1,5 @@
 import Foundation
+import HideEngine
 
 struct TorBridge: Codable, Equatable {
     enum Transport: String, Codable {
@@ -7,6 +8,17 @@ struct TorBridge: Codable, Equatable {
 
     let transport: Transport
     let line: String
+
+    func directEndpoint() throws -> PacketFilterPolicy.Endpoint {
+        guard transport == .vanilla, try Self.parseList(line) == [self],
+              let endpoint = line.split(separator: " ").first,
+              let split = endpoint.lastIndex(of: ":"),
+              let port = Int(endpoint[endpoint.index(after: split)...]) else {
+            throw TorConfigurationError.transportUnavailable
+        }
+        let host = String(endpoint[..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return try .init(address: host, port: port, carrier: .tcp)
+    }
 
     static func parseList(_ input: String) throws -> [Self] {
         guard input.utf8.count <= 16_384 else { throw BridgeInputError.tooLarge }

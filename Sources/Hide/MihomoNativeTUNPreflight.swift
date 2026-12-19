@@ -5,7 +5,7 @@ import Foundation
 /// Generates the initial blocking configuration for native TUN and checks it without installing routes.
 struct MihomoNativeTUNPreflight {
     static func configuration(vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
-                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil) throws -> Data {
+                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil, torRoute: Route = .torOverVPN) throws -> Data {
         var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
@@ -31,10 +31,11 @@ struct MihomoNativeTUNPreflight {
                 throw MihomoPreflightError.configurationRejected
             }
             if let torPort {
-                guard torPort >= 1024, vpn.geoRoutes == nil, protectedDNS?.outbound == Route.torOverVPN.rawValue else {
+                guard torPort >= 1024, vpn.geoRoutes == nil, [.tor, .torOverVPN].contains(torRoute),
+                      protectedDNS?.outbound == torRoute.rawValue else {
                     throw MihomoPreflightError.configurationRejected
                 }
-                let tor = Route.torOverVPN.rawValue
+                let tor = torRoute.rawValue
                 proxies.append(["name": tor, "type": "socks5", "server": "127.0.0.1",
                                 "port": Int(torPort), "udp": false])
                 result["rules"] = rules.map { $0.hasPrefix("NETWORK,tcp,") ? "NETWORK,tcp," + tor : $0 }
@@ -57,13 +58,13 @@ struct MihomoNativeTUNPreflight {
 
     /// The caller can cancel verification. The checker always runs against a private executable copy.
     static func validate(binary: URL, vpn: MihomoVPNConfiguration? = nil, protectedDNS: ProtectedDNS? = nil,
-                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil) async throws {
+                              tunnel: TunnelSettings = .init(), torPort: UInt16? = nil, torRoute: Route = .torOverVPN) async throws {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Hide-Mihomo-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let data = try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel, torPort: torPort)
+        let data = try configuration(vpn: vpn, protectedDNS: protectedDNS, tunnel: tunnel, torPort: torPort, torRoute: torRoute)
         let path = directory.appendingPathComponent("profile").path
         let fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw MihomoPreflightError.configurationRejected }

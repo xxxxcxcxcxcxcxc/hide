@@ -381,3 +381,33 @@ func torUpstreamRequiresAuthenticationAndNeverRetriesDirectly() async throws {
         }
     }
 }
+
+@Test func directTorSystemUsesOnlyTheSelectedBridgeCarrier() async throws {
+    let fingerprint = String(repeating: "A", count: 40)
+    for (address, cidr) in [("192.0.2.1", "IP-CIDR,192.0.2.1/32"), ("[2001:db8::1]", "IP-CIDR6,2001:db8::1/128")] {
+        let bridge = try #require(TorBridge.parseList("\(address):443 \(fingerprint)").first)
+        let endpoint = try bridge.directEndpoint()
+        let runtime = try MihomoTorUpstreamRuntime(bridge: endpoint, port: LocalListenerPort.reserve(),
+                                                   route: .init(interface: "en0", index: 1))
+        let data = try await runtime.configuration()
+        let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(config["rules"] as? [String] == ["AND,((NETWORK,tcp),(DST-PORT,443),(\(cidr),no-resolve)),Hide-Bridge", "MATCH,REJECT"])
+        let proxy = try #require((config["proxies"] as? [[String: Any]])?.first)
+        #expect(proxy["type"] as? String == "direct")
+        #expect(proxy["interface-name"] as? String == "en0")
+        if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+            try await runtime.launch(binary: URL(fileURLWithPath: path))
+            try await runtime.stop()
+        }
+    }
+    let vpn = MihomoVPNConfiguration(policy: .init(tcp: .vpn, udp: false),
+                                     candidates: .init(nodes: []), verified: .init())
+    let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: Route.tor.rawValue)
+    let bytes = try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns, torPort: 18082, torRoute: .tor)
+    let config = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    #expect(config["rules"] as? [String] == ["NETWORK,udp,REJECT", "NETWORK,tcp,Hide-Tor", "MATCH,REJECT"])
+    if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: vpn,
+                                                    protectedDNS: dns, torPort: 18082, torRoute: .tor)
+    }
+}
