@@ -248,7 +248,13 @@ private func exerciseUDP(stack: TunnelSettings.Stack?, dropFirst: Bool = false, 
     }
     defer { task.cancel() }
     var listener = pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0)
-    try #require(poll(&listener, 1, 1500) == 1)
+    // Let the child task reach connect even when other integration tests
+    // occupy the cooperative thread pool.
+    let deadline = ContinuousClock.now.advanced(by: .milliseconds(1500))
+    while poll(&listener, 1, 0) == 0 && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(listener.revents & Int16(POLLIN) != 0)
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
 }

@@ -5,6 +5,7 @@ import runpy
 from pathlib import Path
 import select
 import signal
+import socket
 import struct
 import subprocess
 import time
@@ -129,6 +130,49 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
             self.assertFalse(directory.exists())
+
+    def test_guard_observes_engine_pipe_without_owner_notification(self):
+        for request in (b"\x02", b"\x03"):
+            owner, peer = socket.socketpair()
+            with self.subTest(request=request), owner, peer:
+                owner.settimeout(5)
+                with subprocess.Popen([WORKER, "--offline-engine-guard"], stdin=subprocess.PIPE,
+                                      stdout=peer, stderr=subprocess.PIPE) as guard:
+                    peer.close()
+                    self.assertEqual(owner.recv(1), b"\x01")
+                    owner.sendall(request)
+                    if request == b"\x02":
+                        self.assertEqual(owner.recv(1), b"\x03")
+                        guard.stdin.close()
+                        self.assertEqual(owner.recv(1), b"\x05")
+                        self.assertEqual(guard.wait(timeout=5), 0)
+                    else:
+                        self.assertEqual(owner.recv(1), b"")
+                        self.assertEqual(guard.wait(timeout=5), 1)
+
+    def test_guard_retires_when_owner_is_suspended_and_core_dies(self):
+        with subprocess.Popen([WORKER, "--offline", ENGINE], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
+            self.assertTrue(select.select([worker.stdout], [], [], 8)[0])
+            core = int(worker.stdout.readline().split()[1])
+            owner = int(subprocess.check_output(["/bin/ps", "-p", str(core), "-o", "ppid="]))
+            children = subprocess.check_output(["/usr/bin/pgrep", "-P", str(owner)]).split()
+            guard, = [int(pid) for pid in children if int(pid) != core]
+            os.kill(owner, signal.SIGSTOP)
+            try:
+                os.kill(core, signal.SIGKILL)
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline:
+                    state = subprocess.run(["/bin/ps", "-p", str(guard), "-o", "state="],
+                                           capture_output=True).stdout.strip()
+                    if not state or state.startswith(b"Z"):
+                        break
+                    time.sleep(.05)
+                else:
+                    self.fail("The guard still depended on the suspended owner")
+            finally:
+                os.kill(owner, signal.SIGCONT)
+            self.assertEqual(worker.wait(timeout=5), 1)
 
     def test_lease(self):
         for action in ("eof", "signal", "child-exit", "stalled-engine", "stop-byte"):

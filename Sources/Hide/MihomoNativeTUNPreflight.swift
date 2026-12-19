@@ -76,12 +76,18 @@ struct MihomoNativeTUNPreflight {
     static func validateProfile(binary: URL, vpn: MihomoVPNConfiguration?, dns: ProtectedDNS?,
                                 tunnel: TunnelSettings,
                                 lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> FilterCheck {
+        func checkLifecycle() async throws {
+            try await check(workerURL, ["--verify-local-handoff", binary.path],
+                            in: FileManager.default.temporaryDirectory, timeout: .seconds(12))
+        }
         guard let vpn else {
             try await validate(binary: binary, protectedDNS: dns, tunnel: tunnel)
+            try await checkLifecycle()
             return try await validateFilter(vpn: nil)
         }
         return try await vpn.withObservedRoutes(lookup: lookup) { bound in
             try await validate(binary: binary, vpn: bound, protectedDNS: dns, tunnel: tunnel)
+            try await checkLifecycle()
             return try await validateFilter(vpn: bound)
         }
     }
@@ -123,13 +129,13 @@ struct MihomoNativeTUNPreflight {
     }
 
     private static func check(_ executable: URL, _ arguments: [String], in directory: URL,
-                              input: FileHandle? = nil) async throws {
+                              input: FileHandle? = nil, timeout: Duration = .seconds(5)) async throws {
         let worker = WorkerLifetime()
         try await worker.start(executable: executable, arguments: arguments,
                                directory: directory, output: .nullDevice, input: input ?? .nullDevice)
         do {
             let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: .seconds(5))
+            let deadline = clock.now.advanced(by: timeout)
             while await worker.isRunning {
                 if clock.now >= deadline { throw MihomoPreflightError.timedOut }
                 try await clock.sleep(for: .milliseconds(50))

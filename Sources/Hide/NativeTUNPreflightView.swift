@@ -10,9 +10,9 @@ struct NativeTUNPreflightView: View {
         var description: String {
             switch self {
             case .idle: "Choose the pinned Mihomo binary to validate a TUN configuration."
-            case .running: "Checking the binary and configuration…"
+            case .running: "Checking configuration and local engine shutdown…"
             case .passed(let filter, let warning):
-                ["Mihomo accepted the configuration. \(filter.description) No rules were installed.", warning]
+                ["Mihomo configuration and local shutdown checks passed. \(filter.description) No rules were installed.", warning]
                     .compactMap { $0 }.joined(separator: " ")
             case .failed(let reason): reason
             }
@@ -49,7 +49,7 @@ struct NativeTUNPreflightView: View {
                         Text("Only the VPN component is checked. This check excludes Tor and its bridges.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("Checks configuration and route conflicts without connecting or changing routes.")
+                    Text("Tests engine shutdown on a local socket. No VPN connection or route changes.")
                         .font(.callout).foregroundStyle(.secondary)
                     if resolver != nil {
                         Toggle("Include saved DNS (numeric address only)", isOn: $useDNS)

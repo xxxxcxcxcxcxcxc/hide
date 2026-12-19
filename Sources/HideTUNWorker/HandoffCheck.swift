@@ -24,18 +24,25 @@ func checkHandoff(binary: URL, offline: Bool) async throws {
         "tun": ["enable": true, "stack": "gvisor", "mtu": 1380],
         "rules": ["MATCH,REJECT"]
     ]
+    signal(SIGPIPE, SIG_IGN)
+    let lease = try offline ? EngineLease(worker: worker) : nil
     let engine = try NativePacketEngine(binary: binary,
-        profile: JSONSerialization.data(withJSONObject: settings), packetSocket: fd)
+        profile: JSONSerialization.data(withJSONObject: settings), packetSocket: fd,
+        lifetime: lease?.lifetime.fileHandleForWriting)
     do {
+        try lease?.lifetime.fileHandleForWriting.close()
         try await waitForReader(engine, fd: fd)
         try socket.close()
+        try lease?.activate()
         try await Task.sleep(for: .milliseconds(200))
         guard engine.running, offline || interfaceExists(index) else { throw WorkerFailure.engineExited }
+        try lease?.check()
     } catch {
         try await engine.stop()
         throw error
     }
     try await engine.stop()
+    try lease?.block(engineExited: true)
     if !offline {
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
         while interfaceExists(index) {

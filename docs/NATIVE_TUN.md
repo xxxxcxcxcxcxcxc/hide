@@ -28,6 +28,12 @@ The offline suite passes a local datagram descriptor between processes on a priv
 
 The combined `--scoped` lab runs the interface handoff before its packet tests. The standalone `--handoff` diagnostic performs only the handoff stage after offline checks. The privileged sender creates a new utun without assigning addresses or routes and exits after passing it to the caller. It accepts no profile or interface name. The unprivileged receiver checks the kernel interface index, starts the pinned engine with blocking rules, closes its own descriptor and checks interface lifetime before and after engine shutdown. This live step has not been verified. A failed transfer stops the lab before any packet routes are installed.
 
+## Independent engine lifetime
+
+The offline worker and the local handoff check start a separate guard process. Mihomo inherits a dedicated pipe writer on descriptor 4. The owner closes its own copy immediately after spawning the core. The guard observes the pipe and the owner control socket independently, so a stopped owner cannot hide core exit. The owner waits for acknowledgement of the blocking transition. Loss of the guard aborts the run.
+
+Inspector and the Overview VPN check run this handoff with a fixed blocking gVisor configuration on a local socket after checking the selected configuration. The offline worker tests also suspend the owner and kill the core, and test the blocking acknowledgement with the control socket still open. The engine and processes are real. PF changes, interface identity and routes are simulated in this test. The privileged lab still uses its separate scoped guard.
+
 ## Profile handoff
 
 The preview embeds `HideTUNWorker` in `Contents/Helpers`. Inspector and Overview pass the generated profile to its unprivileged `--check-profile` mode on standard input. The app opens a private file and unlinks it before writing profile contents. The worker accepts only an unlinked, owner-only regular file of at most 512 KiB. It validates the requested dual-stack route ranges, then uses the packet engine’s serializer to replace automatic routing with descriptor 3 and remove route directives. It runs the pinned Mihomo copy with `-t` in a temporary private directory. The profile is never passed in command arguments or printed. An abrupt loss of the checker can still leave its temporary directory on disk.

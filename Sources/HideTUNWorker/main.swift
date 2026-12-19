@@ -78,8 +78,10 @@ func supervise() async throws {
         let socket = try offline ? PacketHandoff.request(fixtureWorker: worker)
             : PacketHandoff.request(labTargets: scope.map { [$0.v4, $0.v6] } ?? [])
         defer { try? socket.close() }
+        let lease = try offline ? EngineLease(worker: worker) : nil
         let core = try NativePacketEngine(binary: engine, profile: data, packetSocket: socket.fileDescriptor,
-                                          labDiagnostics: scope != nil)
+                                          lifetime: lease?.lifetime.fileHandleForWriting, labDiagnostics: scope != nil)
+        try lease?.lifetime.fileHandleForWriting.close()
         try await waitForReader(core, fd: socket.fileDescriptor)
         let index = PacketHandoff.index(socket)
         try socket.close()
@@ -87,19 +89,25 @@ func supervise() async throws {
             try await TransportRoute.verifyTunnel(index: index, ipv4: scope.v4, ipv6: scope.v6)
             guard core.running else { throw WorkerFailure.engineExited }
         }
+        try lease?.activate()
         if offline { print("child \(core.processIdentifier)") }
         else { print("Hide packet reader ready \(index)") }
         fflush(stdout)
         let deadline = ContinuousClock.now.advanced(by: .seconds(35))
         var nextRouteCheck = ContinuousClock.now.advanced(by: .milliseconds(500))
         while stopping == 0 && ContinuousClock.now < deadline {
-            guard core.running else { throw WorkerFailure.engineExited }
+            guard core.running else {
+                try lease?.block(engineExited: true)
+                throw WorkerFailure.engineExited
+            }
+            try lease?.check()
             if poll(&client, 1, 100) != 0 { break }
             if let scope, ContinuousClock.now >= nextRouteCheck {
                 try await TransportRoute.verifyTunnel(index: index, ipv4: scope.v4, ipv6: scope.v6)
                 nextRouteCheck = ContinuousClock.now.advanced(by: .milliseconds(500))
             }
         }
+        try lease?.block(engineExited: false)
         try await core.stop()
         return
     }
@@ -144,6 +152,7 @@ do {
     switch Array(CommandLine.arguments.dropFirst()) {
     case let args where args.count == 3 && ["--guard-lab", "--check-guard"].contains(args[0]):
         try await LabGuard(targets: Array(args.dropFirst()), offline: args[0] == "--check-guard").run()
+    case ["--offline-engine-guard"]: try SystemAnchor.offlineEngineGuard()
     case ["--check-system-guard"]: try SystemAnchor.check()
     case ["--lend-utun"]: try PacketHandoff.sendNewTunnel()
     case ["--lend-fixture"]: try PacketHandoff.sendFixture()

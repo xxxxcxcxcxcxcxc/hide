@@ -46,18 +46,30 @@ final class SystemAnchor {
 
     /// The index comes from the descriptor owner. The client cannot nominate
     /// an interface. A lost lease always retires exceptions before returning.
-    static func supervise(session: SystemGuard, index: UInt32, lease: Int32) throws {
+    static func supervise(session: SystemGuard, index: UInt32, lease: Int32,
+                          control: Int32, offline: Bool) throws {
+        var events = [pollfd(fd: lease, events: Int16(POLLIN), revents: 0),
+                      pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
         func verify() throws {
-            var event = pollfd(fd: lease, events: Int16(POLLIN), revents: 0)
-            guard lease >= 0, poll(&event, 1, 0) == 0 else { throw WorkerFailure.lostClient }
-            try SystemRoutes.read().verify(index: index)
+            guard poll(&events, 2, 0) == 0 else { throw WorkerFailure.lostClient }
+            if !offline { try SystemRoutes.read().verify(index: index) }
         }
         do {
-            var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
-            guard let pointer = if_indextoname(index, &buffer) else { throw WorkerFailure.invalidRequest }
-            try session.activate(index: index, name: String(cString: pointer), verify: verify)
-            var event = pollfd(fd: lease, events: Int16(POLLIN), revents: 0)
-            while poll(&event, 1, 500) == 0 {
+            guard lease >= 0, control >= 0, (geteuid() != 0) == offline else {
+                throw WorkerFailure.invalidRequest
+            }
+            let name: String
+            if offline { name = "utun7" }
+            else {
+                var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+                guard let pointer = if_indextoname(index, &buffer) else { throw WorkerFailure.invalidRequest }
+                name = String(cString: pointer)
+            }
+            try EngineLease.notify(1, on: control)
+            try EngineLease.expect(2, on: control)
+            try session.activate(index: index, name: name, verify: verify)
+            try EngineLease.notify(3, on: control)
+            while poll(&events, 2, 500) == 0 {
                 try session.monitor(index: index, verify: verify)
             }
         } catch {
@@ -65,6 +77,20 @@ final class SystemAnchor {
             throw error
         }
         try session.block()
+        try EngineLease.notify(5, on: control)
+    }
+
+    static func offlineEngineGuard() throws {
+        signal(SIGPIPE, SIG_IGN)
+        var info = stat()
+        guard geteuid() != 0, fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else {
+            throw WorkerFailure.invalidRequest
+        }
+        let session = try prepare(uplink: "en0", uid: geteuid(), endpoints: [
+            try .init(address: "192.0.2.23", port: 443, carrier: .tcp)
+        ], offline: true)
+        try session.start()
+        try supervise(session: session, index: 17, lease: STDIN_FILENO, control: STDOUT_FILENO, offline: true)
     }
 
     static func check() throws {

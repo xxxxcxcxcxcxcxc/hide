@@ -7,7 +7,8 @@ package final class NativePacketEngine {
     private let directory: URL
     private var pid: pid_t = 0
 
-    package init(binary: URL, profile: Data, packetSocket: Int32, labDiagnostics: Bool = false) throws {
+    package init(binary: URL, profile: Data, packetSocket: Int32, lifetime: FileHandle? = nil,
+                 labDiagnostics: Bool = false) throws {
         var type: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         guard geteuid() != 0, packetSocket >= 3,
@@ -23,7 +24,7 @@ package final class NativePacketEngine {
             let file = directory.appendingPathComponent("config.json")
             try data.write(to: file)
             try Task.checkCancellation()
-            pid = try Self.spawn(core: core, file: file, socket: packetSocket, diagnostics: labDiagnostics)
+            pid = try Self.spawn(core: core, file: file, socket: packetSocket, lifetime: lifetime, diagnostics: labDiagnostics)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -55,7 +56,7 @@ package final class NativePacketEngine {
         return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
-    private static func spawn(core: URL, file: URL, socket: Int32, diagnostics: Bool) throws -> pid_t {
+    private static func spawn(core: URL, file: URL, socket: Int32, lifetime: FileHandle?, diagnostics: Bool) throws -> pid_t {
         func check(_ code: Int32) throws {
             if code != 0 { throw MihomoPreflightError.configurationRejected }
         }
@@ -74,6 +75,15 @@ package final class NativePacketEngine {
             try check(posix_spawn_file_actions_addopen(&actions, Int32(fd), "/dev/null", O_RDWR, 0))
         }
         try check(posix_spawn_file_actions_adddup2(&actions, socket, 3))
+        if let lifetime {
+            let fd = lifetime.fileDescriptor
+            var info = stat()
+            guard fd > 3, fd != socket, fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else {
+                throw MihomoPreflightError.configurationRejected
+            }
+            // fd 4 has no payload. Its last writer disappears with the engine.
+            try check(posix_spawn_file_actions_adddup2(&actions, fd, 4))
+        }
         let home = file.deletingLastPathComponent().path
         let args = [core.path, "-d", home, "-f", file.path].map { strdup($0) }
         let env = (["PATH=/usr/bin:/bin", "HOME=" + home] + (diagnostics ? ["SKIP_SYSTEM_IPV6_CHECK=1"] : [])).map { strdup($0) }
