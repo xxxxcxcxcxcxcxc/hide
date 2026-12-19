@@ -68,6 +68,15 @@ class NativeTunTargets(unittest.TestCase):
         self.assertIn("192.0.2.23/32", config["rules"][0])
         self.assertIn("2001:db8:23::23/128", config["rules"][0])
 
+    def test_host_flag_also_excludes_noncanonical_destination(self):
+        def lookup(_kind, address):
+            if address == "2001:db8:14::14":
+                return {"destination": "2001:db8:14:0::14", "host": True}
+            return {"destination": "default"}
+
+        targets, _ = choose(lookup)
+        self.assertEqual(targets[1][2], "2001:db8:23::23")
+
     def test_lab_refuses_to_replace_all_occupied_candidates(self):
         with self.assertRaisesRegex(RuntimeError, "No unused AF_INET test address"):
             choose(lambda _kind, address: {"destination": address})

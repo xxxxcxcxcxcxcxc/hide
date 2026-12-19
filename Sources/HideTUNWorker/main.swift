@@ -75,16 +75,26 @@ func supervise() async throws {
 
     if !check {
         guard let worker = Bundle.main.executableURL else { throw WorkerFailure.invalidRequest }
+        var phase = "interface handoff"
+        var ready = false
+        defer {
+            if lab && !ready {
+                FileHandle.standardError.write(Data(("Worker: lab startup stopped at " + phase + ".\n").utf8))
+            }
+        }
         let socket = try offline ? PacketHandoff.request(fixtureWorker: worker)
             : PacketHandoff.request(labTargets: scope.map { [$0.v4, $0.v6] } ?? [])
         defer { try? socket.close() }
         let lease = try offline ? EngineLease(worker: worker) : nil
+        phase = "pinned engine start"
         let core = try NativePacketEngine(binary: engine, profile: data, packetSocket: socket.fileDescriptor,
                                           lifetime: lease?.lifetime.fileHandleForWriting, labDiagnostics: scope != nil)
         try lease?.lifetime.fileHandleForWriting.close()
+        phase = "packet reader readiness"
         try await core.waitForReader(fd: socket.fileDescriptor)
         let index = PacketHandoff.index(socket)
         try socket.close()
+        phase = "verification of both host routes"
         if let scope {
             try await TransportRoute.verifyTunnel(index: index, ipv4: scope.v4, ipv6: scope.v6)
             guard core.running else { throw WorkerFailure.engineExited }
@@ -93,6 +103,7 @@ func supervise() async throws {
         if offline { print("child \(core.processIdentifier)") }
         else { print("Hide packet reader ready \(index)") }
         fflush(stdout)
+        ready = true
         let deadline = ContinuousClock.now.advanced(by: .seconds(35))
         var nextRouteCheck = ContinuousClock.now.advanced(by: .milliseconds(500))
         while stopping == 0 && ContinuousClock.now < deadline {

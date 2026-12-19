@@ -115,6 +115,8 @@ def route(family, address):
         key, _, value = line.strip().partition(":")
         if key in {"destination", "mask", "gateway", "interface"}:
             fields[key] = value.strip()
+        elif key == "flags" and "HOST" in value:
+            fields["host"] = True
     return fields
 
 
@@ -123,7 +125,7 @@ def select_targets(lookup=route, interface_only=False):
     for kind, family, choices in TARGET_CHOICES:
         for address in choices:
             baseline = lookup(kind, address)
-            if interface_only or baseline.get("destination") != address:
+            if interface_only or (baseline.get("destination") != address and not baseline.get("host")):
                 result.append(((kind, family, address), baseline))
                 break
         else:
@@ -209,7 +211,7 @@ def confirmed_interface(routes, owned_interfaces):
 
 
 def wait_for_reader(process, log):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 25
     while process.poll() is None and time.monotonic() < deadline:
         ready = re.search(r"^Hide packet reader ready ([1-9][0-9]*)$", log_evidence(log), re.MULTILINE)
         if ready:
@@ -507,6 +509,7 @@ def run_live(probe_family, interface_only):
                 line for line in evidence.splitlines()
                 if line.startswith(("Native TUN lab: ", "Worker: ")) or 'level=error' in line
                 or "[TUN] Tun adapter listening at:" in line
+                or line.startswith("Hide worker rejected")
             ]
             decisions = [
                 line for line in evidence.splitlines()

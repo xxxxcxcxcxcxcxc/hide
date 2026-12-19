@@ -72,8 +72,8 @@ package final class NativePacketEngine {
         defer { posix_spawnattr_destroy(&attributes) }
         try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)))
         for fd in 0...2 {
-            if diagnostics && fd == 1 {
-                try check(posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO))
+            if diagnostics && fd != STDIN_FILENO {
+                try check(posix_spawn_file_actions_addinherit_np(&actions, Int32(fd)))
                 continue
             }
             try check(posix_spawn_file_actions_addopen(&actions, Int32(fd), "/dev/null", O_RDWR, 0))

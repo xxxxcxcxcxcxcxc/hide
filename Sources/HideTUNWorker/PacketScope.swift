@@ -80,15 +80,30 @@ enum LabInterface {
             guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
                 throw WorkerFailure.invalidRequest
             }
-            let existing = try run("/sbin/ifconfig", ["-a"])
+            func step<T>(_ name: String, _ operation: () throws -> T) throws -> T {
+                do { return try operation() }
+                catch {
+                    if requireGuard == nil {
+                        FileHandle.standardError.write(Data(("Worker: lab interface setup failed at " + name + ".\n").utf8))
+                    }
+                    throw error
+                }
+            }
+            let existing = try step("interface inventory") { try run("/sbin/ifconfig", ["-a"]) }
             let words = existing.split(whereSeparator: { $0.isWhitespace })
             guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
                 throw WorkerFailure.invalidRequest
             }
-            if !targets.isEmpty { try checkRoutes(targets[0], targets[1]) }
-            try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
-                                       "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
-            try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
+            if !targets.isEmpty {
+                try step("reserved host route preflight") { try checkRoutes(targets[0], targets[1]) }
+            }
+            _ = try step("IPv4 interface address") {
+                try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
+                                           "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
+            }
+            _ = try step("IPv6 interface address") {
+                try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
+            }
             if let requireGuard {
                 try SystemRoutes.install(index: UInt32(index), name: name, requireGuard: requireGuard) { arguments in
                     try run("/sbin/route", arguments)
@@ -96,7 +111,9 @@ enum LabInterface {
                 return
             }
             for (family, address) in zip(["-inet", "-inet6"], targets) {
-                try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
+                _ = try step(family == "-inet" ? "IPv4 host route" : "IPv6 host route") {
+                    try run("/sbin/route", ["-n", "add", family, "-host", address, "-interface", name])
+                }
             }
         }
         return leasedIndex

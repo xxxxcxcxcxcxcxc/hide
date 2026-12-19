@@ -14,6 +14,12 @@ The launcher preserves an existing VPN and stops if it detects a conflicting def
 
 The command builds the app, verifies the bundled components, runs the local integration suite and scoped administrator test, installs the matching helper, and opens Hide! with system routing enabled. The administrator authentication prompt belongs to macOS. Keep the recovery terminal available. Do not paste real subscription URLs, VPN keys or private bridge information into reports.
 
+If the local suite passed and the scoped administrator check stopped, resume with the rebuilt preview and the scoped live check only:
+
+```sh
+./scripts/system-lab.sh --retry
+```
+
 ## Run the live cases in the same session
 
 Use saved profiles and test destinations you control. Confirm the expected behavior independently of the UI, recording a pass, fail or unavailable result for each applicable case.

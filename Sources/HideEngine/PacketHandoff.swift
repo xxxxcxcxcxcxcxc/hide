@@ -67,13 +67,13 @@ package enum PacketHandoff {
             : ["--lend-fixture"]
         process.standardInput = sender
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardError = labTargets == nil ? FileHandle.nullDevice : FileHandle.standardError
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         try process.run()
         defer { if process.isRunning { process.terminate() } }
         try sender.close()
         var pending = pollfd(fd: pair[0], events: Int16(POLLIN), revents: 0)
-        guard poll(&pending, 1, 5000) > 0 else { throw Failure.timeout }
+        guard poll(&pending, 1, labTargets == nil ? 5000 : 15000) > 0 else { throw Failure.timeout }
         let socket = try receive(channel: pair[0], fixture: fixtureWorker != nil)
         try channel.close()
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
