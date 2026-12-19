@@ -52,7 +52,7 @@ During explicit shutdown the helper acknowledges blocking first. The app then st
 
 ## Profile handoff
 
-The preview embeds `HideTUNWorker` in `Contents/Helpers`. Inspector and Overview pass the generated profile to its unprivileged `--check-profile` mode on standard input. The app opens a private file and unlinks it before writing profile contents. The worker accepts only an unlinked, owner-only regular file of at most 512 KiB. It validates the requested dual-stack route ranges, then uses the packet engine’s serializer to replace automatic routing with descriptor 3 and remove route directives. It runs the pinned Mihomo copy with `-t` in a temporary private directory. The profile is never passed in command arguments or printed. An abrupt loss of the checker can still leave its temporary directory on disk.
+The preview embeds `HideTUNWorker` in `Contents/Helpers`. Inspector and Overview pass the generated profile to its unprivileged `--check-profile` mode on standard input. The app opens a private file and unlinks it before writing profile contents. The worker accepts only an unlinked, owner-only regular file of at most 16 MiB. It validates the requested dual-stack route ranges, then uses the packet engine’s serializer to replace automatic routing with descriptor 3 and remove route directives. It runs the pinned Mihomo copy with `-t` in a temporary private directory. The profile is never passed in command arguments or printed. An abrupt loss of the checker can still leave its temporary directory on disk.
 
 This input is for syntax checks only. The privileged lab refuses this mode and continues to generate its own fixed settings. A successful exit confirms that the engine accepted the configuration. It does not indicate a running tunnel.
 

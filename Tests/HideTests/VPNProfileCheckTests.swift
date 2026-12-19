@@ -218,3 +218,45 @@ func preparedProfileStartsOnGuardDescriptor() async throws {
         }
     }
 }
+
+@Test func geoRoutesRejectRuleInjectionAndMissingSelection() throws {
+    for entry in ["DIRECT", "DOMAIN,example.com,DIRECT", "+.a..b", "0.0.0.0/33", "::/129", "bad\0.test"] {
+        #expect(throws: GeoRoutes.Failure.self) { try GeoRoutes(data: Data(entry.utf8), serverID: nil) }
+    }
+    let routes = try GeoRoutes(data: Data("192.0.2.0/24\n+.example.test".utf8), serverID: UUID())
+    #expect(throws: GeoRoutes.Failure.missingServer) {
+        try routes.node(in: .init(nodes: [server(1)]), udp: false)
+    }
+}
+
+@Test func geoRoutesKeepDefaultAndSplitProbesIndependent() async throws {
+    let main = server(1), alternate = server(2)
+    let pool = VPNCandidates(nodes: [alternate, main], preferences: .init(tcp: main.id, udp: main.id))
+    let routes = try GeoRoutes(data: Data("# test\n192.0.2.0/24\n2001:db8::/32\n+.example.test\nx.example".utf8),
+                               serverID: alternate.id)
+    var probes = [UUID]()
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: pool,
+        resolver: nil, geoRoutes: routes, lookup: fixtureRoute) { _, node, _ in
+            probes.append(node.id)
+            return true
+        }
+    #expect(probes == [main.id, main.id, alternate.id, alternate.id])
+    #expect(try plan.vpn.filterEndpoints().count == 2)
+    let data = try MihomoNativeTUNPreflight.configuration(vpn: plan.vpn)
+    let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let rules = try #require(config["rules"] as? [String])
+    let other = VPNSelection.server(alternate).outbound
+    let primary = VPNSelection.server(main).outbound
+    #expect(rules == ["AND,((NETWORK,tcp),(RULE-SET,HideSites)),\(other)",
+                      "AND,((NETWORK,udp),(RULE-SET,HideSites)),\(other)",
+                      "AND,((NETWORK,tcp),(RULE-SET,HideIPs,no-resolve)),\(other)",
+                      "AND,((NETWORK,udp),(RULE-SET,HideIPs,no-resolve)),\(other)",
+                      "NETWORK,udp,\(primary)", "NETWORK,tcp,\(primary)", "MATCH,REJECT"])
+    if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: plan.vpn)
+    }
+    await #expect(throws: GeoRoutes.Failure.checkFailed) {
+        try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: pool, resolver: nil,
+            geoRoutes: routes, lookup: fixtureRoute) { _, node, _ in node.id == main.id }
+    }
+}

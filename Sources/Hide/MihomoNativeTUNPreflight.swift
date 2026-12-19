@@ -32,6 +32,7 @@ struct MihomoNativeTUNPreflight {
             }
             result["rules"] = rules
             result["proxies"] = proxies
+            result["rule-providers"] = rendered["rule-providers"]
             if let dns = protectedDNS {
                 guard proxies.contains(where: { $0["name"] as? String == dns.outbound }) else {
                     throw MihomoPreflightError.configurationRejected

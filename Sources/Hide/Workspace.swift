@@ -94,7 +94,8 @@ final class Workspace {
     func removeIdentity(_ id: UUID) throws {
         guard preferences.identities.count > 1,
               preferences.identities.contains(where: { $0.id == id }) else { return }
-        for secret in IdentitySecret.allCases {
+        try GeoRouteStore.save(nil, server: nil, identity: id)
+        for secret in IdentitySecret.allCases where secret != .geoRoutes {
             try IdentityVault.remove(secret, identity: id)
         }
         preferences.identities.removeAll { $0.id == id }

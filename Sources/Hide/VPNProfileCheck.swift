@@ -15,6 +15,7 @@ struct VPNProfileCheck {
     let observed: [String: TransportRoute]
 
     static func prepare(policy: Policy, candidates: VPNCandidates, resolver: CustomDNS?,
+                        geoRoutes: GeoRoutes? = nil,
                         lookup: (String) async throws -> TransportRoute,
                         resolve: (String, CustomDNS) async throws -> String = { _, _ in
                             throw ServerDNS.Failure.missingBootstrap
@@ -30,6 +31,7 @@ struct VPNProfileCheck {
             do { _ = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound) }
             catch { throw Failure.invalidDNS }
         }
+        let split = try geoRoutes?.node(in: candidates, udp: policy.udp)
         var pinned: [String: String] = [:]
         var observed: [String: TransportRoute] = [:]
         func check(_ transport: Transport, _ original: ImportedNode) async throws -> Bool? {
@@ -76,18 +78,38 @@ struct VPNProfileCheck {
             verified.udp.insert(udp.node.id)
             udpName = udp.node.name
         }
+        let defaultUDP = verified.udp.first
+        // Keep the primary selection fixed even when the split server
+        // precedes it in the imported list.
+        if let split {
+            if !verified.tcp.contains(split.id) {
+                guard try await check(.tcp, split) == true else { throw GeoRoutes.Failure.checkFailed }
+                verified.tcp.insert(split.id)
+            }
+            if policy.udp && !verified.udp.contains(split.id) {
+                guard try await check(.udp, split) == true else { throw GeoRoutes.Failure.checkFailed }
+                verified.udp.insert(split.id)
+            }
+        }
         try Task.checkCancellation()
         let prepared = try candidates.nodes.map { node in
             guard let ip = pinned[node.server] else { return node }
             return try node.pinningServer(to: ip)
         }
-        return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared, preferences: candidates.preferences), verified: verified),
+        var choices = candidates.preferences
+        if split != nil {
+            choices.tcp = tcp.node.id
+            choices.udp = defaultUDP
+        }
+        return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared, preferences: choices),
+                               verified: verified, geoRoutes: geoRoutes),
                     dns: dns, tcp: tcp.node.name, udp: udpName, resolvedCount: pinned.count, observed: observed)
     }
 
     struct Report {
         let tcp: String
         let udp: String?
+        let splitRoute: String?
         let includesDNS: Bool
         let resolvedCount: Int
         let filter: MihomoNativeTUNPreflight.FilterCheck
@@ -105,6 +127,9 @@ struct VPNProfileCheck {
         try Task.checkCancellation()
         let started: Bool
         if case .numeric = filter { started = tunnel.stack == .gvisor } else { started = false }
-        return Report(tcp: tcp, udp: udp, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
+        let split = try vpn.geoRoutes.map { routes in
+            try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.name ?? "Block"
+        }
+        return Report(tcp: tcp, udp: udp, splitRoute: split, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
     }
 }

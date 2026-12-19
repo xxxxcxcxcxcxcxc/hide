@@ -10,6 +10,16 @@ struct MihomoVPNConfiguration {
     /// Its continued availability and actual route still require independent runtime checks.
     var transportInterface: String? = nil
 
+    var geoRoutes: GeoRoutes? = nil
+
+    private func splitSelection() throws -> VPNSelection {
+        guard let node = try geoRoutes?.node(in: candidates, udp: policy.udp) else { return .block }
+        guard verified.tcp.contains(node.id), !policy.udp || verified.udp.contains(node.id) else {
+            throw GeoRoutes.Failure.checkFailed
+        }
+        return .server(node)
+    }
+
     private func selections() throws -> (VPNSelection, VPNSelection) {
         guard !policy.tcp.usesTor else { throw MihomoVPNConfigurationError.requiresTorRuntime }
         return (candidates.route(for: .tcp, verified: verified),
@@ -18,7 +28,8 @@ struct MihomoVPNConfiguration {
 
     func filterEndpoints() throws -> Set<PacketFilterPolicy.Endpoint> {
         let (tcp, udp) = try selections()
-        return try Set([tcp, udp].compactMap { selection in
+        let split = try splitSelection()
+        let endpoints = try Set<PacketFilterPolicy.Endpoint>([tcp, udp, split].compactMap { selection in
             guard case .server(let node) = selection else { return nil }
             // The outer protocol is independent of the traffic inside the VPN.
             let carrier: PacketFilterPolicy.Carrier = switch node.kind {
@@ -27,6 +38,8 @@ struct MihomoVPNConfiguration {
             }
             return try PacketFilterPolicy.Endpoint(address: node.server, port: node.port, carrier: carrier)
         })
+        guard endpoints.count <= 2 else { throw GeoRoutes.Failure.tooManyCarriers }
+        return endpoints
     }
 
     /// Only the selected numeric carriers need a route. Never resolve a name
@@ -74,7 +87,8 @@ struct MihomoVPNConfiguration {
         let (tcp, udp) = try selections()
         var proxies: [[String: Any]] = []
         var emittedNames = Set<String>()
-        for selection in [tcp, udp] {
+        let split = try splitSelection()
+        for selection in [tcp, udp, split] {
             if case .server(let node) = selection, emittedNames.insert(selection.outbound).inserted {
                 var config = node.config(named: selection.outbound)
                 if let transportInterface { config["interface-name"] = transportInterface }
@@ -82,12 +96,14 @@ struct MihomoVPNConfiguration {
             }
         }
 
-        return try JSONSerialization.data(withJSONObject: [
+        var result: [String: Any] = [
             "mode": "rule",
             "allow-lan": false,
             "proxies": proxies,
             "rules": ["NETWORK,udp,\(udp.outbound)", "NETWORK,tcp,\(tcp.outbound)", "MATCH,REJECT"]
-        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        ]
+        geoRoutes?.apply(to: &result, outbound: split.outbound, udp: policy.udp)
+        return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 }
 

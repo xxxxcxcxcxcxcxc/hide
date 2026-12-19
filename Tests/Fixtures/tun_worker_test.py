@@ -74,7 +74,7 @@ class WorkerTests(unittest.TestCase):
         command = [WORKER, "--check-profile", ENGINE]
         data = json.dumps(profile).encode()
         with tempfile.TemporaryFile() as source:
-            for body, expected in [(data, 0), (b"", 1), (b" " * 524289, 1),
+            for body, expected in [(data, 0), (b"", 1), (b" " * (16 * 1024 * 1024 + 1), 1),
                                    (json.dumps(dict(profile, listeners=[])).encode(), 1),
                                    (json.dumps(dict(profile, rules=["MATCH,DIRECT"])).encode(), 1)]:
                 source.seek(0)

@@ -43,6 +43,9 @@ struct VPNProfileCheckView: View {
                     LabeledContent("HTTPS 204", value: report.tcp)
                     LabeledContent(report.udp == nil ? "UDP policy" : "UDP echo",
                                    value: report.udp ?? "Block · no probe sent")
+                    if let split = report.splitRoute {
+                        LabeledContent("GeoIP & GeoSite", value: split)
+                    }
                     if report.resolvedCount > 0 {
                         LabeledContent("Names resolved via VPN", value: String(report.resolvedCount))
                     } else {
@@ -108,9 +111,10 @@ struct VPNProfileCheckView: View {
                 let candidates = try VPNCandidates.load(identity.id)
                 guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
                 let dns = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let geo = try await Task.detached { [id = identity.id] in try GeoRouteStore.load(id) }.value
                 let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: candidates, resolver: dns, lookup: TransportRoute.lookup,
+                    candidates: candidates, resolver: dns, geoRoutes: geo, lookup: TransportRoute.lookup,
                     resolve: { name, resolver in
                         message = "Resolving the server through a saved VPN…"
                         return try await ServerDNS.resolve(host: name, resolver: resolver,
@@ -141,6 +145,7 @@ struct VPNProfileCheckView: View {
                 guard !Task.isCancelled else { return }
                 message = switch error {
                 case let error as VPNCandidates.Unavailable: error.localizedDescription
+                case let error as GeoRoutes.Failure: error.localizedDescription
                 case let route as TransportRoute.Failure: route.localizedDescription
                 case ServerDNS.Failure.missingBootstrap: "Custom DNS needs a saved VPN server with a numeric address."
                 case is ServerDNS.Failure, is SubscriptionDownloadError: "The VPN DNS lookup failed. No system DNS retry."

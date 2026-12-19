@@ -2,6 +2,7 @@ import Foundation
 import Security
 
 enum IdentitySecret: String, CaseIterable {
+    case geoRoutes = "geo-routing-list"
     case vpnPreferences = "vpn-server-preferences"
     case nodes = "imported-nodes"
     case bridges = "tor-bridges"

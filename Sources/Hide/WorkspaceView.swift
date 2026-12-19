@@ -257,9 +257,8 @@ struct WorkspaceView: View {
             }
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             Button("Edit routes…") { model.sheet = .profile }
+            GeoRouteSettings(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
         case .bridges:
-            Label("Bridge discovery is inactive in the preview", systemImage: "network.slash")
-                .font(.callout).foregroundStyle(.secondary)
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
             BridgeDiagnosticView(identity: model.identity).id(model.identity.id.uuidString + model.identity.profile.policy.tcp.rawValue).padding(18).hidePanel()
         case .inspector:
