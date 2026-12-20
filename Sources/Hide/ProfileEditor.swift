@@ -113,6 +113,7 @@ struct ImportProfile: View {
     @State private var nodes: MihomoImport?
     @State private var choosing = false
     @State private var replacing = false
+    @State private var saving = false
 
     init(model: Workspace, identity: Identity) {
         self.model = model
@@ -137,6 +138,7 @@ struct ImportProfile: View {
                     .accessibilityLabel("Configuration text")
             }
             if let error { Text(error).foregroundStyle(.red) }
+            if saving { ProgressView("Accessing Keychain…") }
             if let profile { PolicyRows(policy: profile.policy) }
             if let nodes {
                 Text("\(nodes.nodes.count) supported servers · \(nodes.rejected) skipped")
@@ -157,7 +159,7 @@ struct ImportProfile: View {
                     }
                     .buttonStyle(.borderedProminent)
                 } else if let nodes {
-                    Button("Save to \(identity.name)") { prepareSave(nodes) }
+                    Button("Save to \(identity.name)") { Task { await prepareSave(nodes) } }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Button("Review") { review() }.disabled(text.isEmpty)
@@ -166,6 +168,8 @@ struct ImportProfile: View {
         }
         .padding(24)
         .frame(width: 510)
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.json, .yaml, UTType(filenameExtension: "conf") ?? .plainText]) { result in
             do {
                 let url = try result.get()
@@ -189,8 +193,8 @@ struct ImportProfile: View {
             }
         }
         .confirmationDialog("Import servers for \(identity.name)", isPresented: $replacing) {
-            Button("Add new servers") { if let nodes { save(nodes, merge: true) } }
-            Button("Replace manual servers") { if let nodes { save(nodes) } }
+            Button("Add new servers") { if let nodes { Task { await save(nodes, merge: true) } } }
+            Button("Replace manual servers") { if let nodes { Task { await save(nodes) } } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Add to the manual server list or replace that list. Subscription server lists stay separate.")
@@ -229,18 +233,26 @@ struct ImportProfile: View {
         }
     }
 
-    private func prepareSave(_ importResult: MihomoImport) {
+    private func prepareSave(_ importResult: MihomoImport) async {
+        saving = true
+        defer { saving = false }
         do {
-            if try ServerLibrary.load(identity.id).manualNodes.isEmpty { save(importResult) }
+            if try await IdentityVault.perform({ [id = identity.id] in try ServerLibrary.load(id).manualNodes.isEmpty }) {
+                await save(importResult, merge: true)
+            }
             else { replacing = true }
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }
     }
 
-    private func save(_ importResult: MihomoImport, merge: Bool = false) {
+    private func save(_ importResult: MihomoImport, merge: Bool = false) async {
+        saving = true
+        defer { saving = false }
         do {
-            try ServerLibrary.update(identity.id) { try $0.importManual(importResult.nodes, replace: !merge) }
+            _ = try await IdentityVault.perform { [id = identity.id, nodes = importResult.nodes] in
+                try ServerLibrary.update(id) { try $0.importManual(nodes, replace: !merge) }
+            }
             model.serverRevision += 1
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()

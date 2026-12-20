@@ -112,6 +112,17 @@ final class SystemConnection {
 
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--system-lab") }
 
+    #if DEBUG
+    static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String]) -> SystemConnection {
+        let connection = SystemConnection()
+        connection.phase = .active(-1)
+        connection.detail = detail
+        connection.traffic = traffic
+        connection.routeNames = routeNames
+        return connection
+    }
+    #endif
+
     private func setVPNLocations(_ nodes: [ImportedNode]) async {
         let byAddress = await Task.detached { GeoLocation.lookup(nodes.map(\.server)) }.value
         vpnLocations = nodes.reduce(into: [:]) { result, node in
@@ -131,12 +142,15 @@ final class SystemConnection {
     }
 
     private func selection(for identity: Identity) async throws -> StagedSystemSelection {
-        let nodes = try VPNCandidates.load(identity.id)
-        let dns = try CustomDNS.effective(identity: identity.id)
-        let geo = identity.profile.policy.tcp == .vpn
-            ? try await Task.detached { try GeoRouteStore.load(identity.id) }.value : nil
-        let bridges = identity.profile.bridges == .off ? [] :
-            try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+        let (nodes, dns, geo, bridges) = try await IdentityVault.perform {
+            let nodes = try VPNCandidates.load(identity.id)
+            let dns = try CustomDNS.effective(identity: identity.id)
+            let geo = identity.profile.policy.tcp == .vpn ? try GeoRouteStore.load(identity.id) : nil
+            let bridges = identity.profile.bridges == .off ? [] :
+                try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+            return (nodes, dns, geo, bridges)
+        }
+        try Task.checkCancellation()
         let publicCatalog: [TorBridge]
         if active, identity.profile.policy.tcp == .tor, identity.profile.bridges == .automatic,
            TorDirectRuntime.preferredObfs4() != nil {

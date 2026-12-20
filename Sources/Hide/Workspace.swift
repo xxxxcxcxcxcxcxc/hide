@@ -30,6 +30,10 @@ enum EditorSheet: String, Identifiable {
 final class Workspace {
     private static let key = "hide.preview.preferences.v1"
 
+    enum KeychainAccess { case warning, checking, denied, ready }
+    private(set) var keychainAccess = KeychainAccess.warning
+    private(set) var removingIdentity = false
+
     var preferences: Preferences {
         didSet {
             if let data = try? JSONEncoder().encode(preferences) {
@@ -41,16 +45,30 @@ final class Workspace {
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
-    let connection = SystemConnection()
+    let connection: SystemConnection
     var forUDP = false
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+    init(preferences: Preferences? = nil, connection: SystemConnection? = nil) {
+        self.connection = connection ?? SystemConnection()
+        if let preferences {
+            self.preferences = preferences
+        } else if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Preferences.self, from: data),
            !saved.identities.isEmpty {
-            preferences = saved
+            self.preferences = saved
         } else {
-            preferences = Preferences()
+            self.preferences = Preferences()
+        }
+    }
+
+    func unlockKeychain(check: @escaping @Sendable (UUID) throws -> Void = IdentityVault.verifyAccess) async {
+        guard keychainAccess == .warning || keychainAccess == .denied else { return }
+        keychainAccess = .checking
+        do {
+            try await IdentityVault.perform { [id = identity.id] in try check(id) }
+            keychainAccess = .ready
+        } catch {
+            keychainAccess = .denied
         }
     }
 
@@ -100,12 +118,16 @@ final class Workspace {
         return true
     }
 
-    func removeIdentity(_ id: UUID) throws {
-        guard preferences.identities.count > 1,
+    func removeIdentity(_ id: UUID) async throws {
+        guard !removingIdentity, preferences.identities.count > 1,
               preferences.identities.contains(where: { $0.id == id }) else { return }
-        try GeoRouteStore.save(nil, server: nil, identity: id)
-        for secret in IdentitySecret.allCases where secret != .geoRoutes {
-            try IdentityVault.remove(secret, identity: id)
+        removingIdentity = true
+        defer { removingIdentity = false }
+        try await IdentityVault.perform {
+            try GeoRouteStore.save(nil, server: nil, identity: id)
+            for secret in IdentitySecret.allCases where secret != .geoRoutes {
+                try IdentityVault.remove(secret, identity: id)
+            }
         }
         preferences.identities.removeAll { $0.id == id }
         if preferences.activeID == id { preferences.activeID = preferences.identities.first?.id }

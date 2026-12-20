@@ -114,10 +114,12 @@ struct VPNProfileCheckView: View {
             }
             do {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
-                let candidates = try VPNCandidates.load(identity.id)
+                message = "Reading saved credentials from Keychain…"
+                let (candidates, dns, geo) = try await IdentityVault.perform { [id = identity.id] in
+                    (try VPNCandidates.load(id), try CustomDNS.effective(identity: id), try GeoRouteStore.load(id))
+                }
+                try Task.checkCancellation()
                 guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
-                let dns = try CustomDNS.effective(identity: identity.id)
-                let geo = try await Task.detached { [id = identity.id] in try GeoRouteStore.load(id) }.value
                 let target = inputs.echo
                 let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
                     candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url, allowBootstrap: inputs.allowBootstrap, lookup: TransportRoute.lookup,

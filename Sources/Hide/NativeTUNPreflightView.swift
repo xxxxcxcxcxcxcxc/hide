@@ -28,6 +28,7 @@ struct NativeTUNPreflightView: View {
     @State private var useDNS = false
     @State private var resolver: CustomDNS?
     @State private var loadError = false
+    @State private var loading = true
 
     var body: some View {
         let locations = GeoLocation.lookup(servers.map(\.server))
@@ -36,7 +37,9 @@ struct NativeTUNPreflightView: View {
             Text("\(identity.tunnelSettings.stack.rawValue) · MTU \(identity.tunnelSettings.mtu.rawValue) bytes")
                 .font(.callout.monospacedDigit())
             Text(result.description).font(.callout).foregroundStyle(.secondary)
-            if loadError {
+            if loading {
+                ProgressView("Reading Keychain…")
+            } else if loadError {
                 Text("Unable to load saved servers from Keychain.").foregroundStyle(.secondary)
             } else if !servers.isEmpty {
                 Toggle("Check a saved VPN server configuration", isOn: $useServer)
@@ -69,20 +72,27 @@ struct NativeTUNPreflightView: View {
                 Button(PinnedMihomo.bundled == nil ? "Choose Mihomo binary…" : "Check packet engine") {
                     if let bundled = PinnedMihomo.bundled { binary = bundled; result = .running }
                     else { choosingBinary = true }
-                }
+                }.disabled(loading)
             }
         }
         .onChange(of: selected) { result = .idle }
         .onChange(of: useServer) { result = .idle }
         .onChange(of: useDNS) { result = .idle }
         .task(id: identity.id) {
+            defer { loading = false }
             do {
-                servers = try ServerLibrary.load(identity.id).nodes
-                resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let (loadedServers, loadedResolver) = try await IdentityVault.perform { [id = identity.id] in
+                    (try ServerLibrary.load(id).nodes, try IdentityVault.load(CustomDNS.self, secret: .dns, identity: id))
+                }
+                try Task.checkCancellation()
+                servers = loadedServers
+                resolver = loadedResolver
                 selected = servers.first?.id
                 loadError = false
             } catch {
+                guard !Task.isCancelled else { return }
                 servers = []
+                resolver = nil
                 selected = nil
                 loadError = true
             }

@@ -3,14 +3,15 @@ import SwiftUI
 
 struct SubscriptionEditor: View {
     let subscription: VPNSubscription?
-    let save: (String, String, Bool) -> String?
+    let save: (String, String, Bool) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var address: String
     @State private var deviceBinding: Bool
     @State private var error: String?
+    @State private var saving = false
 
-    init(subscription: VPNSubscription? = nil, address: String = "", save: @escaping (String, String, Bool) -> String?) {
+    init(subscription: VPNSubscription? = nil, address: String = "", save: @escaping (String, String, Bool) async -> String?) {
         self.subscription = subscription
         self.save = save
         _name = State(initialValue: subscription?.name ?? "")
@@ -40,6 +41,7 @@ struct SubscriptionEditor: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            if saving { ProgressView("Saving to Keychain…") }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -50,14 +52,20 @@ struct SubscriptionEditor: View {
                         return
                     }
                     let title = ImportedNode.normalizedName(name) ?? VPNSubscription.defaultName(for: link)
-                    if let failure = save(title, link, deviceBinding) { error = failure }
-                    else { dismiss() }
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        if let failure = await save(title, link, deviceBinding) { error = failure }
+                        else { dismiss() }
+                    }
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(24).frame(width: 470)
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
     }
 }
 
@@ -79,7 +87,10 @@ struct SubscriptionImport: Identifiable {
         case .vpn(let engine, let selected):
             let accessed = engine.startAccessingSecurityScopedResource()
             defer { if accessed { engine.stopAccessingSecurityScopedResource() } }
-            let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity)
+            let resolver = try await IdentityVault.perform {
+                try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity)
+            }
+            try Task.checkCancellation()
             let candidates = VPNCandidates(nodes: nodes)
             guard let result = try await candidates.firstSuccess(for: .tcp, selected: selected, perform: { node in
                 try await candidates.withServerRoute(node: node, selected: selected, resolver: resolver, engine: engine) { server, route in

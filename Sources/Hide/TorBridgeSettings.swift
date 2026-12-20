@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TorBridgeSettings: View {
     let model: Workspace
+    private let identityID: UUID
     @State private var saved: [TorBridge] = []
     @State private var paste = ""
     @State private var error: String?
@@ -9,6 +10,13 @@ struct TorBridgeSettings: View {
     @State private var removing = false
     @State private var replaceSaved = false
     @State private var bridgeToRemove: Int?
+    @State private var loading = true
+    @State private var loaded = false
+
+    init(model: Workspace) {
+        self.model = model
+        identityID = model.identity.id
+    }
 
     private var mode: Binding<Bridges> {
         Binding(get: { model.identity.profile.bridges }, set: { choice in
@@ -34,7 +42,7 @@ struct TorBridgeSettings: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Divider()
-            LabeledContent("Saved bridges", value: String(saved.count))
+            LabeledContent("Saved bridges", value: loaded ? String(saved.count) : "Unavailable")
             if !saved.isEmpty {
                 Text(savedTransports).font(.callout).foregroundStyle(.secondary)
                 ForEach(Array(saved.enumerated()), id: \.offset) { index, bridge in
@@ -42,11 +50,15 @@ struct TorBridgeSettings: View {
                         Text("\(bridge.transport.rawValue) bridge \(index + 1)")
                         Spacer()
                         Button("Remove…") { bridgeToRemove = index }
-                            .disabled(editing)
+                            .disabled(editing || loading)
                     }
                 }
             }
-            if editing {
+            if loading {
+                ProgressView("Accessing Keychain…")
+            } else if !loaded {
+                Button("Retry Keychain") { Task { await load() } }
+            } else if editing {
                 Text("Paste one bridge per line.")
                     .foregroundStyle(.secondary)
                 if !saved.isEmpty {
@@ -71,19 +83,13 @@ struct TorBridgeSettings: View {
             }
             if let error { Text(error).foregroundStyle(.red) }
         }
-        .task(id: model.identity.id) {
+        .task(id: identityID) {
             resetEditor()
-            load()
+            await load()
         }
         .confirmationDialog("Remove this identity’s saved bridges?", isPresented: $removing) {
             Button("Remove bridges", role: .destructive) {
-                do {
-                    try IdentityVault.remove(.bridges, identity: model.identity.id)
-                    saved = []
-                    error = nil
-                } catch {
-                    self.error = VaultError.unavailable.errorDescription
-                }
+                Task { await store([]) }
             }
         }
         .confirmationDialog("Remove this bridge?", isPresented: Binding(
@@ -93,12 +99,7 @@ struct TorBridgeSettings: View {
                 guard let index = bridgeToRemove, saved.indices.contains(index) else { return }
                 var remaining = saved
                 remaining.remove(at: index)
-                do {
-                    if remaining.isEmpty { try IdentityVault.remove(.bridges, identity: model.identity.id) }
-                    else { try IdentityVault.save(remaining, secret: .bridges, identity: model.identity.id) }
-                    saved = remaining
-                    error = nil
-                } catch { self.error = VaultError.unavailable.errorDescription }
+                Task { await store(remaining) }
                 bridgeToRemove = nil
             }
         }
@@ -127,11 +128,21 @@ struct TorBridgeSettings: View {
         error = nil
     }
 
-    private func load() {
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        error = nil
         do {
-            saved = try IdentityVault.load([TorBridge].self, secret: .bridges, identity: model.identity.id) ?? []
+            let loaded = try await IdentityVault.perform { [id = identityID] in
+                try IdentityVault.load([TorBridge].self, secret: .bridges, identity: id) ?? []
+            }
+            try Task.checkCancellation()
+            saved = loaded
+            self.loaded = true
         } catch {
+            guard !Task.isCancelled else { return }
             saved = []
+            loaded = false
             self.error = VaultError.unavailable.errorDescription
         }
     }
@@ -142,8 +153,22 @@ struct TorBridgeSettings: View {
             var seen = Set<String>()
             let merged = ((replaceSaved ? [] : saved) + incoming).filter { seen.insert($0.line).inserted }
             let parsed = try TorBridge.parseList(merged.map(\.line).joined(separator: "\n"))
-            try IdentityVault.save(parsed, secret: .bridges, identity: model.identity.id)
-            saved = parsed
+            Task { await store(parsed) }
+        } catch {
+            self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func store(_ bridges: [TorBridge]) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            try await IdentityVault.perform { [id = identityID] in
+                if bridges.isEmpty { try IdentityVault.remove(.bridges, identity: id) }
+                else { try IdentityVault.save(bridges, secret: .bridges, identity: id) }
+            }
+            saved = bridges
             resetEditor()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription

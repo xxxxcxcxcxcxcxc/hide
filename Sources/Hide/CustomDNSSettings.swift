@@ -7,6 +7,8 @@ struct CustomDNSSettings: View {
     @State private var removing = false
     @State private var address = ""
     @State private var error: String?
+    @State private var loading = true
+    @State private var loaded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -14,11 +16,15 @@ struct CustomDNSSettings: View {
                 Label("DNS over HTTPS", systemImage: "network")
                     .font(.headline)
                 Spacer()
-                Text(saved ? "Custom" : "Automatic · Cloudflare").foregroundStyle(.secondary)
+                Text(!loaded ? "Unavailable" : saved ? "Custom" : "Automatic · Cloudflare").foregroundStyle(.secondary)
             }
             Text("Connections use this resolver through the active VPN or Tor route. Automatic uses https://1.1.1.1/dns-query. Set a numeric HTTPS endpoint to use your own provider.")
                 .font(.callout).foregroundStyle(.secondary)
-            if editing {
+            if loading {
+                ProgressView("Accessing Keychain…")
+            } else if !loaded {
+                Button("Retry Keychain") { Task { await load() } }
+            } else if editing {
                 SecureField("https://192.0.2.53/dns-query", text: $address)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("DNS over HTTPS endpoint")
@@ -44,24 +50,29 @@ struct CustomDNSSettings: View {
         .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
         .task(id: identity.id) {
-            do {
-                saved = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id) != nil
-                error = nil
-            } catch {
-                saved = false
-                self.error = VaultError.unavailable.errorDescription
-            }
+            await load()
         }
         .confirmationDialog("Use automatic DNS for this identity?", isPresented: $removing) {
             Button("Use automatic DNS") {
-                do {
-                    try IdentityVault.remove(.dns, identity: identity.id)
-                    saved = false
-                    error = nil
-                } catch {
-                    self.error = VaultError.unavailable.errorDescription
-                }
+                Task { await store(nil) }
             }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        error = nil
+        do {
+            saved = try await IdentityVault.perform { [id = identity.id] in
+                try IdentityVault.load(CustomDNS.self, secret: .dns, identity: id) != nil
+            }
+            try Task.checkCancellation()
+            loaded = true
+        } catch {
+            guard !Task.isCancelled else { return }
+            loaded = false
+            self.error = VaultError.unavailable.errorDescription
         }
     }
 
@@ -72,8 +83,22 @@ struct CustomDNSSettings: View {
                 error = "Use an HTTPS address with an IP instead of a hostname and no dns query parameter."
                 return
             }
-            try IdentityVault.save(resolver, secret: .dns, identity: identity.id)
-            saved = true
+            Task { await store(resolver) }
+        } catch {
+            self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription
+        }
+    }
+
+    private func store(_ resolver: CustomDNS?) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            try await IdentityVault.perform { [id = identity.id] in
+                if let resolver { try IdentityVault.save(resolver, secret: .dns, identity: id) }
+                else { try IdentityVault.remove(.dns, identity: id) }
+            }
+            saved = resolver != nil
             editing = false
             address = ""
             error = nil

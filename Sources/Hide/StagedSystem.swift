@@ -198,7 +198,9 @@ extension StagedSystemSelection {
                               let observed = baseline[node.server] else { throw VPNProfileCheck.Failure.noTCP }
                         upstream = try MihomoTorUpstreamRuntime(probeNode: node, port: entryPort, route: observed)
                         let saved = identity.profile.bridges == .off ? [] :
-                            try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+                            try await IdentityVault.perform { [id = identity.id] in
+                                try IdentityVault.load([TorBridge].self, secret: .bridges, identity: id) ?? []
+                            }
                         var plan = TorProfileCheck(profile: identity.profile, bridges: saved, tor: tor, endpoint: endpoint)
                         if plan.canDiscoverPublicBridges {
                             let protected = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)

@@ -6,16 +6,17 @@ struct WorkspaceView: View {
     @State private var identityToDelete: Identity?
     @State private var identityName = ""
     @State private var identityError: String?
-    @AppStorage("hide.keychainExplanation.v1") private var keychainExplained = false
 
     private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
 
     var body: some View {
-        if keychainExplained {
+        if model.keychainAccess == .ready {
             workspace
         } else {
-            KeychainExplanation(appearance: model.preferences.appearance) { keychainExplained = true }
+            KeychainExplanation(appearance: model.preferences.appearance, access: model.keychainAccess) {
+                Task { await model.unlockKeychain() }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(model.preferences.appearance.surface)
             .tint(model.preferences.appearance.accent)
@@ -24,7 +25,7 @@ struct WorkspaceView: View {
     }
 
     private var workspace: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     if let image = Self.brandIcon {
@@ -44,76 +45,39 @@ struct WorkspaceView: View {
                     }
                     .padding(.horizontal, 8)
                 }
+                .frame(maxHeight: .infinity)
                 sidebarButton(.settings)
                     .padding(8)
             }
+            .frame(width: 180)
+            .frame(maxHeight: .infinity)
             .background(model.preferences.appearance.sidebarSurface)
-            .navigationSplitViewColumnWidth(min: 155, ideal: 180, max: 225)
-        } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if model.destination ?? .overview == .overview {
-                        Overview(model: model)
-                    } else {
-                        pageContent(model.destination ?? .overview).disabled(model.connection.busy)
-                    }
+            Rectangle().fill(.primary.opacity(0.12)).frame(width: 1)
+            VStack(spacing: 0) {
+                if model.connection.phase != .idle {
+                    ConnectionStatusPanel(connection: model.connection)
+                    Divider()
                 }
-                .frame(maxWidth: 1050, alignment: .leading)
-                .padding(28)
-                .frame(maxWidth: .infinity)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if model.destination ?? .overview == .overview {
+                            Overview(model: model)
+                        } else {
+                            pageContent(model.destination ?? .overview).disabled(model.connection.busy)
+                        }
+                    }
+                    .frame(maxWidth: 1050, alignment: .leading)
+                    .padding(28)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(model.preferences.appearance.surface)
         }
         .tint(model.preferences.appearance.accent)
-        .frame(minWidth: 720, minHeight: 535)
-        .safeAreaInset(edge: .top) {
-            if model.connection.phase != .idle {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.connection.title).font(.headline)
-                        Text(model.connection.detail).font(.callout).foregroundStyle(.secondary)
-                        if model.connection.active {
-                            if let count = model.connection.torCircuitCount {
-                                Text("Tor · \(count) built general circuits").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if !model.connection.torMessage.isEmpty {
-                                Text(model.connection.torMessage).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let traffic = model.connection.traffic {
-                                HStack(spacing: 14) {
-                                    Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
-                                          systemImage: "arrow.down").monospacedDigit()
-                                    Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),
-                                          systemImage: "arrow.up").monospacedDigit()
-                                }.font(.caption).foregroundStyle(.secondary)
-                                ForEach(traffic.routes, id: \.outbound) { route in
-                                    HStack {
-                                        Text(model.connection.routeName(route.outbound)).lineLimit(1)
-                                        Text("TCP \(route.tcp) · UDP \(route.udp)" + (route.other > 0 ? " · Other \(route.other)" : ""))
-                                            .monospacedDigit()
-                                    }.font(.caption)
-                                }
-                                if traffic.routes.isEmpty { Text("No active core flows").font(.caption).foregroundStyle(.secondary) }
-                            } else {
-                                Text("Waiting for core telemetry").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Spacer()
-                    if model.connection.canRotateTor {
-                        Button("New Tor circuit") { model.connection.newTorCircuit() }
-                    }
-                    if model.connection.phase == .blocked || model.connection.phase == .failed {
-                        Button("Unlock Internet") { model.connection.unlock() }
-                    }
-                    if model.connection.busy {
-                        Button("Disconnect") { model.connection.disconnect() }
-                            .disabled(model.connection.phase == .stopping)
-                    }
-                }
-                .padding().background(.regularMaterial)
-            }
-        }
+        .frame(minWidth: 720, maxWidth: .infinity, minHeight: 535, maxHeight: .infinity)
+        .disabled(model.removingIdentity)
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
                 ImportProfile(model: model, identity: model.identity)
@@ -141,9 +105,11 @@ struct WorkspaceView: View {
                                 set: { if !$0 { identityToDelete = nil } }
                             )) {
             Button("Delete identity", role: .destructive) {
-                if let identityToDelete {
-                    do { try model.removeIdentity(identityToDelete.id) }
-                    catch { identityError = "Unable to remove all Keychain items. Some saved items may already have been removed. Retry to finish." }
+                if let id = identityToDelete?.id {
+                    Task {
+                        do { try await model.removeIdentity(id) }
+                        catch { identityError = "Unable to remove all Keychain items. Some saved items may already have been removed. Retry to finish." }
+                    }
                 }
                 identityToDelete = nil
             }
@@ -193,6 +159,7 @@ struct WorkspaceView: View {
             EmptyView()
         case .identities:
             Text("Each identity keeps its own preview profile.").foregroundStyle(.secondary)
+            if model.removingIdentity { ProgressView("Removing identity from Keychain…") }
             VStack(spacing: 0) {
                 ForEach(model.preferences.identities) { identity in
                     HStack(spacing: 0) {
@@ -294,18 +261,26 @@ struct WorkspaceView: View {
             #endif
             Label("Protection unverified", systemImage: "shield.slash")
                 .font(.title3.bold())
-            Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
-            Text("Local checks").font(.headline)
-            TorOfflineCheckView().padding(18).hidePanel()
-            VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
-            NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+            if model.connection.busy {
+                Text("The status panel shows current core observations. Disconnect before running local checks.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
+                Text("Local checks").font(.headline)
+                TorOfflineCheckView().padding(18).hidePanel()
+                VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+                NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+            }
             Text("Configured policy").font(.headline)
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             Text("System observations").font(.headline)
             VStack(spacing: 0) {
                 ForEach(["IPv4 and IPv6 egress", "DNS resolution", "UDP reachability", "Kill switch on tunnel loss", "Identity transitions"], id: \.self) { check in
-                    LabeledContent(check, value: "Not tested")
-                        .padding(14)
+                    HStack {
+                        Text(check).foregroundStyle(.secondary)
+                        Spacer(minLength: 12)
+                        Text("Not tested")
+                    }.padding(14)
                     if check != "Identity transitions" { Divider().padding(.leading, 14) }
                 }
             }
@@ -411,6 +386,7 @@ private struct TunnelSettingsPanel: View {
 
 struct KeychainExplanation: View {
     let appearance: Appearance
+    var access: Workspace.KeychainAccess = .warning
     let proceed: () -> Void
 
     var body: some View {
@@ -420,14 +396,98 @@ struct KeychainExplanation: View {
             Text("Your credentials stay private").font(.title.bold())
             Text("Hide! stores VPN credentials, subscription links, and Tor bridges in macOS Keychain.")
                 .fixedSize(horizontal: false, vertical: true)
-            Text("When Hide! accesses these items, macOS may ask for the password to your login keychain. Enter it in the macOS security dialog. Preview updates can ask again.")
+            Text("Each time Hide! starts, it checks access to your active identity’s saved credentials. Enter your login keychain password in the macOS security dialog if requested.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("New items use names such as Hide! — VPN subscriptions and servers. Older preview entries may have technical names during migration.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Continue to Hide!", action: proceed)
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            if access == .checking {
+                ProgressView("Waiting for macOS Keychain…")
+            } else if access == .denied {
+                Label("Keychain access was denied or unavailable. Unlock your login keychain and try again. Your saved credentials were kept.", systemImage: "lock.trianglebadge.exclamationmark")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button(access == .denied ? "Retry Keychain" : "Continue to Hide!", action: proceed)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(access == .checking)
+                Button("Quit Hide!") { NSApp.terminate(nil) }
+            }
         }
         .padding(32).frame(maxWidth: 480, alignment: .leading)
+    }
+}
+
+private struct ConnectionStatusPanel: View {
+    let connection: SystemConnection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(connection.title).font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .trailing, spacing: 4) { actions }
+                }
+            }
+            Text(connection.detail).font(.callout).foregroundStyle(.secondary)
+                .lineLimit(2).truncationMode(.middle).help(connection.detail)
+            if connection.active {
+                if let count = connection.torCircuitCount {
+                    Text("Tor · \(count) built general circuits").font(.caption).foregroundStyle(.secondary)
+                }
+                if !connection.torMessage.isEmpty {
+                    Text(connection.torMessage).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).help(connection.torMessage)
+                }
+                if let traffic = connection.traffic {
+                    HStack(spacing: 14) {
+                        Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
+                              systemImage: "arrow.down").monospacedDigit()
+                        Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),
+                              systemImage: "arrow.up").monospacedDigit()
+                    }.font(.caption).foregroundStyle(.secondary)
+                    if traffic.routes.isEmpty {
+                        Text("No active core flows").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 2) {
+                                ForEach(traffic.routes, id: \.outbound) { route in
+                                    HStack(spacing: 8) {
+                                        Text(connection.routeName(route.outbound)).lineLimit(1)
+                                            .help(connection.routeName(route.outbound))
+                                        Spacer(minLength: 4)
+                                        Text("TCP \(route.tcp) · UDP \(route.udp)" + (route.other > 0 ? " · Other \(route.other)" : ""))
+                                            .monospacedDigit().fixedSize()
+                                    }.font(.caption).frame(minHeight: 17)
+                                }
+                            }
+                        }
+                        .frame(height: CGFloat(min(traffic.routes.count, 3)) * 19)
+                    }
+                } else {
+                    Text("Waiting for core telemetry").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if connection.canRotateTor {
+            Button("New Tor circuit") { connection.newTorCircuit() }
+        }
+        if connection.phase == .blocked || connection.phase == .failed {
+            Button("Unlock Internet") { connection.unlock() }
+        }
+        if connection.busy {
+            Button("Disconnect") { connection.disconnect() }
+                .disabled(connection.phase == .stopping)
+        }
     }
 }
 

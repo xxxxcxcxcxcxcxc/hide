@@ -26,7 +26,29 @@ enum IdentitySecret: String, CaseIterable {
 }
 
 struct IdentityVault {
+    private static let queue = DispatchQueue(label: "org.hideclient.keychain", qos: .userInitiated)
+
+    /// Security.framework may wait for a macOS authorization dialog.
+    static func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try operation() }) }
+        }
+    }
+
+    static func verifyAccess(_ identity: UUID) throws {
+        let libraryExists = try data(secret: .serverLibrary, identity: identity) != nil
+        let secrets: [IdentitySecret] = libraryExists ? [.bridges, .dns, .geoRoutes] :
+            [.nodes, .subscription, .vpnPreferences, .bridges, .dns, .geoRoutes]
+        for secret in secrets { _ = try data(secret: secret, identity: identity) }
+    }
+
     static func load<Value: Decodable>(_ type: Value.Type, secret: IdentitySecret, identity: UUID) throws -> Value? {
+        guard let data = try data(secret: secret, identity: identity) else { return nil }
+        return try JSONDecoder().decode(Value.self, from: data)
+    }
+
+    private static func data(secret: IdentitySecret, identity: UUID) throws -> Data? {
         var query = key(for: identity, secret: secret)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -34,7 +56,7 @@ struct IdentityVault {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else { throw VaultError.unavailable }
-        return try JSONDecoder().decode(Value.self, from: data)
+        return data
     }
 
     static func save<Value: Encodable>(_ value: Value, secret: IdentitySecret, identity: UUID) throws {

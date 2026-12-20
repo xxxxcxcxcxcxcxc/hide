@@ -1,0 +1,61 @@
+#if os(macOS) && DEBUG
+import AppKit
+import HideEngine
+import SwiftUI
+import Testing
+@testable import Hide
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"] != nil))
+@MainActor func renderWorkspaceStatusAndKeychain() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    func save<V: View>(_ content: V, size: CGSize, name: String) throws {
+        let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.setContentSize(size)
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: directory.appendingPathComponent(name + ".png"))
+        window.contentView = nil
+    }
+
+    let traffic = try TrafficSnapshot.decode(Data("""
+    {"downloadTotal":1234567,"uploadTotal":456789,"connections":[
+        {"metadata":{"network":"tcp"},"chains":["Hide-node-00000000-0000-0000-0000-000000000001"]},
+        {"metadata":{"network":"udp"},"chains":["Hide-node-00000000-0000-0000-0000-000000000002"]},
+        {"metadata":{"network":"tcp"},"chains":["Hide-Tor"]},
+        {"metadata":{"network":"tcp"},"chains":["Unexpected"]}
+    ]}
+    """.utf8))
+    let detail = "Tor over VPN · TCP 🇪🇺 Automatic selection – very long synthetic European route name · UDP 🇫🇮 Finland – another long synthetic name"
+    let connection = SystemConnection.preview(detail: detail, traffic: traffic, routeNames: [
+        "Hide-node-00000000-0000-0000-0000-000000000001": "🇪🇺 European Union · very long synthetic TCP server name",
+        "Hide-node-00000000-0000-0000-0000-000000000002": "🇫🇮 Finland · very long synthetic UDP server name"
+    ])
+    for appearance in Appearance.allCases {
+        var preferences = Preferences()
+        preferences.appearance = appearance
+        preferences.identities[0].profile.policy.udp = true
+        let model = Workspace(preferences: preferences, connection: connection)
+        await model.unlockKeychain { _ in }
+        model.destination = .inspector
+        let content = WorkspaceView(model: model).environment(\.colorScheme, appearance.scheme ?? .dark)
+        try save(content, size: CGSize(width: 720, height: 535), name: "126-status-\(appearance.rawValue.lowercased())")
+        if appearance == .system {
+            try save(content, size: CGSize(width: 1050, height: 690), name: "126-status-standard")
+        }
+    }
+    for (access, name) in [(Workspace.KeychainAccess.warning, "warning"), (.checking, "waiting"), (.denied, "denied")] {
+        let content = KeychainExplanation(appearance: .system, access: access) {}
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Appearance.system.surface).environment(\.colorScheme, .dark).tint(Appearance.system.accent)
+        try save(content, size: CGSize(width: 720, height: 535), name: "126-keychain-\(name)")
+    }
+}
+#endif

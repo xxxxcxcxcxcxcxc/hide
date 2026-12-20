@@ -26,6 +26,7 @@ struct ImportedServers: View {
     @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
+    @State private var saving = false
 
     init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {}) {
         self.identity = identity
@@ -51,7 +52,9 @@ struct ImportedServers: View {
                 if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
                     subscriptionDetails(subscription, library: library)
                 }
-                if let request {
+                if saving {
+                    ProgressView("Saving to Keychain…")
+                } else if let request {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Downloading “\(request.subscription.name)”…").foregroundStyle(.secondary)
@@ -61,22 +64,22 @@ struct ImportedServers: View {
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
-                serverList(library).disabled(request != nil)
+                serverList(library).disabled(request != nil || saving)
             } else if let error {
                 Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
-                Button("Retry") { load() }
+                Button("Retry") { Task { await load() } }
             } else {
                 ProgressView("Loading server library…")
             }
         }
         .task(id: identity.id) {
-            if library == nil { load() }
+            if library == nil { await load() }
             presentPrefill()
         }
         .onChange(of: prefilledAddress) { presentPrefill() }
         .sheet(item: $editor) { edit in
             SubscriptionEditor(subscription: edit.subscription, address: edit.address) { name, address, binding in
-                saveSubscription(edit.subscription, name: name, address: address, binding: binding)
+                await saveSubscription(edit.subscription, name: name, address: address, binding: binding)
             }
         }
         .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
@@ -92,8 +95,10 @@ struct ImportedServers: View {
                 let imported = try await current.download(identity: identity.id, nodes: library.nodes)
                 try Task.checkCancellation()
                 guard request?.id == current.id else { return }
-                self.library = try ServerLibrary.update(identity.id) {
-                    try $0.refresh(current.subscription, incoming: imported.nodes)
+                saving = true
+                defer { saving = false }
+                self.library = try await IdentityVault.perform { [id = identity.id, subscription = current.subscription, nodes = imported.nodes] in
+                    try ServerLibrary.update(id) { try $0.refresh(subscription, incoming: nodes) }
                 }
                 status = "\(imported.nodes.count) supported servers saved · \(imported.rejected) skipped."
                 error = nil
@@ -112,7 +117,7 @@ struct ImportedServers: View {
             get: { removingSubscription != nil }, set: { if !$0 { removingSubscription = nil } }
         ), presenting: removingSubscription) { subscription in
             Button("Remove subscription", role: .destructive) {
-                if persist({ $0.removeSubscription(subscription.id) }) { selectFirstGroup() }
+                Task { if await persist({ $0.removeSubscription(subscription.id) }) { selectFirstGroup() } }
             }
         } message: { subscription in
             Text("Remove “\(subscription.name)” and its server list from this identity?")
@@ -120,13 +125,13 @@ struct ImportedServers: View {
         .confirmationDialog("Remove this server?", isPresented: Binding(
             get: { removingNode != nil }, set: { if !$0 { removingNode = nil } }
         ), presenting: removingNode) { node in
-            Button("Remove server", role: .destructive) { _ = persist { $0.removeNode(node.id) } }
+            Button("Remove server", role: .destructive) { Task { await persist { $0.removeNode(node.id) } } }
         } message: { node in
             Text("Remove \(node.name) from this identity?")
         }
         .confirmationDialog("Remove all manual servers?", isPresented: $removingManualServers) {
             Button("Remove all manual servers", role: .destructive) {
-                if persist({ $0.removeManualServers() }) { group = .manual }
+                Task { if await persist({ $0.removeManualServers() }) { group = .manual } }
             }
         } message: {
             Text("Remove \(library?.manualNodes.count ?? 0) servers from Manual. Subscription lists are preserved.")
@@ -141,7 +146,7 @@ struct ImportedServers: View {
             Text("Auto follows the saved order shown in the route menus. Manual route choices stay fixed.")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            .disabled(request != nil)
+            .disabled(request != nil || saving)
     }
 
     private func groupTabs(_ library: ServerLibrary) -> some View {
@@ -158,7 +163,7 @@ struct ImportedServers: View {
                     tabItems(library)
                 }
             }
-        }.disabled(request != nil)
+        }.disabled(request != nil || saving)
     }
 
     @ViewBuilder private func tabItems(_ library: ServerLibrary) -> some View {
@@ -217,10 +222,10 @@ struct ImportedServers: View {
                     .help("Remove subscription and its servers").accessibilityLabel("Remove subscription")
             }
             Toggle("Happ-compatible device binding", isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
-                _ = persist { library in
+                Task { await persist { library in
                     guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
                     library.subscriptions[index].deviceBinding = enabled
-                }
+                } }
             })).help("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device.")
             if !subscription.legacyCandidates.isEmpty {
                 Text("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual.")
@@ -243,7 +248,7 @@ struct ImportedServers: View {
             }
         }
         .padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .disabled(request != nil)
+        .disabled(request != nil || saving)
     }
 
     private func serverList(_ library: ServerLibrary) -> some View {
@@ -267,10 +272,10 @@ struct ImportedServers: View {
                 }
                 if node.kind == .vless {
                     Toggle("Allow UDP", isOn: Binding(get: { node.supportsUDP }, set: { enabled in
-                        _ = persist { library in
+                        Task { await persist { library in
                             guard let index = library.nodes.firstIndex(where: { $0.id == node.id }) else { return }
                             library.nodes[index].options["udp"] = .flag(enabled)
-                        }
+                        } }
                     })).help("The server must support UDP. Reachability is not verified.")
                 }
                 Divider()
@@ -287,17 +292,21 @@ struct ImportedServers: View {
 
     private func choice(_ transport: Transport) -> Binding<UUID?> {
         Binding(get: { library?.preferences[transport] }, set: { value in
-            _ = persist { $0.preferences[transport] = value }
+            Task { await persist { $0.preferences[transport] = value } }
         })
     }
 
-    private func load() {
+    private func load() async {
+        error = nil
         do {
-            library = try ServerLibrary.load(identity.id)
+            let loaded = try await IdentityVault.perform { [id = identity.id] in try ServerLibrary.load(id) }
+            try Task.checkCancellation()
+            library = loaded
             refreshServer = library?.preferences.tcp
             selectFirstGroup()
             error = nil
         } catch {
+            guard !Task.isCancelled else { return }
             library = nil
             self.error = "Unable to unlock the saved server library in macOS Keychain."
         }
@@ -313,9 +322,12 @@ struct ImportedServers: View {
         onPrefillUsed()
     }
 
-    @discardableResult private func persist(_ change: (inout ServerLibrary) throws -> Void) -> Bool {
+    @discardableResult private func persist(_ change: @escaping @Sendable (inout ServerLibrary) throws -> Void) async -> Bool {
+        guard !saving else { return false }
+        saving = true
+        defer { saving = false }
         do {
-            library = try ServerLibrary.update(identity.id, change)
+            library = try await IdentityVault.perform { [id = identity.id] in try ServerLibrary.update(id, change) }
             error = nil
             return true
         } catch {
@@ -325,19 +337,21 @@ struct ImportedServers: View {
     }
 
     private func move(_ id: UUID, next: UUID) {
-        _ = persist { library in
-            guard let from = library.nodes.firstIndex(where: { $0.id == id }),
-                  let to = library.nodes.firstIndex(where: { $0.id == next }) else { return }
-            library.nodes.swapAt(from, to)
+        Task {
+            await persist { library in
+                guard let from = library.nodes.firstIndex(where: { $0.id == id }),
+                      let to = library.nodes.firstIndex(where: { $0.id == next }) else { return }
+                library.nodes.swapAt(from, to)
+            }
         }
     }
 
-    private func saveSubscription(_ previous: VPNSubscription?, name: String, address: String, binding: Bool) -> String? {
+    private func saveSubscription(_ previous: VPNSubscription?, name: String, address: String, binding: Bool) async -> String? {
         let id = previous?.id ?? UUID()
         if library?.subscriptions.contains(where: { $0.id != id && $0.address == address }) == true {
             return "This subscription link is already saved. Choose its tab to refresh it."
         }
-        guard persist({ library in
+        guard await persist({ library in
             var title = name
             var number = 2
             while library.subscriptions.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }) {

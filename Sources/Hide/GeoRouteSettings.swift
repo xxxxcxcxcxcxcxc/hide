@@ -61,10 +61,17 @@ struct GeoRouteSettings: View {
         .disabled(loading)
         .task(id: identity.id) {
             do {
-                nodes = try VPNCandidates.load(identity.id).nodes
-                saved = try await Task.detached { [id = identity.id] in try GeoRouteStore.load(id) }.value
+                let (loadedNodes, loadedRules) = try await IdentityVault.perform { [id = identity.id] in
+                    (try VPNCandidates.load(id).nodes, try GeoRouteStore.load(id))
+                }
+                try Task.checkCancellation()
+                nodes = loadedNodes
+                saved = loadedRules
                 selected = saved?.serverID
-            } catch { message = error.localizedDescription }
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = error.localizedDescription
+            }
             loading = false
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, UTType(filenameExtension: "list") ?? .data],
@@ -103,7 +110,7 @@ struct GeoRouteSettings: View {
         Task {
             defer { loading = false }
             do {
-                saved = try await Task.detached { () throws -> GeoRoutes? in
+                saved = try await IdentityVault.perform { () throws -> GeoRoutes? in
                     if clear {
                         try GeoRouteStore.save(nil, server: nil, identity: id)
                         return nil
@@ -114,7 +121,7 @@ struct GeoRouteSettings: View {
                     _ = try routes.node(in: pool, udp: udp)
                     try GeoRouteStore.save(data, server: target, identity: id)
                     return routes
-                }.value
+                }
                 selected = saved?.serverID
                 pending = nil
                 message = nil

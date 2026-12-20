@@ -12,7 +12,8 @@ struct HideApp: App {
         .defaultSize(width: 1050, height: 690)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("New Identity") { model.sheet = .identity }.disabled(model.connection.busy)
+                Button("New Identity") { model.sheet = .identity }
+                    .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
         }
@@ -41,12 +42,12 @@ private struct MenuControls: View {
                 Text(identity.name).tag(identity.id)
             }
         }
-        .disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
+        .disabled(model.keychainAccess != .ready || model.removingIdentity || (model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
         Button("New Identity…") {
             model.sheet = .identity
             openMainWindow()
         }
-        .disabled(model.connection.busy)
+        .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
         Divider()
         Button("Open Hide!") { openMainWindow() }
     }

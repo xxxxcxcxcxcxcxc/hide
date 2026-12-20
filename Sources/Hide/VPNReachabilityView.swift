@@ -26,6 +26,7 @@ struct VPNReachabilityView: View {
     @State private var request: URL?
     @State private var status = "Not tested"
     @State private var loadError = false
+    @State private var loading = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -36,7 +37,9 @@ struct VPNReachabilityView: View {
                  ? "Try up to three eligible servers in order. Stop at the first successful check. System routing is untested."
                  : "One request through the selected server using your current network. System routing is untested.")
                 .font(.callout).foregroundStyle(.secondary)
-            if loadError {
+            if loading {
+                ProgressView("Reading Keychain…")
+            } else if loadError {
                 Text("Unable to load saved servers from Keychain.").foregroundStyle(.secondary)
             } else if servers.isEmpty {
                 Text("Import a server first.").foregroundStyle(.secondary)
@@ -77,13 +80,16 @@ struct VPNReachabilityView: View {
         .onChange(of: udp) { selected = preferences[udp ? .udp : .tcp]; status = "Not tested" }
         .onChange(of: [endpoint, host, echoPort]) { status = "Not tested" }
         .task(id: identity.id) {
+            defer { loading = false }
             do {
-                let pool = try VPNCandidates.load(identity.id)
+                let pool = try await IdentityVault.perform { [id = identity.id] in try VPNCandidates.load(id) }
+                try Task.checkCancellation()
                 servers = pool.nodes
                 preferences = pool.preferences
                 selected = preferences[udp ? .udp : .tcp]
                 loadError = false
             } catch {
+                guard !Task.isCancelled else { return }
                 servers = []
                 selected = nil
                 loadError = true
@@ -100,7 +106,10 @@ struct VPNReachabilityView: View {
                 if !Task.isCancelled { request = nil }
             }
             do {
-                let resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
+                let resolver = try await IdentityVault.perform { [id = identity.id] in
+                    try IdentityVault.load(CustomDNS.self, secret: .dns, identity: id)
+                }
+                try Task.checkCancellation()
                 let candidates = VPNCandidates(nodes: servers)
                 let result = try await candidates.firstSuccess(for: udp ? .udp : .tcp, selected: selected) { node -> Bool? in
                     try await candidates.withServerRoute(node: node, selected: selected,
