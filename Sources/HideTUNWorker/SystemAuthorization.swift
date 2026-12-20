@@ -3,7 +3,9 @@ import Foundation
 import HideEngine
 
 enum SystemAuthorization {
-    static func run(recover: Bool) throws {
+    enum Action { case profile, recover, diagnose }
+
+    static func run(_ action: Action) throws {
         guard geteuid() == 0, SystemHelper.installed(),
               Bundle.main.executableURL?.path == SystemHelper.path,
               let origin = ProcessInfo.processInfo.environment["SUDO_UID"],
@@ -14,16 +16,24 @@ enum SystemAuthorization {
         guard lock >= 0 else { throw SystemHelper.Failure.unavailable }
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw SystemHelper.Failure.busy }
-        if recover {
+        switch action {
+        case .recover:
+            try LabInterface.requireUnusedHideAddresses()
             try SystemDNSLease.restorePersistentIfNeeded()
             try SystemAnchor.recover()
-            return
+        case .diagnose:
+            let warning = try SystemRoutes.read().warning
+            if let warning { print(warning) }
+            try SystemAnchor.diagnose()
+            guard warning == nil else { throw SystemHelper.Failure.conflict }
+            print("System routing and PF prerequisites passed. No routes or firewall rules were changed.")
+        case .profile:
+            var peer = uid_t.max
+            var group = gid_t.max
+            guard getpeereid(STDOUT_FILENO, &peer, &group) == 0, peer == uid else {
+                throw SystemHelper.Failure.controlChannelUnavailable
+            }
+            try SystemAnchor.serveProfile(uid: uid, offline: false)
         }
-        var peer = uid_t.max
-        var group = gid_t.max
-        guard getpeereid(STDOUT_FILENO, &peer, &group) == 0, peer == uid else {
-            throw SystemHelper.Failure.unauthorized
-        }
-        try SystemAnchor.serveProfile(uid: uid, offline: false)
     }
 }

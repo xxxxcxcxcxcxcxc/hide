@@ -23,6 +23,7 @@ struct ImportedServers: View {
     @State private var directRefresh: VPNSubscription?
     @State private var removingSubscription: VPNSubscription?
     @State private var removingNode: ImportedNode?
+    @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
 
@@ -123,6 +124,13 @@ struct ImportedServers: View {
         } message: { node in
             Text("Remove \(node.name) from this identity?")
         }
+        .confirmationDialog("Remove all manual servers?", isPresented: $removingManualServers) {
+            Button("Remove all manual servers", role: .destructive) {
+                if persist({ $0.removeManualServers() }) { group = .manual }
+            }
+        } message: {
+            Text("Remove \(library?.manualNodes.count ?? 0) servers from Manual. Subscription lists are preserved.")
+        }
     }
 
     private func routeChoices(_ library: ServerLibrary) -> some View {
@@ -156,6 +164,10 @@ struct ImportedServers: View {
     @ViewBuilder private func tabItems(_ library: ServerLibrary) -> some View {
         tab("All servers", icon: "server.rack", count: library.nodes.count, selection: .all)
         tab("Manual", icon: "tray", count: library.manualNodes.count, selection: .manual)
+            .contextMenu {
+                Button("Remove all manual servers…", role: .destructive) { removingManualServers = true }
+                    .disabled(library.manualNodes.isEmpty || request != nil)
+            }
         ForEach(library.subscriptions) { subscription in
             tab(subscription.name, icon: "link", count: subscription.nodeIDs.count,
                 selection: .subscription(subscription.id))

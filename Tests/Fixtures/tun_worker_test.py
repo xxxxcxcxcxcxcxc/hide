@@ -21,7 +21,7 @@ ENGINE = ROOT / ".build/mihomo-check/mihomo"
 @unittest.skipIf(os.geteuid() == 0, "Run as a normal user")
 class WorkerTests(unittest.TestCase):
     def test_system_guard_requires_installed_authorized_helper(self):
-        for action in ("--system-profile-guard", "--recover-system"):
+        for action in ("--system-profile-guard", "--recover-system", "--diagnose-system"):
             result = subprocess.run([WORKER, action], input=b"", capture_output=True, timeout=3)
             self.assertEqual(result.returncode, 82)  # System guard authorization rejected.
             self.assertEqual(result.stdout, b"")
@@ -166,6 +166,29 @@ class WorkerTests(unittest.TestCase):
                     owner.sendall(b"\x06")
                 self.assertEqual(owner.recv(1), b"")
                 self.assertEqual(guard.wait(timeout=5), 1)
+
+    def test_profile_guard_accepts_full_ipv6_carrier_rules(self):
+        request = (b"v1 en123456789 1380\n"
+                   b"tcp 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff 65535\n"
+                   b"udp 2001:db8:ffff:ffff:ffff:ffff:ffff:fffe 65535")
+        owner, peer = socket.socketpair()
+        with owner, peer, subprocess.Popen([WORKER, "--offline-profile-guard"], stdin=subprocess.PIPE,
+                                            stdout=peer, stderr=subprocess.PIPE) as guard:
+            peer.close()
+            owner.settimeout(5)
+            owner.sendall(bytes([len(request)]) + request)
+            version, ancillary, _, _ = owner.recvmsg(1, socket.CMSG_SPACE(4))
+            self.assertEqual(version, b"\x01")
+            os.close(array.array("i", ancillary[0][2])[0])
+            self.assertEqual(owner.recv(1), b"\x01")
+            owner.sendall(b"\x02")
+            self.assertEqual(owner.recv(1), b"\x03")
+            owner.sendall(b"\x04")
+            self.assertEqual(owner.recv(1), b"\x05")
+            guard.stdin.close()
+            owner.sendall(b"\x08")
+            self.assertEqual(owner.recv(1), b"\x07")
+            self.assertEqual(guard.wait(timeout=5), 0)
 
     def test_staged_profile_guard_waits_for_preparation_and_holds_block(self):
         request = b"v2 en0 1380\ntcp 192.0.2.14 443"

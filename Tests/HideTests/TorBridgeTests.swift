@@ -124,7 +124,7 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
     """)
     let bundled = try TorBridge.parseList((11...16).map { "192.0.2.\($0):9001 \(fingerprint)" }.joined(separator: "\n"))
     let candidates = try TorBridgeCandidates(saved: saved, bundled: bundled, managedTransportsAvailable: false)
-    #expect(candidates.bridges == Array(bundled.prefix(4)))
+    #expect(candidates.bridges == Array(bundled.prefix(5)))
 
     var attempted: [TorBridge] = []
     let selected = try await candidates.firstBootstrapped { bridge in
@@ -136,6 +136,13 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
     await #expect(throws: TorConfigurationError.bootstrapFailed) {
         try await candidates.firstBootstrapped { _ in false }
     }
+}
+
+@Test func automaticBridgeCandidatesReserveFreshAttemptsAfterSavedFailures() throws {
+    let saved = try TorBridge.parseList((1...6).map { "192.0.2.\($0):9001 \(fingerprint)" }.joined(separator: "\n"))
+    let fresh = try TorBridge.parseList((21...26).map { "192.0.2.\($0):9001 \(fingerprint)" }.joined(separator: "\n"))
+    let candidates = try TorBridgeCandidates(saved: saved, bundled: fresh, managedTransportsAvailable: true)
+    #expect(candidates.bridges == Array(saved.prefix(4)) + Array(fresh.prefix(4)))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil,
@@ -310,6 +317,29 @@ func publicBridgeLiveConnectivity() async throws {
     #expect(report.entry == "Current network")
     #expect(report.udp == nil)
 }
+
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR_DISCOVERY_SCREENSHOT"] != nil))
+@MainActor func renderAutomaticTorDiscovery() throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR_DISCOVERY_SCREENSHOT"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var identity = Identity(name: "Example identity")
+    identity.profile.policy = Preset.tor.policy
+    identity.profile.bridges = .automatic
+    let content = TorProfileCheckView(identity: identity)
+        .background(Appearance.dark.surface).environment(\.colorScheme, .dark).tint(Appearance.dark.accent)
+    let host = NSHostingView(rootView: content)
+    host.frame = NSRect(origin: .zero, size: host.fittingSize)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    try png.write(to: directory.appendingPathComponent("124-automatic-tor.png"))
+}
+#endif
 
 @Test(.enabled(if: TorDirectRuntime.preferredObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
 func managedObfs4UsesAuthenticatedSOCKSUpstream() async throws {

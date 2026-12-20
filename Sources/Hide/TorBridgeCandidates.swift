@@ -1,19 +1,23 @@
 import Foundation
 
 struct TorBridgeCandidates {
-    static let maximumAttempts = 4
+    static let maximumAttemptsPerSource = 4
     let bridges: [TorBridge]
 
     init(saved: [TorBridge], bundled: [TorBridge], managedTransportsAvailable: Bool) throws {
         let saved = try TorBridge.parseList(saved.map(\.line).joined(separator: "\n"))
         let bundled = try TorBridge.parseList(bundled.map(\.line).joined(separator: "\n"))
-        let all = saved + bundled
-        guard !all.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
+        guard !saved.isEmpty || !bundled.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
         var seen = Set<String>()
-        let eligible = all.filter { bridge in
-            (managedTransportsAvailable || bridge.transport == .vanilla) && seen.insert(bridge.line).inserted
+        func select(_ entries: [TorBridge]) -> [TorBridge] {
+            var result = [TorBridge]()
+            for bridge in entries where bridge.transport == .vanilla || (managedTransportsAvailable && bridge.transport == .obfs4) {
+                if seen.insert(bridge.line).inserted { result.append(bridge) }
+                if result.count == Self.maximumAttemptsPerSource { break }
+            }
+            return result
         }
-        bridges = Array(eligible.prefix(Self.maximumAttempts))
+        bridges = select(saved) + select(bundled)
         guard !bridges.isEmpty else { throw TorConfigurationError.transportUnavailable }
     }
 

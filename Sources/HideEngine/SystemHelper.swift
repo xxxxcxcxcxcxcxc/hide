@@ -8,6 +8,29 @@ package enum SystemHelper {
     package static let path = directory + "/HideTUNWorker"
     package enum Failure: Int32, Error {
         case unavailable = 80, conflict, unauthorized, busy, recoveryRequired
+        case firewallDisabled, firewallLayoutConflict, firewallStateConflict, firewallCommandFailed
+        case firewallRuleVerificationFailed, tunnelAddressConflict, tunnelConfigurationFailed
+        case splitRoutesFailed, descriptorTransferFailed, controlChannelUnavailable
+
+        package var message: String {
+            switch self {
+            case .unavailable: "Install the matching helper with the system lab launcher."
+            case .conflict: "Another VPN or conflicting route is active. Hide! preserved the existing routes."
+            case .unauthorized: "Administrator authorization is unavailable. Restart Hide! with the system lab launcher."
+            case .busy: "Another Hide! system session is running. Close it before reconnecting."
+            case .recoveryRequired: "A previous firewall or DNS session needs recovery. Use Unlock Internet before retrying."
+            case .firewallDisabled: "The macOS packet firewall (PF) is disabled. Enable it before starting system protection."
+            case .firewallLayoutConflict: "Existing PF rules or skipped interfaces prevent verified system-wide blocking."
+            case .firewallStateConflict: "PF connection states remained after the blocking rules were installed."
+            case .firewallCommandFailed: "The system helper could not read or apply the PF firewall rules."
+            case .firewallRuleVerificationFailed: "The installed firewall rules could not be verified."
+            case .tunnelAddressConflict: "A tunnel already uses Hide!’s reserved local interface addresses."
+            case .tunnelConfigurationFailed: "macOS rejected the new tunnel interface address or configuration."
+            case .splitRoutesFailed: "macOS rejected or changed the system-wide IPv4/IPv6 tunnel routes."
+            case .descriptorTransferFailed: "The helper could not create or transfer the native tunnel descriptor."
+            case .controlChannelUnavailable: "The administrator helper did not receive Hide!’s private control socket."
+            }
+        }
     }
 
     package static func installed() -> Bool {

@@ -26,6 +26,13 @@ struct TorBridgeSettings: View {
             .pickerStyle(.segmented)
 
             Text(policyDescription).foregroundStyle(.secondary)
+            LabeledContent("Tor runtime", value: TorDirectRuntime.embeddedAvailable ? "Embedded Tor + Lyrebird" :
+                           TorDirectRuntime.preferredTor() == nil ? "Unavailable" : "Local Tor runtime")
+            if mode.wrappedValue == .automatic {
+                LabeledContent("Public bridge catalog", value: "\(TorBridgeDirectory.bundled().count) bundled entries")
+                Text("Live bridge discovery runs automatically when checking or connecting a Tor profile.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Divider()
             LabeledContent("Saved bridges", value: String(saved.count))
             if !saved.isEmpty {
@@ -100,7 +107,7 @@ struct TorBridgeSettings: View {
     private var policyDescription: String {
         switch mode.wrappedValue {
         case .off: "This profile would connect to Tor without bridges."
-        case .automatic: "Try saved bridges first. For Tor over the current network, Overview can also fetch public obfs4 bridges."
+        case .automatic: "Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority."
         case .manual: "Use the bridges saved for this identity when Tor is available."
         }
     }

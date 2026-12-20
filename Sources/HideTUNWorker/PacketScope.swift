@@ -41,6 +41,13 @@ struct PacketScope {
 }
 
 enum LabInterface {
+    static func requireUnusedHideAddresses() throws {
+        let words = try run("/sbin/ifconfig", ["-a"]).split(whereSeparator: { $0.isWhitespace })
+        guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
+            throw SystemHelper.Failure.tunnelAddressConflict
+        }
+    }
+
     static func validate(_ targets: [String]) throws {
         guard targets.count == 2,
               ["192.0.2.14", "192.0.2.23", "198.51.100.87", "203.0.113.42"].contains(targets[0]),
@@ -71,6 +78,7 @@ enum LabInterface {
                                        requireGuard: (() throws -> Void)?) throws -> UInt32 {
         var leasedIndex: UInt32 = 0
         var phase = "utun descriptor creation"
+        var systemFailure = SystemHelper.Failure.descriptorTransferFailed
         do {
             try PacketHandoff.sendNewTunnel(channel: requireGuard == nil ? STDIN_FILENO : STDOUT_FILENO) { index in
                 phase = "utun interface name"
@@ -83,20 +91,20 @@ enum LabInterface {
                 guard name.hasPrefix("utun"), UInt32(name.dropFirst(4)) != nil else {
                     throw WorkerFailure.invalidRequest
                 }
-                phase = "interface inventory"
-                let existing = try run("/sbin/ifconfig", ["-a"])
                 phase = "reserved interface address collision check"
-                let words = existing.split(whereSeparator: { $0.isWhitespace })
-                guard !words.contains("198.18.25.1"), !words.contains("fd7d:25ca:3510:90::1") else {
-                    throw WorkerFailure.invalidRequest
-                }
+                systemFailure = .tunnelAddressConflict
+                try requireUnusedHideAddresses()
                 phase = "IPv4 interface address"
+                systemFailure = .tunnelConfigurationFailed
                 try run("/sbin/ifconfig", [name, "inet", "198.18.25.1", "198.18.25.1",
                                            "netmask", "255.255.255.252", "mtu", String(mtu), "up"])
                 phase = "IPv6 interface address"
                 try run("/sbin/ifconfig", [name, "inet6", "fd7d:25ca:3510:90::1", "prefixlen", "126", "alias"])
                 if let requireGuard {
+                    phase = "system split routes"
+                    systemFailure = .splitRoutesFailed
                     try SystemRoutes.install(index: UInt32(index), name: name, requireGuard: requireGuard) { arguments in
+                        phase = arguments.contains("-inet6") ? "IPv6 split route" : "IPv4 split route"
                         try run("/sbin/route", arguments)
                     }
                 } else {
@@ -108,14 +116,19 @@ enum LabInterface {
                     }
                 }
                 phase = "utun descriptor transfer"
+                systemFailure = .descriptorTransferFailed
             }
         } catch {
+            let detail: String
+            if let failure = error as? CommandFailure { detail = failure.message }
+            else if let failure = error as? PacketHandoff.Failure { detail = String(describing: failure) }
+            else { detail = "validation or launch failed" }
             if requireGuard == nil {
-                let detail: String
-                if let failure = error as? CommandFailure { detail = failure.message }
-                else if let failure = error as? PacketHandoff.Failure { detail = String(describing: failure) }
-                else { detail = "validation or launch failed" }
                 FileHandle.standardError.write(Data("Worker: lab interface setup failed at \(phase) (\(detail)).\n".utf8))
+            } else {
+                FileHandle.standardError.write(Data("Worker: system interface setup failed at \(phase) (\(detail)).\n".utf8))
+                if let failure = error as? SystemHelper.Failure { throw failure }
+                throw systemFailure
             }
             throw error
         }
@@ -139,7 +152,8 @@ enum LabInterface {
         else { task.standardError = pipe }
         let source = Pipe()
         if let input {
-            guard input.utf8.count <= 1024 else { throw WorkerFailure.invalidRequest }
+            // Two IPv6 carriers plus the active tunnel can exceed 1 KiB.
+            guard input.utf8.count <= 4096 else { throw WorkerFailure.invalidRequest }
             try source.fileHandleForWriting.write(contentsOf: Data(input.utf8))
             try source.fileHandleForWriting.close()
             task.standardInput = source

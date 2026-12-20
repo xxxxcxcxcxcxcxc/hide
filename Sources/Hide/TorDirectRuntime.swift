@@ -252,6 +252,10 @@ enum TorRuntimeError: Error, Equatable {
 }
 
 extension TorDirectRuntime {
+    static var embeddedAvailable: Bool {
+        bundled("tor/tor") != nil && bundled("tor/pluggable_transports/lyrebird") != nil
+    }
+
     static func preferredTor() -> URL? {
         bundled("tor/tor") ?? homebrew("tor")
     }

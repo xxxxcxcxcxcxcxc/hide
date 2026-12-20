@@ -74,6 +74,9 @@ case "$1" in
         if ! /usr/bin/cmp -s "$worker" "$helper"; then
             update_helper "$worker"
         fi
+        if ! /usr/bin/sudo -n "$helper" --diagnose-system; then
+            print 'The app can open for connection checks. Resolve the reported system prerequisite before activating the tunnel.'
+        fi
         print 'Administrator authorization remains active in this terminal while Hide is running.'
         (
             while /bin/sleep 45; do

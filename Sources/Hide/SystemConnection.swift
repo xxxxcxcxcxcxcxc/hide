@@ -137,8 +137,14 @@ final class SystemConnection {
             ? try await Task.detached { try GeoRouteStore.load(identity.id) }.value : nil
         let bridges = identity.profile.bridges == .off ? [] :
             try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+        let publicCatalog: [TorBridge]
+        if active, identity.profile.policy.tcp == .tor, identity.profile.bridges == .automatic,
+           TorDirectRuntime.preferredObfs4() != nil {
+            // The existing protected system route remains active until the staged switch begins.
+            publicCatalog = (try? await TorBridgeDirectory.fetch()) ?? []
+        } else { publicCatalog = [] }
         return try StagedSystemSelection.choose(identity: identity, candidates: nodes,
-            resolver: dns, geoRoutes: geo, bridges: bridges)
+            resolver: dns, geoRoutes: geo, bridges: bridges, publicCatalog: publicCatalog)
     }
 
     func requestSwitch(to identity: Identity, selected: @escaping () -> Void) {
@@ -248,7 +254,7 @@ final class SystemConnection {
     }
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
-                    resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = false) {
+                    resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = true) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
         setRouteNames(candidates.nodes)
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
@@ -321,16 +327,8 @@ final class SystemConnection {
                 switchingIdentity = false
                 phase = .failed
                 switch error {
-                case SystemHelper.Failure.unavailable:
-                    detail = "Install the matching helper with the system lab launcher."
-                case SystemHelper.Failure.conflict:
-                    detail = "Routing conflict. Hide! left the existing tunnel in place."
-                case SystemHelper.Failure.unauthorized:
-                    detail = "Administrator authorization expired. Quit Hide! and restart it using the system lab launcher."
-                case SystemHelper.Failure.busy:
-                    detail = "Another Hide! system session is running. Close it before reconnecting."
-                case SystemHelper.Failure.recoveryRequired:
-                    detail = "A previous firewall or DNS session needs recovery. Use Unlock Internet and retry."
+                case let failure as SystemHelper.Failure:
+                    detail = failure.message
                 case EngineLease.Failure.interfaceUnavailable:
                     detail = "The system helper could not hand off the tunnel interface. Check recovery and administrator authorization."
                 case EngineLease.Failure.activationFailed:
@@ -395,7 +393,7 @@ extension VPNProfileCheck {
         }
     }
 
-    func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings, includePublicBridges: Bool = false,
+    func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings, includePublicBridges: Bool = true,
                       starting: @escaping @MainActor @Sendable () -> Bool,
                       observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                       onControl: (@Sendable (TorControl?) async -> Void)? = nil,
@@ -408,7 +406,7 @@ extension VPNProfileCheck {
         }
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
         var plan = check
-        if includePublicBridges {
+        if includePublicBridges && plan.canDiscoverPublicBridges {
             guard await starting() else { throw CancellationError() }
             try await plan.addPublicBridgesThroughVPN(node: entry, engine: engine, route: route, resolver: dns)
         }

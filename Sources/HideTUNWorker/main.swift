@@ -169,8 +169,9 @@ do {
             FileHandle.standardError.write(Data((warning + " System launch stopped.\n").utf8))
             exit(1)
         }
-    case ["--system-profile-guard"]: try SystemAuthorization.run(recover: false)
-    case ["--recover-system"]: try SystemAuthorization.run(recover: true)
+    case ["--system-profile-guard"]: try SystemAuthorization.run(.profile)
+    case ["--recover-system"]: try SystemAuthorization.run(.recover)
+    case ["--diagnose-system"]: try SystemAuthorization.run(.diagnose)
     case ["--offline-profile-guard"]: try SystemAnchor.serveProfile(uid: geteuid(), offline: true)
     case ["--offline-engine-guard"]: try SystemAnchor.offlineEngineGuard()
     case ["--check-system-guard"]: try SystemAnchor.check()
@@ -185,8 +186,15 @@ do {
     FileHandle.standardError.write(Data("Worker: cannot verify both lab routes on the leased interface.\n".utf8))
     exit(1)
 } catch let failure as SystemHelper.Failure {
-    FileHandle.standardError.write(Data("Worker: system guard rejected the request (\(failure)).\n".utf8))
+    FileHandle.standardError.write(Data("Worker: \(failure.message)\n".utf8))
     exit(failure.rawValue)
+} catch is SystemGuard.Failure {
+    if CommandLine.arguments.dropFirst().first == "--system-profile-guard" {
+        let failure = SystemHelper.Failure.firewallRuleVerificationFailed
+        FileHandle.standardError.write(Data("Worker: \(failure.message)\n".utf8))
+        exit(failure.rawValue)
+    }
+    exit(1)
 } catch WorkerFailure.unverifiedProfileEngine {
     exit(EX_DATAERR)
 } catch {

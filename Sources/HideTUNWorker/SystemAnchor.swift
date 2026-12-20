@@ -18,7 +18,7 @@ final class SystemAnchor {
         anchor = offline ? "com.apple/hide." + UUID().uuidString.prefix(16) : Self.systemName
         let existing = try inspect()
         if !existing.isEmpty {
-            guard adopting, !offline else { throw WorkerFailure.invalidRequest }
+            guard adopting, !offline else { throw SystemHelper.Failure.recoveryRequired }
             let blocked = try PacketFilterPolicy.render(.blocked, uplink: "", uid: 0, endpoints: [])
             let expected = try pf(["-n", "-v", "-a", anchor, "-f", "-"], input: Self.mark(blocked))
             guard existing == expected else { throw SystemHelper.Failure.recoveryRequired }
@@ -32,29 +32,32 @@ final class SystemAnchor {
     }
 
     private func pf(_ arguments: [String], input: String? = nil) throws -> String {
-        try LabInterface.run("/sbin/pfctl", arguments, input: input)
+        do { return try LabInterface.run("/sbin/pfctl", arguments, input: input) }
+        catch { throw SystemHelper.Failure.firewallCommandFailed }
     }
 
     private func inspect() throws -> String {
         if offline { return simulated }
-        guard try pf(["-s", "info"]).contains("Status: Enabled"),
-              try pf(["-s", "rules"]).split(separator: "\n").first == "anchor \"com.apple/*\" all" else {
-            throw SystemGuard.Failure.protectionUnverified
+        guard try pf(["-s", "info"]).contains("Status: Enabled") else {
+            throw SystemHelper.Failure.firewallDisabled
+        }
+        guard try pf(["-s", "rules"]).split(separator: "\n").first == "anchor \"com.apple/*\" all" else {
+            throw SystemHelper.Failure.firewallLayoutConflict
         }
         let interfaces = try pf(["-s", "Interfaces", "-v"])
         for line in interfaces.split(separator: "\n") where line.contains("(skip)") {
             let name = line.trimmingCharacters(in: .whitespaces).split(separator: " ").first
-            guard name == "lo0" else { throw SystemGuard.Failure.protectionUnverified }
+            guard name == "lo0" else { throw SystemHelper.Failure.firewallLayoutConflict }
         }
         if requiresStateFree {
-            guard try pf(["-s", "states"]).isEmpty else { throw SystemGuard.Failure.protectionUnverified }
+            guard try pf(["-s", "states"]).isEmpty else { throw SystemHelper.Failure.firewallStateConflict }
         }
         let siblings = try pf(["-a", "com.apple", "-s", "Anchors"])
         for line in siblings.split(separator: "\n") {
             let name = line.trimmingCharacters(in: .whitespaces)
             let qualified = name.hasPrefix("com.apple/") ? name : "com.apple/" + name
             if qualified < anchor, try !pf(["-a", qualified, "-s", "rules"]).isEmpty {
-                throw SystemGuard.Failure.protectionUnverified
+                throw SystemHelper.Failure.firewallLayoutConflict
             }
         }
         return try pf(["-a", anchor, "-s", "rules"])
@@ -62,6 +65,11 @@ final class SystemAnchor {
 
     private static func mark(_ rules: String) -> String {
         rules.replacingOccurrences(of: "block drop quick all\n", with: "block drop quick all " + marker + "\n")
+    }
+
+    /// Read-only prerequisite check. The actual session still verifies every transition.
+    static func diagnose() throws {
+        _ = try SystemAnchor(offline: false, adopting: false)
     }
 
     private func replace(_ rules: String) throws -> String {
@@ -92,8 +100,7 @@ final class SystemAnchor {
             let args = ["-a", name]
             let report = try LabInterface.run("/sbin/pfctl", args + ["-s", "rules"])
             if report.isEmpty { continue }
-            guard report.split(separator: "\n").last?.hasSuffix(marker) == true,
-                  try SystemRoutes.read().warning == nil else {
+            guard report.split(separator: "\n").last?.hasSuffix(marker) == true else {
                 throw SystemHelper.Failure.recoveryRequired
             }
             try LabInterface.run("/sbin/pfctl", args + ["-f", "-"], input: "")
@@ -184,7 +191,7 @@ final class SystemAnchor {
 
     private static func prepareCarrier(session: SystemGuard, offline: Bool) throws {
         try EngineLease.notify(8, on: STDOUT_FILENO)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(420))
         var events = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
                       pollfd(fd: STDOUT_FILENO, events: Int16(POLLIN), revents: 0)]
         while ContinuousClock.now < deadline {
@@ -211,7 +218,7 @@ final class SystemAnchor {
         let request = try TunnelRequest.receive(from: STDOUT_FILENO)
         if !offline {
             guard request.uplink.hasPrefix("en"), if_nametoindex(request.uplink) != 0,
-                  try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
+                  try SystemRoutes.read().warning == nil else { throw SystemHelper.Failure.conflict }
         }
         let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline, adopting: request.staged)
         do {

@@ -77,6 +77,20 @@ private func libraryNode(_ name: String, _ address: String) -> ImportedNode {
     #expect(library.nodes(in: a.id).count == 100 && library.nodes(in: b.id).count == 100)
 }
 
+@Test func clearingManualServersPreservesSubscriptionNodes() throws {
+    let manual = libraryNode("Manual", "192.0.2.1")
+    let owned = libraryNode("Subscription", "192.0.2.2")
+    let subscription = VPNSubscription(name: "Example", address: "https://provider.example/sub", nodeIDs: [owned.id],
+                                       legacyCandidates: [manual.id])
+    var library = ServerLibrary(nodes: [manual, owned], subscriptions: [subscription], preferences: .init(tcp: owned.id))
+    library.removeManualServers()
+    try library.validate()
+    #expect(library.nodes == [owned])
+    #expect(library.subscriptions.first?.nodeIDs == [owned.id])
+    #expect(library.subscriptions.first?.legacyCandidates.isEmpty == true)
+    #expect(library.preferences.tcp == owned.id)
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_KEYCHAIN"] == "1"))
 func legacyLibraryMigratesToOnePrivateKeychainItem() throws {
     let identity = UUID()

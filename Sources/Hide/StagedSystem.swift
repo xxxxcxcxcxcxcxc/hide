@@ -25,7 +25,7 @@ struct StagedSystemSelection: Sendable {
     }
 
     static func choose(identity: Identity, candidates: VPNCandidates, resolver: CustomDNS,
-                       geoRoutes: GeoRoutes?, bridges: [TorBridge]) throws -> Self {
+                       geoRoutes: GeoRoutes?, bridges: [TorBridge], publicCatalog: [TorBridge] = []) throws -> Self {
         let policy = identity.profile.policy
         try candidates.validate(policy, resolver: nil)
         var nodes = [ImportedNode]()
@@ -52,7 +52,8 @@ struct StagedSystemSelection: Sendable {
         if policy.tcp == .tor {
             guard identity.profile.bridges != .off else { throw Failure.requiresBridge }
             let plugin = TorDirectRuntime.preferredObfs4()
-            let catalog = identity.profile.bridges == .automatic && plugin != nil ? TorBridgeDirectory.bundled().shuffled() : []
+            let catalog = identity.profile.bridges == .automatic && plugin != nil
+                ? Array((publicCatalog.shuffled() + TorBridgeDirectory.bundled().shuffled()).prefix(32)) : []
             let eligible = bridges.filter { $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil) }
             guard let pool = try? TorBridgeCandidates(saved: eligible, bundled: catalog,
                                                            managedTransportsAvailable: plugin != nil).bridges,
@@ -198,7 +199,12 @@ extension StagedSystemSelection {
                         upstream = try MihomoTorUpstreamRuntime(probeNode: node, port: entryPort, route: observed)
                         let saved = identity.profile.bridges == .off ? [] :
                             try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
-                        configs = try TorProfileCheck(profile: identity.profile, bridges: saved, tor: tor, endpoint: endpoint).configurations()
+                        var plan = TorProfileCheck(profile: identity.profile, bridges: saved, tor: tor, endpoint: endpoint)
+                        if plan.canDiscoverPublicBridges {
+                            let protected = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+                            try await plan.addPublicBridgesThroughVPN(node: node, engine: engine, route: observed, resolver: protected)
+                        }
+                        configs = try plan.configurations()
                         torRoute = .torOverVPN
                         await onTorEntry(VPNSelection.server(node).outbound)
                     } else {

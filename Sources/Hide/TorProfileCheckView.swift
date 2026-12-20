@@ -14,7 +14,7 @@ struct TorProfileCheckView: View {
     @State private var engine: URL?
     @State private var request: UUID?
     @State private var message = ""
-    @State private var publicBridges = false
+    @State private var publicBridges = true
     private var canDiscover: Bool {
         connection?.phase != .blocked && connection?.phase != .failed &&
         identity.profile.bridges == .automatic && TorDirectRuntime.preferredObfs4() != nil
@@ -47,11 +47,12 @@ struct TorProfileCheckView: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LabeledContent("Bridges", value: identity.profile.bridges.rawValue)
             if identity.profile.bridges != .off {
-                Text(chained ? "Tor over VPN supports vanilla and obfs4 bridges. Automatic uses saved and bundled entries." :
-                     "Use vanilla or obfs4 bridges. Automatic tries up to four saved or bundled entries.")
+                Text(identity.profile.bridges == .automatic
+                     ? "Automatic tries saved bridges first, then discovered or bundled public obfs4 bridges."
+                     : "Manual uses the saved vanilla and obfs4 bridges for this identity.")
                     .font(.callout).foregroundStyle(.secondary)
                 if canDiscover {
-                    Toggle("Include public obfs4 bridges", isOn: $publicBridges)
+                    Toggle("Automatically discover public obfs4 bridges", isOn: $publicBridges)
                         .disabled(request != nil)
                         .onChange(of: publicBridges) { report = nil; message = "" }
                     if publicBridges {

@@ -35,6 +35,7 @@ package final class SystemGuard {
     package func block() throws {
         guard state != .released else { throw Failure.invalidTransition }
         do { try apply(blocked, as: .blocked) }
+        catch let failure as SystemHelper.Failure { throw failure }
         catch { throw Failure.protectionUnverified }
     }
 

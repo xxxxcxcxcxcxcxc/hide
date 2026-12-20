@@ -31,7 +31,7 @@ package final class EngineLease {
             guardProcess.executableURL = worker
             guardProcess.arguments = [request == nil ? "--offline-engine-guard" : "--offline-profile-guard"]
         }
-        guardProcess.standardError = FileHandle.nullDevice
+        guardProcess.standardError = system ? FileHandle.standardError : FileHandle.nullDevice
         guardProcess.standardInput = lifetime.fileHandleForReading
         guardProcess.standardOutput = peer
         guardProcess.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
@@ -56,7 +56,7 @@ package final class EngineLease {
         do {
             let fd = channel.fileDescriptor
             var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            guard poll(&pending, 1, system ? 20000 : 6000) == 1 else { throw Failure.lostClient }
+            guard poll(&pending, 1, system ? 40000 : 6000) == 1 else { throw Failure.lostClient }
             let socket = try PacketHandoff.receive(channel: fd, fixture: !system)
             try Self.expect(1, on: fd)
             return socket
@@ -111,7 +111,7 @@ package final class EngineLease {
     }
 
     private func startupFailure(_ fallback: Failure) -> any Error {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(150))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
         if !guardProcess.isRunning, guardProcess.terminationReason == .exit,
            let failure = SystemHelper.Failure(rawValue: guardProcess.terminationStatus) { return failure }

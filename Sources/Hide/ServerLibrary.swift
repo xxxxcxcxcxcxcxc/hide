@@ -108,6 +108,14 @@ struct ServerLibrary: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func removeManualServers() {
+        let ids = Set(manualNodes.map(\.id))
+        nodes.removeAll { ids.contains($0.id) }
+        for index in subscriptions.indices {
+            subscriptions[index].legacyCandidates.removeAll { ids.contains($0) }
+        }
+    }
+
     private mutating func replaceNodes(owned: Set<UUID>, with incoming: [ImportedNode]) {
         // Keep the relative fallback order of surviving IDs and unrelated groups.
         let fresh = Dictionary(incoming.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
