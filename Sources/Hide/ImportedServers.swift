@@ -11,6 +11,7 @@ struct ImportedServers: View {
     private var udpCount: Int { VPNCandidates(nodes: nodes).eligible(for: .udp).count }
 
     var body: some View {
+        let locations = GeoLocation.lookup(nodes.map(\.server))
         VStack(alignment: .leading, spacing: 10) {
             Text("Imported servers").font(.headline)
             if let error {
@@ -34,9 +35,8 @@ struct ImportedServers: View {
                     .foregroundStyle(.secondary)
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     HStack {
-                        Text(node.name).lineLimit(1)
-                        Spacer()
-                        Text(node.protocolName).foregroundStyle(.secondary)
+                        ImportedServerLabel(presentation: node.presentation(in: locations))
+                        Spacer(minLength: 8)
                         Button { move(index, by: -1) } label: { Image(systemName: "chevron.up") }
                             .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
                         Button { move(index, by: 1) } label: { Image(systemName: "chevron.down") }
@@ -146,6 +146,7 @@ struct ServerChoice: View {
     }
 
     var body: some View {
+        let locations = GeoLocation.lookup(nodes.map(\.server))
         HStack(spacing: 12) {
             Text(title).font(.callout.weight(.medium)).fixedSize()
             Spacer(minLength: 0)
@@ -153,12 +154,13 @@ struct ServerChoice: View {
                 Text("Auto · server order").tag(nil as UUID?)
                 if missing { Text("Unavailable · choose again").tag(selection) }
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
-                    Text("\(index + 1) · \(node.name) · \(node.protocolName)").tag(Optional(node.id))
+                    Text("\(index + 1) · \(node.presentation(in: locations).summary) · \(node.protocolName)").tag(Optional(node.id))
                 }
             }
             .labelsHidden().lineLimit(1).truncationMode(.middle)
             .frame(minWidth: 100, maxWidth: 300)
             .accessibilityLabel(title)
+            .help(nodes.first { $0.id == selection }?.presentation(in: locations).summary ?? "Auto · server order")
         }
         if missing {
             Text("This route needs a new selection. No other server will be tried.")

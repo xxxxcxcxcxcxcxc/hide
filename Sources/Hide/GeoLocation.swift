@@ -6,6 +6,7 @@ struct GeoPlace: Equatable, Hashable, Sendable {
     let country: String
     let latitude: Double
     let longitude: Double
+    var countryCode = ""
     var title: String { city.isEmpty ? country : city }
 }
 
@@ -19,7 +20,7 @@ enum GeoLocation {
     /// The embedded DB is opened read-only, and only numeric addresses are
     /// accepted by the C reader. No lookups leave the device.
     static func lookup(_ addresses: [String], database: URL? = bundled) -> [String: GeoPlace] {
-        guard let database, let reader = hide_geo_open(database.path) else { return [:] }
+        guard !addresses.isEmpty, let database, let reader = hide_geo_open(database.path) else { return [:] }
         defer { hide_geo_close(reader) }
         var result = [String: GeoPlace]()
         for address in Set(addresses) {
@@ -31,7 +32,7 @@ enum GeoLocation {
                 }
             }
             result[address] = GeoPlace(city: text(&place.city), country: text(&place.country),
-                latitude: place.latitude, longitude: place.longitude)
+                latitude: place.latitude, longitude: place.longitude, countryCode: text(&place.country_code))
         }
         return result
     }

@@ -11,6 +11,7 @@ func localCityDatabaseMapsNumericIPv4AndIPv6() throws {
     for address in addresses.prefix(2) {
         let place = try #require(places[address])
         #expect(!place.title.isEmpty)
+        #expect(place.countryCode.count == 2)
         #expect((-90...90).contains(place.latitude))
         #expect((-180...180).contains(place.longitude))
     }

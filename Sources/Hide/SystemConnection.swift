@@ -119,6 +119,13 @@ final class SystemConnection {
         }
     }
 
+    private func setRouteNames(_ nodes: [ImportedNode]) {
+        let locations = GeoLocation.lookup(nodes.map(\.server))
+        routeNames = nodes.reduce(into: [:]) {
+            $0[VPNSelection.server($1).outbound] = $1.presentation(in: locations).summary
+        }
+    }
+
     func disconnect() {
         if active || phase == .starting { phase = .stopping }
     }
@@ -180,7 +187,7 @@ final class SystemConnection {
     private func connectStaged(_ selection: StagedSystemSelection, engine: URL, inputs: ProfileCheckInputs) {
         guard phase == .blocked || phase == .failed else { switchingIdentity = false; return }
         switchingIdentity = false
-        routeNames = selection.candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
+        setRouteNames(selection.candidates.nodes)
         hideTorEntryLocation = selection.identity.profile.bridges != .off
         start(engine: engine, detail: selection.identity.name + " · Preparing with internet blocked", fromBlock: true) { keepRunning in
             let variants = selection.variants()
@@ -232,7 +239,7 @@ final class SystemConnection {
 
     func connect(plan: VPNProfileCheck, engine: URL, identity: Identity) {
         guard !busy, Self.enabled else { return }
-        routeNames = Dictionary(uniqueKeysWithValues: plan.vpn.candidates.nodes.map { (VPNSelection.server($0).outbound, $0.name) })
+        setRouteNames(plan.vpn.candidates.nodes)
         start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked")) { keepRunning in
             await self.setVPNLocations(plan.vpn.candidates.nodes)
             try await plan.runSystem(engine: engine, tunnel: identity.tunnelSettings,
@@ -243,7 +250,7 @@ final class SystemConnection {
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
                     resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = false) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
-        routeNames = candidates.nodes.reduce(into: [:]) { $0[VPNSelection.server($1).outbound] = $1.name }
+        setRouteNames(candidates.nodes)
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
             self.hideTorEntryLocation = check.profile.bridges != .off
             if identity.profile.policy.tcp == .tor {

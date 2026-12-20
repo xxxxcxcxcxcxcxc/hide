@@ -73,14 +73,12 @@ struct VPNProfileCheck {
                 try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(tcp.node).outbound)
             }
         } catch { throw Failure.invalidDNS }
-        var udpName: String?
         if policy.udp {
             guard let udp = try await candidates.firstSuccess(for: .udp, selected: nil, limit: candidates.nodes.count, perform: { node in
                 testedUDP.insert(node.id)
                 return try await check(.udp, node)
             }) else { throw Failure.noUDP }
             verified.udp.insert(udp.node.id)
-            udpName = udp.node.name
         }
         let defaultUDP = verified.udp.first
         // Keep the primary selection fixed even when the split server
@@ -127,9 +125,12 @@ struct VPNProfileCheck {
             choices.tcp = tcp.node.id
             choices.udp = defaultUDP
         }
+        let locations = GeoLocation.lookup(prepared.map(\.server))
+        let tcpName = (prepared.first { $0.id == tcp.node.id } ?? tcp.node).presentation(in: locations).summary
+        let udpName = prepared.first { $0.id == defaultUDP }?.presentation(in: locations).summary
         return Self(vpn: .init(policy: policy, candidates: .init(nodes: prepared, preferences: choices),
                                verified: verified, geoRoutes: geoRoutes, fallback: fallback),
-                    dns: dns, tcp: tcp.node.name, udp: udpName, resolvedCount: pinned.count, observed: observed)
+                    dns: dns, tcp: tcpName, udp: udpName, resolvedCount: pinned.count, observed: observed)
     }
 
     struct Report {
@@ -155,9 +156,9 @@ struct VPNProfileCheck {
         let started: Bool
         if case .numeric = filter { started = tunnel.stack == .gvisor } else { started = false }
         let split = try vpn.geoRoutes.map { routes in
-            try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.name ?? "Block"
+            try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.displayName ?? "Block"
         }
-        let standby = vpn.fallback.flatMap { fallback in vpn.candidates.nodes.first { $0.id == fallback.serverID }?.name }
+        let standby = vpn.fallback.flatMap { fallback in vpn.candidates.nodes.first { $0.id == fallback.serverID }?.displayName }
         return Report(tcp: tcp, udp: udp, splitRoute: split, standby: standby, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
     }
 }

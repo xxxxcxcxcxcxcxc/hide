@@ -106,7 +106,7 @@ extension TorProfileCheck {
                     vpn: .init(policy: .init(tcp: .vpn, udp: profile.policy.udp),
                                candidates: .init(nodes: udpNode.map { [$0] } ?? []),
                                verified: .init(udp: udpNode.map { [$0.id] } ?? [])),
-                    dns: dns, tcp: "Tor", udp: udpNode?.name, resolvedCount: 0, observed: observed)
+                    dns: dns, tcp: "Tor", udp: udpNode?.displayName, resolvedCount: 0, observed: observed)
                 guard await starting() else { throw CancellationError() }
                 await onControl?(session.control)
                 await onVPN?(plan.vpn.candidates.nodes)

@@ -143,6 +143,7 @@ struct ImportProfile: View {
                     .font(.headline)
                 Text("\(nodes.omittedSections) config items ignored. Hide! keeps its own routing and DNS policy.")
                     .foregroundStyle(.secondary)
+                ImportedServerPreview(nodes: nodes.nodes)
             }
             HStack {
                 if profile != nil || nodes != nil { Button("Edit input") { resetReview() } }

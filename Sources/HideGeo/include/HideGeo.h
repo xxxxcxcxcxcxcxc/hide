@@ -5,6 +5,7 @@ typedef struct HideGeoReader HideGeoReader;
 typedef struct {
     char city[192];
     char country[96];
+    char country_code[3];
     double latitude;
     double longitude;
 } HideGeoPlace;

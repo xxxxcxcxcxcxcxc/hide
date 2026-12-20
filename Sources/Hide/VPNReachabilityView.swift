@@ -119,7 +119,7 @@ struct VPNReachabilityView: View {
                 }
                 try Task.checkCancellation()
                 if let result {
-                    status = (udp ? "Echo received" : "HTTP 204 received") + " · " + result.node.name
+                    status = (udp ? "Echo received" : "HTTP 204 received") + " · " + result.node.displayName
                 } else {
                     status = "No server passed"
                 }

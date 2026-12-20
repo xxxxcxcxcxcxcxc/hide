@@ -54,7 +54,7 @@ struct VPNProfileCheckView: View {
                     } else {
                         LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
                     }
-                }.lineLimit(1)
+                }.lineLimit(2)
                 Text((report.startedProfile ? "Core started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
@@ -129,11 +129,11 @@ struct VPNProfileCheckView: View {
                     try Task.checkCancellation()
                     switch transport {
                     case .tcp:
-                        message = "Checking HTTPS through " + node.name
+                        message = "Checking HTTPS through " + node.displayName
                         return try await VPNReachability.verifyTCP(node: node, engine: engine,
                             port: LocalListenerPort.reserve(), endpoint: url, route: route, resolver: dns)
                     case .udp:
-                        message = "Checking a UDP packet through " + node.name
+                        message = "Checking a UDP packet through " + node.displayName
                         guard let target else { throw VPNProfileCheck.Failure.noUDP }
                         return try await UDPReachability.verifyPacket(node: node, engine: engine,
                             target: target, route: route, tunnel: identity.tunnelSettings)

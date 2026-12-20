@@ -30,6 +30,7 @@ struct NativeTUNPreflightView: View {
     @State private var loadError = false
 
     var body: some View {
+        let locations = GeoLocation.lookup(servers.map(\.server))
         VStack(alignment: .leading, spacing: 10) {
             Label("Mihomo configuration check", systemImage: "checkmark.shield").font(.headline)
             Text("\(identity.tunnelSettings.stack.rawValue) · MTU \(identity.tunnelSettings.mtu.rawValue) bytes")
@@ -42,7 +43,7 @@ struct NativeTUNPreflightView: View {
                     .disabled(binary != nil)
                 if useServer {
                     Picker("Server", selection: $selected) {
-                        ForEach(servers) { server in Text(server.name).tag(Optional(server.id)) }
+                        ForEach(servers) { server in Text(server.presentation(in: locations).summary).tag(Optional(server.id)) }
                     }
                     .disabled(binary != nil)
                     if identity.profile.policy.tcp.usesTor {

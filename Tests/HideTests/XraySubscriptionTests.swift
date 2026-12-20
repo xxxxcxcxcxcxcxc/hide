@@ -18,7 +18,8 @@ import Testing
     #expect(result.nodes[0].kind == .vless)
     #expect(result.nodes[0].supportsUDP)
     #expect(result.nodes[0].options["packet-encoding"] == .text("xudp"))
-    #expect(result.nodes[0].name == "Example node")
+    #expect(result.nodes[0].name == "Example profile")
+    #expect(result.nodes[0].sourceTag == "Example node")
     #expect(result.nodes[0].options["flow"] == .text("xtls-rprx-vision"))
     #expect(result.nodes[0].options["reality-opts"] == .group([
         "public-key": .text("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "short-id": .text("1234abcd")
@@ -26,6 +27,42 @@ import Testing
     #expect(result.nodes[0].options["sockopt"] == nil)
     #expect(result.rejected == 0)
     #expect(result.omittedSections > 0)
+}
+
+@Test func xrayProviderTitlesSurviveRefreshWithoutChangingRouteIDs() throws {
+    let source = """
+    {"remarks":"🇩🇪 Germany · Frankfurt Premium",
+     "outbounds":[{"protocol":"vless","tag":"unlim-x-2",
+       "settings":{"address":"192.0.2.14","port":443,"id":"8fa00acf-56a2-42d2-8e90-27720be0f052"},
+       "streamSettings":{"network":"tcp","security":"tls"}}]}
+    """
+    let imported = try #require(try XraySubscription.decodeIfPresent(Data(source.utf8))?.nodes.first)
+    #expect(imported.name == "🇩🇪 Germany · Frankfurt Premium")
+    #expect(imported.sourceTag == "unlim-x-2")
+    var old = imported
+    old.id = UUID()
+    old.name = "unlim-x-2"
+    old.sourceTag = nil
+    old.options["udp"] = .flag(false)
+    let stored = try JSONDecoder().decode(ImportedNode.self, from: JSONEncoder().encode(old))
+    for replace in [false, true] {
+        let merged = try ImportedNode.merging([stored], with: [imported], replace: replace)
+        #expect(merged.count == 1)
+        #expect(merged.first?.id == old.id)
+        #expect(merged.first?.name == imported.name)
+        #expect(merged.first?.sourceTag == "unlim-x-2")
+        #expect(merged.first?.supportsUDP == false)
+    }
+    var config = try #require(JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
+    let outbounds = try #require(config["outbounds"] as? [[String: Any]])
+    var second = try #require(outbounds.first)
+    var settings = try #require(second["settings"] as? [String: Any])
+    settings["address"] = "192.0.2.15"
+    second["settings"] = settings
+    second["tag"] = "other"
+    config["outbounds"] = outbounds + [second]
+    let nodes = try #require(try XraySubscription.decodeIfPresent(JSONSerialization.data(withJSONObject: config))).nodes
+    #expect(nodes.map(\.name) == [imported.name + " · 1", imported.name + " · 2"])
 }
 
 @Test func xraySubscriptionImportsStandardVnextUsersAndRejectsUnsafeTLS() throws {

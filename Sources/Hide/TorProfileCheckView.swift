@@ -75,9 +75,9 @@ struct TorProfileCheckView: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let report {
                 Divider()
-                LabeledContent("HTTPS 204 · Tor entry", value: report.entry).lineLimit(1)
+                LabeledContent("HTTPS 204 · Tor entry", value: report.entry).lineLimit(2)
                 if let server = report.udp {
-                    LabeledContent("UDP reply · VPN", value: server).lineLimit(1)
+                    LabeledContent("UDP reply · VPN", value: server).lineLimit(2)
                 }
             }
             if let connection, SystemConnection.enabled {

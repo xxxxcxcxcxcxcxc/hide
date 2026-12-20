@@ -54,6 +54,13 @@ enum ProxyLinkSubscription {
         return values
     }
 
+    private static func title(_ uri: URLComponents, host: String) -> String {
+        guard let fragment = uri.percentEncodedFragment else { return host }
+        let parts = fragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let encodedTitle = parts.count == 2 && parts[1].contains("=") ? String(parts[0]) : fragment
+        return ImportedNode.normalizedName(encodedTitle.removingPercentEncoding) ?? host
+    }
+
     private static func vless(_ uri: URLComponents, host: String) -> [String: Any]? {
         let allowed: Set<String> = ["security", "type", "sni", "fp", "flow", "pbk", "sid", "path", "serviceName",
                                     "encryption", "headerType", "host", "spx", "packetEncoding", "insecure", "allowInsecure"]
@@ -72,7 +79,7 @@ enum ProxyLinkSubscription {
         if values["host"]?.isEmpty == false { return nil }
         if network != "ws", let path = values["path"], !path.isEmpty, !(network == "tcp" && path == "/") { return nil }
         if network != "grpc" && values["serviceName"]?.isEmpty == false { return nil }
-        var item: [String: Any] = ["name": uri.fragment?.isEmpty == false ? uri.fragment! : host,
+        var item: [String: Any] = ["name": title(uri, host: host),
                                   "type": "vless", "server": host, "port": port, "uuid": uuid,
                                   "tls": true, "network": network, "udp": true]
         if let encoding = values["packetEncoding"] {
@@ -97,7 +104,7 @@ enum ProxyLinkSubscription {
         guard (1...65535).contains(port), let user = uri.user, !user.isEmpty,
               let values = parameters(uri, allowed: ["sni", "obfs", "obfs-password", "insecure", "allowInsecure"]) else { return nil }
         let password = uri.password.map { user + ":" + $0 } ?? user
-        var item: [String: Any] = ["name": uri.fragment?.isEmpty == false ? uri.fragment! : host,
+        var item: [String: Any] = ["name": title(uri, host: host),
                                   "type": "hysteria2", "server": host, "port": port, "password": password]
         if let sni = values["sni"], !sni.isEmpty { item["sni"] = sni }
         if let obfs = values["obfs"] { item["obfs"] = obfs }

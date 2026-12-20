@@ -222,7 +222,7 @@ extension ImportedNode {
             if values["sni"] == nil { values["sni"] = .text(server) }
         case .wireguard: break
         }
-        return Self(id: id, name: name, kind: kind, server: address, port: port, options: values)
+        return Self(id: id, name: name, kind: kind, server: address, port: port, options: values, sourceTag: sourceTag)
     }
 }
 

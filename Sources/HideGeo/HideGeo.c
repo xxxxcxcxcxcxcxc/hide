@@ -67,5 +67,10 @@ bool hide_geo_lookup(HideGeoReader *reader, const char *address, HideGeoPlace *p
         fabs(place->latitude) > 90 || fabs(place->longitude) > 180) return false;
     copy_name(&result.entry, "city", place->city, sizeof(place->city));
     copy_name(&result.entry, "country", place->country, sizeof(place->country));
+    MMDB_entry_data_s code = {0};
+    if (MMDB_get_value(&result.entry, &code, "country", "iso_code", NULL) == MMDB_SUCCESS &&
+        code.has_data && code.type == MMDB_DATA_TYPE_UTF8_STRING && code.data_size == 2) {
+        memcpy(place->country_code, code.utf8_string, 2);
+    }
     return place->city[0] != '\0' || place->country[0] != '\0';
 }

@@ -25,18 +25,35 @@ enum AWGFields {
 
 struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
-    let name: String
+    var name: String
     let kind: Kind
     let server: String
     let port: Int
     var options: [String: Value]
+    var sourceTag: String? = nil
+
+    static func normalizedName(_ value: String?, limit: Int = 160) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+              !value.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) && $0.value != 0x200C && $0.value != 0x200D
+              }) else { return nil }
+        var title = ""
+        for character in value {
+            guard title.utf8.count + String(character).utf8.count <= limit else { break }
+            title.append(character)
+        }
+        return title.isEmpty ? nil : title
+    }
 
     static func merging(_ existing: [ImportedNode], with incoming: [ImportedNode],
                         replace: Bool = false) throws -> [ImportedNode] {
         var merged = replace ? [] : existing
         for node in incoming {
             func matches(_ other: ImportedNode) -> Bool {
-                guard other.name == node.name, other.kind == node.kind, other.server == node.server,
+                let sameName = other.name == node.name || node.sourceTag.map {
+                    other.name == $0 || other.sourceTag == $0
+                } == true
+                guard sameName, other.kind == node.kind, other.server == node.server,
                       other.port == node.port else { return false }
                 if node.kind == .vless {
                     var old = other.options, new = node.options
@@ -52,6 +69,10 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
                 return other.options == node.options
             }
             if let index = merged.firstIndex(where: matches) {
+                if let tag = node.sourceTag {
+                    merged[index].name = node.name
+                    merged[index].sourceTag = tag
+                }
                 // An older URI import did not advertise UDP. Enable it for the next
                 // network check, while keeping a deliberate local disable intact.
                 if node.kind == .vless {
@@ -202,7 +223,7 @@ struct MihomoImport {
     static func makeEndpoint(_ node: Node) throws -> ImportedNode {
         let fields = try mapping(node)
         guard let kind = fields["type"]?.string.flatMap(ImportedNode.Kind.init(rawValue:)),
-              let name = fields["name"]?.string, isPlain(name, max: 80),
+              let name = ImportedNode.normalizedName(fields["name"]?.string),
               let server = fields["server"]?.string, isAddress(server),
               let port = fields["port"]?.int, (1...65535).contains(port) else {
             throw MihomoImportError.unsupportedNode

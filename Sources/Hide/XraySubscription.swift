@@ -31,6 +31,8 @@ enum XraySubscription {
         var omitted = 0
         var placeholders = 0
         for config in configs {
+            let firstNode = nodes.count
+            let remarks = ImportedNode.normalizedName(config["remarks"] as? String)
             omitted += config.keys.filter { $0 != "outbounds" && $0 != "remarks" }.count
             guard let outbounds = config["outbounds"] as? [Object] else {
                 rejected += 1
@@ -58,18 +60,26 @@ enum XraySubscription {
                         rejected += 1
                         continue
                     }
-                    let name = outbound["tag"] as? String ?? config["remarks"] as? String
+                    let tag = ImportedNode.normalizedName(outbound["tag"] as? String)
+                    let name = remarks ?? tag ?? "Imported VLESS"
                     guard let entry = proxy(outbound, server: server, user: user, name: name),
                           let encoded = try? JSONSerialization.data(withJSONObject: ["proxies": [entry]]),
-                          let node = try? MihomoImport.decode(encoded).nodes.first else {
+                          var node = try? MihomoImport.decode(encoded).nodes.first else {
                         rejected += 1
                         continue
                     }
                     if nodes.contains(where: {
                         $0.kind == node.kind && $0.server == node.server && $0.port == node.port && $0.options == node.options
                     }) { continue }
+                    node.sourceTag = tag
                     nodes.append(node)
                     guard nodes.count <= 128 else { throw MihomoImportError.tooLarge }
+                }
+            }
+            if let remarks, nodes.count - firstNode > 1 {
+                let base = ImportedNode.normalizedName(remarks, limit: 150) ?? remarks
+                for index in firstNode..<nodes.count {
+                    nodes[index].name = "\(base) · \(index - firstNode + 1)"
                 }
             }
         }
@@ -97,7 +107,7 @@ enum XraySubscription {
     }
 
     private static func proxy(_ outbound: Object, server: Object, user: Object,
-                              name: String?) -> Object? {
+                              name: String) -> Object? {
         guard outbound["proxySettings"] == nil,
               let address = server["address"] as? String,
               address != "0.0.0.0", address != "::",
@@ -111,9 +121,7 @@ enum XraySubscription {
         let transport = stream["network"] as? String ?? "tcp"
         let network = transport == "raw" ? "tcp" : transport
         guard ["tcp", "ws", "grpc", "xhttp"].contains(network) else { return nil }
-        let title = name.flatMap { $0.isEmpty || $0.utf8.count > 80 ||
-            $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) ? nil : $0 }
-        var entry: Object = ["name": title ?? "Imported VLESS", "type": "vless",
+        var entry: Object = ["name": name, "type": "vless",
                              "server": address, "port": port, "uuid": uuid.lowercased(),
                              "tls": true, "network": network, "udp": true, "packet-encoding": "xudp"]
         if let flow = user["flow"] as? String, !flow.isEmpty { entry["flow"] = flow }

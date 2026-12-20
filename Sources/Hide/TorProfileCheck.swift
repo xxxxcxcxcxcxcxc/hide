@@ -97,7 +97,7 @@ struct TorProfileCheck {
         try Task.checkCancellation()
         guard await running() else { throw Failure.torStopped }
         guard let winner else { throw Failure.noUDP }
-        return Report(entry: entry, udp: winner.node.name)
+        return Report(entry: entry, udp: winner.node.displayName)
     }
 
     func run(engine: URL?, candidates: VPNCandidates, resolver: CustomDNS?,
@@ -123,7 +123,7 @@ struct TorProfileCheck {
                     return try await VPNReachability.throughTor(endpoint, socket: socket, isRunning: running)
                 } udp: { node in
                     guard let engine, let echo else { throw Failure.missingEcho }
-                    await progress("HTTPS 204 · Checking UDP through " + node.name)
+                    await progress("HTTPS 204 · Checking UDP through " + node.displayName)
                     return try await candidates.withServerRoute(node: node, selected: candidates.preferences.udp,
                                                                  resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) { server, route in
                         try Task.checkCancellation()
@@ -147,7 +147,7 @@ struct TorProfileCheck {
                 try await candidates.withServerRoute(node: node, selected: candidates.preferences.tcp, resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) {
                     server, route -> Report? in
                     if networkEnabled {
-                        await progress("Checking VPN carrier · " + server.name)
+                        await progress("Checking VPN carrier · " + server.displayName)
                         guard try await VPNReachability.verifyTCP(node: server, engine: engine,
                             port: LocalListenerPort.reserve(), endpoint: VPNReachability.carrierHealthEndpoint,
                             route: route, resolver: resolver) else { return nil }
@@ -161,7 +161,7 @@ struct TorProfileCheck {
                     let configs = try plan.configurations()
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()
-                        await progress("VPN · " + server.name + attempt(i, total: configs.count))
+                        await progress("VPN · " + server.displayName + attempt(i, total: configs.count))
                         let upstream = try MihomoTorUpstreamRuntime(probeNode: server,
                             port: LocalListenerPort.reserve(), route: route)
                         let session: TorOverVPNSession
@@ -171,7 +171,7 @@ struct TorProfileCheck {
                                 networkEnabled: networkEnabled)
                         } catch TorRuntimeError.bootstrapTimedOut { continue }
                         catch TorRuntimeError.processExited { continue }
-                        return try await verify(entry: server.name, socket: session.socket,
+                        return try await verify(entry: server.displayName, socket: session.socket,
                                                 running: { await session.isRunning }, stop: { try await session.stop() })
                     }
                     return nil

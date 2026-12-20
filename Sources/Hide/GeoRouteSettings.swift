@@ -13,6 +13,7 @@ struct GeoRouteSettings: View {
     @State private var message: String?
 
     var body: some View {
+        let locations = GeoLocation.lookup(nodes.map(\.server))
         VStack(alignment: .leading, spacing: 12) {
             Label("GeoIP & GeoSite", systemImage: "globe").font(.headline)
             Text("Load local .list files with IP networks or domains. Matches use the selected VPN or are blocked. Other traffic follows the profile.")
@@ -23,7 +24,7 @@ struct GeoRouteSettings: View {
             if let saved {
                 LabeledContent("Saved lists", value: "\(saved.networks.count) networks · \(saved.domains.count) domains")
                 if let id = saved.serverID {
-                    LabeledContent("Current route", value: nodes.first { $0.id == id }?.name ?? "Server unavailable")
+                    LabeledContent("Current route", value: nodes.first { $0.id == id }?.presentation(in: locations).summary ?? "Server unavailable")
                 } else {
                     LabeledContent("Current route", value: "Block")
                 }
@@ -35,7 +36,7 @@ struct GeoRouteSettings: View {
                         Text("Unavailable").tag(selected)
                     }
                     ForEach(nodes) { node in
-                        Text(node.name).tag(Optional(node.id))
+                        Text(node.presentation(in: locations).summary).tag(Optional(node.id))
                             .disabled(identity.profile.policy.udp && !node.supportsUDP)
                     }
                 }

@@ -74,6 +74,7 @@ struct SubscriptionSettings: View {
                             .font(.headline)
                         Text("\(downloaded.omittedSections) configuration sections ignored.")
                             .font(.callout).foregroundStyle(.secondary)
+                        ImportedServerPreview(nodes: downloaded.nodes)
                         HStack {
                             Button("Add new servers") { saveDownloaded(merge: true) }
                                 .buttonStyle(.borderedProminent)
@@ -157,7 +158,7 @@ struct SubscriptionSettings: View {
                 }) else { throw SubscriptionDownloadError.upstreamUnavailable }
                 try Task.checkCancellation()
                 downloaded = result.value
-                downloadedVia = result.node.name
+                downloadedVia = result.node.displayName
                 error = nil
             } catch ServerDNS.Failure.missingBootstrap {
                 if !Task.isCancelled { error = "Custom DNS needs a VPN server with a numeric address. Choose one or use Auto." }
