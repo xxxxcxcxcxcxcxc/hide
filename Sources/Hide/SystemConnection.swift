@@ -325,6 +325,22 @@ final class SystemConnection {
                     detail = "Install the matching helper with the system lab launcher."
                 case SystemHelper.Failure.conflict:
                     detail = "Routing conflict. Hide! left the existing tunnel in place."
+                case SystemHelper.Failure.unauthorized:
+                    detail = "Administrator authorization expired. Quit Hide! and restart it using the system lab launcher."
+                case SystemHelper.Failure.busy:
+                    detail = "Another Hide! system session is running. Close it before reconnecting."
+                case SystemHelper.Failure.recoveryRequired:
+                    detail = "A previous firewall or DNS session needs recovery. Use Unlock Internet and retry."
+                case EngineLease.Failure.interfaceUnavailable:
+                    detail = "The system helper could not hand off the tunnel interface. Check recovery and administrator authorization."
+                case EngineLease.Failure.activationFailed:
+                    detail = "The system firewall or DNS activation did not complete. Use Unlock Internet before retrying."
+                case EngineLease.Failure.lostClient:
+                    detail = "The tunnel engine or firewall guard stopped. Check recovery before reconnecting."
+                case MihomoPreflightError.timedOut:
+                    detail = "Mihomo did not acknowledge the tunnel interface before its deadline."
+                case MihomoPreflightError.configurationRejected, EngineLease.Failure.invalidRequest:
+                    detail = "The system tunnel configuration could not be applied. Review the checked profile and recovery options."
                 case VPNProfileCheck.Failure.noTCP:
                     detail = "No selected VPN server passed the HTTPS check."
                 case VPNProfileCheck.Failure.noUDP:

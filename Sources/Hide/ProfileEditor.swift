@@ -190,10 +190,10 @@ struct ImportProfile: View {
         }
         .confirmationDialog("Import servers for \(identity.name)", isPresented: $replacing) {
             Button("Add new servers") { if let nodes { save(nodes, merge: true) } }
-            Button("Replace servers") { if let nodes { save(nodes) } }
+            Button("Replace manual servers") { if let nodes { save(nodes) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Add new servers to the existing list or replace it. The identity’s routing profile stays unchanged.")
+            Text("Add to the manual server list or replace that list. Subscription server lists stay separate.")
         }
     }
 
@@ -231,7 +231,7 @@ struct ImportProfile: View {
 
     private func prepareSave(_ importResult: MihomoImport) {
         do {
-            if try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id)?.isEmpty ?? true { save(importResult) }
+            if try ServerLibrary.load(identity.id).manualNodes.isEmpty { save(importResult) }
             else { replacing = true }
         } catch {
             self.error = VaultError.unavailable.errorDescription
@@ -240,13 +240,12 @@ struct ImportProfile: View {
 
     private func save(_ importResult: MihomoImport, merge: Bool = false) {
         do {
-            let existing = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
-            let combined = try ImportedNode.merging(existing, with: importResult.nodes, replace: !merge)
-            try IdentityVault.save(combined, secret: .nodes, identity: identity.id)
+            try ServerLibrary.update(identity.id) { try $0.importManual(importResult.nodes, replace: !merge) }
+            model.serverRevision += 1
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()
         } catch MihomoImportError.tooLarge {
-            self.error = "An identity can store up to 128 servers."
+            self.error = "A manual list can hold up to 128 servers, with 512 servers per identity."
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }

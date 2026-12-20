@@ -6,12 +6,24 @@ struct WorkspaceView: View {
     @State private var identityToDelete: Identity?
     @State private var identityName = ""
     @State private var identityError: String?
-    @State private var serverRevision = 0
+    @AppStorage("hide.keychainExplanation.v1") private var keychainExplained = false
 
     private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
 
     var body: some View {
+        if keychainExplained {
+            workspace
+        } else {
+            KeychainExplanation(appearance: model.preferences.appearance) { keychainExplained = true }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(model.preferences.appearance.surface)
+            .tint(model.preferences.appearance.accent)
+            .frame(minWidth: 720, minHeight: 535)
+        }
+    }
+
+    private var workspace: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
@@ -123,7 +135,7 @@ struct WorkspaceView: View {
                 identityToEdit = nil
             }
         }
-        .confirmationDialog("Delete identity and its saved servers, bridges and subscription?",
+        .confirmationDialog("Delete identity and its saved servers, bridges and subscriptions?",
                             isPresented: Binding(
                                 get: { identityToDelete != nil },
                                 set: { if !$0 { identityToDelete = nil } }
@@ -257,31 +269,12 @@ struct WorkspaceView: View {
                 Button("Import profile…") { model.sheet = .importProfile }
             }
         case .servers:
-            SubscriptionSettings(identity: model.identity,
+            ImportedServers(identity: model.identity,
                 prefilledAddress: model.subscriptionDraft?.identity == model.identity.id ? model.subscriptionDraft?.address : nil,
-                onPrefillUsed: { model.subscriptionDraft = nil }) { serverRevision += 1 }
-                .id("\(model.identity.id)-\(serverRevision)")
-            ImportedServers(identity: model.identity) { serverRevision += 1 }
-                .id("\(model.identity.id)-\(serverRevision)")
+                onPrefillUsed: { model.subscriptionDraft = nil })
+                .id("\(model.identity.id)-\(model.serverRevision)")
                 .padding(18).hidePanel()
-            Text("Sample locations for the globe preview.").foregroundStyle(.secondary)
-            VStack(spacing: 0) {
-                ForEach(Server.allCases, id: \.self) { server in
-                    HStack {
-                        Label(server.rawValue, systemImage: "server.rack")
-                        Spacer()
-                        Button(model.identity.profile.server == server ? "Selected" : "Select") {
-                            var profile = model.identity.profile
-                            profile.server = server
-                            model.apply(profile)
-                        }
-                        .disabled(model.identity.profile.server == server)
-                    }
-                    .padding(16)
-                    if server != Server.allCases.last { Divider().padding(.leading, 16) }
-                }
-            }
-            .hidePanel()
+            Button("Import manual server…") { model.sheet = .importProfile }
         case .routing:
             Text("Connection policy").font(.headline)
             HStack(spacing: 12) {
@@ -370,7 +363,6 @@ struct WorkspaceView: View {
             TunnelSettingsPanel(settings: $model.tunnelSettings)
                 .id(model.identity.id).padding(18).hidePanel()
             CustomDNSSettings(identity: model.identity).id(model.identity.id)
-            SubscriptionSettings(identity: model.identity).id(model.identity.id)
         }
     }
 
@@ -414,6 +406,28 @@ private struct TunnelSettingsPanel: View {
             Text("Inspector uses these values when checking this identity’s configuration. System routes stay unchanged.")
                 .font(.callout).foregroundStyle(.secondary)
         }
+    }
+}
+
+struct KeychainExplanation: View {
+    let appearance: Appearance
+    let proceed: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Image(systemName: "lock.shield").font(.system(size: 38, weight: .medium))
+                .foregroundStyle(appearance.accent)
+            Text("Your credentials stay private").font(.title.bold())
+            Text("Hide! stores VPN credentials, subscription links, and Tor bridges in macOS Keychain.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("When Hide! accesses these items, macOS may ask for the password to your login keychain. Enter it in the macOS security dialog. Preview updates can ask again.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("New items use names such as Hide! — VPN subscriptions and servers. Older preview entries may have technical names during migration.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button("Continue to Hide!", action: proceed)
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+        .padding(32).frame(maxWidth: 480, alignment: .leading)
     }
 }
 

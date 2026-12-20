@@ -1,138 +1,363 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ImportedServers: View {
     let identity: Identity
-    var onServersChanged: () -> Void = {}
-    @State private var nodes: [ImportedNode] = []
-    @State private var error: String?
-    @State private var preferences = VPNPreferences()
-    @State private var removing: ImportedNode?
+    var prefilledAddress: String? = nil
+    var onPrefillUsed: () -> Void = {}
 
-    private var udpCount: Int { VPNCandidates(nodes: nodes).eligible(for: .udp).count }
+    private enum Group: Hashable { case all, manual, subscription(UUID) }
+    private struct Edit: Identifiable {
+        let id = UUID()
+        var subscription: VPNSubscription?
+        var address = ""
+    }
+
+    @State private var library: ServerLibrary?
+    @State private var group = Group.all
+    @State private var editor: Edit?
+    @State private var request: SubscriptionImport?
+    @State private var refreshServer: UUID?
+    @State private var protectedTarget: VPNSubscription?
+    @State private var choosingEngine = false
+    @State private var directRefresh: VPNSubscription?
+    @State private var removingSubscription: VPNSubscription?
+    @State private var removingNode: ImportedNode?
+    @State private var error: String?
+    @State private var status: String?
+
+    init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {}) {
+        self.identity = identity
+        self.prefilledAddress = prefilledAddress
+        self.onPrefillUsed = onPrefillUsed
+    }
+
+    #if DEBUG
+    init(preview identity: Identity, library: ServerLibrary, subscription: UUID) {
+        self.identity = identity
+        _library = State(initialValue: library)
+        _group = State(initialValue: .subscription(subscription))
+    }
+    #endif
 
     var body: some View {
-        let locations = GeoLocation.lookup(nodes.map(\.server))
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Imported servers").font(.headline)
-            if let error {
-                Text(error).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            if let library {
+                groupTabs(library)
+                if !library.nodes.isEmpty || library.preferences != VPNPreferences() {
+                    routeChoices(library)
+                }
+                if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
+                    subscriptionDetails(subscription, library: library)
+                }
+                if let request {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Downloading “\(request.subscription.name)”…").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Cancel") { self.request = nil; status = "Download cancelled. Saved servers were kept." }
+                    }
+                }
+                if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
+                if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                serverList(library).disabled(request != nil)
+            } else if let error {
+                Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
                 Button("Retry") { load() }
-            }
-            if !nodes.isEmpty || preferences != VPNPreferences() {
-                VStack(alignment: .leading, spacing: 9) {
-                    Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
-                    ServerChoice(title: "TCP · VPN entry", nodes: nodes, selection: choice(.tcp))
-                    ServerChoice(title: "UDP · VPN", nodes: nodes.filter(\.supportsUDP), selection: choice(.udp))
-                    Text("Manual choices stay fixed. Auto follows server order. Your profile controls which routes are used.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                .padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            }
-            if nodes.isEmpty && error == nil {
-                Text("No saved servers for this identity.").foregroundStyle(.secondary)
-            } else if !nodes.isEmpty {
-                Text("\(identity.name) · \(udpCount) with UDP configured. Reachability is untested.")
-                    .foregroundStyle(.secondary)
-                ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
-                    HStack {
-                        ImportedServerLabel(presentation: node.presentation(in: locations))
-                        Spacer(minLength: 8)
-                        Button { move(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
-                        Button { move(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .accessibilityLabel("Move \(node.name) down").disabled(index == nodes.count - 1)
-                        Button { removing = node } label: { Image(systemName: "trash") }
-                            .accessibilityLabel("Remove \(node.name)")
-                    }
-                    if node.kind == .vless {
-                        Toggle("Allow UDP", isOn: Binding(
-                            get: { node.supportsUDP },
-                            set: { updateUDP(node.id, enabled: $0) }
-                        ))
-                        .help("The server must support UDP. Reachability is not verified.")
-                    }
-                    Divider()
-                }
+            } else {
+                ProgressView("Loading server library…")
             }
         }
-        .task(id: identity.id) { load() }
+        .task(id: identity.id) {
+            if library == nil { load() }
+            presentPrefill()
+        }
+        .onChange(of: prefilledAddress) { presentPrefill() }
+        .sheet(item: $editor) { edit in
+            SubscriptionEditor(subscription: edit.subscription, address: edit.address) { name, address, binding in
+                saveSubscription(edit.subscription, name: name, address: address, binding: binding)
+            }
+        }
+        .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
+            if let subscription = protectedTarget, case .success(let engine) = result {
+                startImport(subscription, path: .vpn(engine, refreshServer))
+            }
+            protectedTarget = nil
+        }
+        .task(id: request?.id) {
+            guard let current = request, let library else { return }
+            defer { if request?.id == current.id { request = nil } }
+            do {
+                let imported = try await current.download(identity: identity.id, nodes: library.nodes)
+                try Task.checkCancellation()
+                guard request?.id == current.id else { return }
+                self.library = try ServerLibrary.update(identity.id) {
+                    try $0.refresh(current.subscription, incoming: imported.nodes)
+                }
+                status = "\(imported.nodes.count) supported servers saved · \(imported.rejected) skipped."
+                error = nil
+            } catch {
+                if !Task.isCancelled && request?.id == current.id { self.error = SubscriptionImport.message(for: error) }
+            }
+        }
+        .confirmationDialog("Refresh over your current network?", isPresented: Binding(
+            get: { directRefresh != nil }, set: { if !$0 { directRefresh = nil } }
+        ), presenting: directRefresh) { subscription in
+            Button("Refresh") { startImport(subscription, path: .currentNetwork) }
+        } message: { subscription in
+            Text(subscription.deviceBinding ? "The provider receives your current IP address and persistent Hide! device ID." : "The provider receives your current IP address.")
+        }
+        .confirmationDialog("Remove this subscription and its servers?", isPresented: Binding(
+            get: { removingSubscription != nil }, set: { if !$0 { removingSubscription = nil } }
+        ), presenting: removingSubscription) { subscription in
+            Button("Remove subscription", role: .destructive) {
+                if persist({ $0.removeSubscription(subscription.id) }) { group = .all }
+            }
+        } message: { subscription in
+            Text("Remove “\(subscription.name)” and its server list from this identity?")
+        }
         .confirmationDialog("Remove this server?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { node in
-            Button("Remove server", role: .destructive) { remove(node) }
+            get: { removingNode != nil }, set: { if !$0 { removingNode = nil } }
+        ), presenting: removingNode) { node in
+            Button("Remove server", role: .destructive) { _ = persist { $0.removeNode(node.id) } }
         } message: { node in
             Text("Remove \(node.name) from this identity?")
         }
     }
 
-    private func choice(_ transport: Transport) -> Binding<UUID?> {
-        Binding(get: { preferences[transport] }, set: { value in
-            var updated = preferences
-            updated[transport] = value
-            do {
-                try IdentityVault.save(updated, secret: .vpnPreferences, identity: identity.id)
-                preferences = updated
-                error = nil
-                onServersChanged()
-            } catch {
-                self.error = "Unable to save the profile route."
+    private func routeChoices(_ library: ServerLibrary) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
+            ServerChoice(title: "TCP · VPN entry", nodes: library.nodes, selection: choice(.tcp))
+            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp))
+            Text("Auto follows the order in All servers. Manual route choices stay fixed.")
+                .font(.callout).foregroundStyle(.secondary)
+        }.padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .disabled(request != nil)
+    }
+
+    private func groupTabs(_ library: ServerLibrary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Server lists").font(.headline)
+                Spacer()
+                Button { editor = Edit() } label: { Label("Subscription", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).fixedSize()
             }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { tabItems(library) }.fixedSize(horizontal: true, vertical: false)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 6)], alignment: .leading, spacing: 6) {
+                    tabItems(library)
+                }
+            }
+        }.disabled(request != nil)
+    }
+
+    @ViewBuilder private func tabItems(_ library: ServerLibrary) -> some View {
+        tab("All servers", icon: "server.rack", count: library.nodes.count, selection: .all)
+        tab("Manual", icon: "tray", count: library.manualNodes.count, selection: .manual)
+        ForEach(library.subscriptions) { subscription in
+            tab(subscription.name, icon: "link", count: subscription.nodeIDs.count,
+                selection: .subscription(subscription.id))
+        }
+    }
+
+    private func tab(_ title: String, icon: String, count: Int, selection: Group) -> some View {
+        Button {
+            group = selection
+            status = nil
+            error = nil
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(title).lineLimit(1).truncationMode(.tail)
+                Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: 240, alignment: .leading)
+            .background {
+                if group == selection { RoundedRectangle(cornerRadius: 7).fill(.tint.opacity(0.16)) }
+                else { RoundedRectangle(cornerRadius: 7).fill(.primary.opacity(0.04)) }
+            }
+            .overlay { if group == selection { RoundedRectangle(cornerRadius: 7).strokeBorder(.tint.opacity(0.45)) } }
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel("\(title), \(count) servers")
+        .accessibilityAddTraits(group == selection ? .isSelected : [])
+    }
+
+    private func subscriptionDetails(_ subscription: VPNSubscription, library: ServerLibrary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(subscription.name, systemImage: "link").font(.headline).lineLimit(1)
+                    if let date = subscription.lastUpdated {
+                        Text("Updated " + date.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(subscription.nodeIDs.isEmpty ? "Subscription · awaiting first download" : "Subscription · awaiting refresh of the changed link")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Edit…") { editor = Edit(subscription: subscription) }
+                Button(role: .destructive) { removingSubscription = subscription } label: { Image(systemName: "trash") }
+                    .help("Remove subscription and its servers").accessibilityLabel("Remove subscription")
+            }
+            Toggle("Happ-compatible device binding", isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
+                _ = persist { library in
+                    guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
+                    library.subscriptions[index].deviceBinding = enabled
+                }
+            })).help("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device.")
+            if !subscription.legacyCandidates.isEmpty {
+                Text("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !library.nodes.isEmpty {
+                ServerChoice(title: "Refresh through", nodes: library.nodes, selection: $refreshServer)
+                Text("Auto tries up to three saved servers in order. A protected refresh never retries over the current network.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                if !library.nodes.isEmpty {
+                    Button("Refresh subscription") {
+                        if let engine = PinnedMihomo.bundled { startImport(subscription, path: .vpn(engine, refreshServer)) }
+                        else { protectedTarget = subscription; choosingEngine = true }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(refreshServer != nil && !library.nodes.contains { $0.id == refreshServer })
+                }
+                Button("Refresh using current network…") { directRefresh = subscription }
+            }
+        }
+        .padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .disabled(request != nil)
+    }
+
+    private func serverList(_ library: ServerLibrary) -> some View {
+        let nodes = visibleNodes(library)
+        let locations = GeoLocation.lookup(nodes.map(\.server))
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("\(nodes.count) servers · \(nodes.filter(\.supportsUDP).count) with UDP configured").font(.callout).foregroundStyle(.secondary)
+            if nodes.isEmpty {
+                Text("No servers in this list yet.").foregroundStyle(.secondary)
+            }
+            ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ImportedServerLabel(presentation: node.presentation(in: locations))
+                        if group == .all, let subscription = library.subscriptions.first(where: { $0.nodeIDs.contains(node.id) }) {
+                            Label(subscription.name, systemImage: "link").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
+                        .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
+                    Button { if index + 1 < nodes.count { move(node.id, next: nodes[index + 1].id) } } label: { Image(systemName: "chevron.down") }
+                        .accessibilityLabel("Move \(node.name) down").disabled(index == nodes.count - 1)
+                    Button { removingNode = node } label: { Image(systemName: "trash") }
+                        .accessibilityLabel("Remove \(node.name)")
+                }
+                if node.kind == .vless {
+                    Toggle("Allow UDP", isOn: Binding(get: { node.supportsUDP }, set: { enabled in
+                        _ = persist { library in
+                            guard let index = library.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+                            library.nodes[index].options["udp"] = .flag(enabled)
+                        }
+                    })).help("The server must support UDP. Reachability is not verified.")
+                }
+                Divider()
+            }
+        }
+    }
+
+    private func visibleNodes(_ library: ServerLibrary) -> [ImportedNode] {
+        switch group {
+        case .all: library.nodes
+        case .manual: library.manualNodes
+        case .subscription(let id): library.nodes(in: id)
+        }
+    }
+
+    private func choice(_ transport: Transport) -> Binding<UUID?> {
+        Binding(get: { library?.preferences[transport] }, set: { value in
+            _ = persist { $0.preferences[transport] = value }
         })
     }
 
     private func load() {
         do {
-            let saved = try VPNCandidates.load(identity.id)
-            nodes = saved.nodes
-            preferences = saved.preferences
+            library = try ServerLibrary.load(identity.id)
+            refreshServer = library?.preferences.tcp
             error = nil
         } catch {
-            nodes = []
-            preferences = VPNPreferences()
-            self.error = "Unable to load saved servers from Keychain."
+            library = nil
+            self.error = "Unable to unlock the saved server library in macOS Keychain."
         }
     }
 
-    private func move(_ from: Int, by offset: Int) {
-        let to = from + offset
-        guard nodes.indices.contains(from), nodes.indices.contains(to) else { return }
-        var reordered = nodes
-        reordered.swapAt(from, to)
+    private func presentPrefill() {
+        guard let prefilledAddress, library != nil else { return }
+        editor = Edit(address: prefilledAddress)
+        onPrefillUsed()
+    }
+
+    @discardableResult private func persist(_ change: (inout ServerLibrary) throws -> Void) -> Bool {
         do {
-            try IdentityVault.save(reordered, secret: .nodes, identity: identity.id)
-            nodes = reordered
+            library = try ServerLibrary.update(identity.id, change)
             error = nil
-            onServersChanged()
+            return true
         } catch {
-            self.error = "Unable to save the new server order."
+            self.error = (error as? LocalizedError)?.errorDescription ?? "Unable to save the server library in Keychain."
+            return false
         }
     }
 
-    private func remove(_ node: ImportedNode) {
-        let remaining = nodes.filter { $0.id != node.id }
-        do {
-            try IdentityVault.save(remaining, secret: .nodes, identity: identity.id)
-            nodes = remaining
-            removing = nil
-            error = nil
-            onServersChanged()
-        } catch {
-            self.error = "Unable to remove the server."
+    private func move(_ id: UUID, next: UUID) {
+        _ = persist { library in
+            guard let from = library.nodes.firstIndex(where: { $0.id == id }),
+                  let to = library.nodes.firstIndex(where: { $0.id == next }) else { return }
+            library.nodes.swapAt(from, to)
         }
     }
 
-    private func updateUDP(_ id: UUID, enabled: Bool) {
-        guard let index = nodes.firstIndex(where: { $0.id == id }), nodes[index].kind == .vless else { return }
-        var updated = nodes
-        updated[index].options["udp"] = .flag(enabled)
-        do {
-            try IdentityVault.save(updated, secret: .nodes, identity: identity.id)
-            nodes = updated
-            error = nil
-            onServersChanged()
-        } catch {
-            self.error = "Unable to save the UDP setting."
+    private func saveSubscription(_ previous: VPNSubscription?, name: String, address: String, binding: Bool) -> String? {
+        let id = previous?.id ?? UUID()
+        if library?.subscriptions.contains(where: { $0.id != id && $0.address == address }) == true {
+            return "This subscription link is already saved. Choose its tab to refresh it."
         }
+        guard persist({ library in
+            var title = name
+            var number = 2
+            while library.subscriptions.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }) {
+                title = "\(name) \(number)"
+                number += 1
+            }
+            if let index = library.subscriptions.firstIndex(where: { $0.id == id }) {
+                library.subscriptions[index].name = title
+                if library.subscriptions[index].address != address {
+                    library.subscriptions[index].legacyCandidates = []
+                    library.subscriptions[index].lastUpdated = nil
+                }
+                library.subscriptions[index].address = address
+                library.subscriptions[index].deviceBinding = binding
+            } else {
+                library.subscriptions.append(.init(id: id, name: title, address: address, deviceBinding: binding))
+            }
+        }) else { return error ?? "Unable to save subscription." }
+        group = .subscription(id)
+        if previous?.address != address, let subscription = library?.subscriptions.first(where: { $0.id == id }) {
+            startImport(subscription, path: .currentNetwork)
+        }
+        return nil
+    }
+
+    private func startImport(_ subscription: VPNSubscription, path: SubscriptionImport.Path) {
+        guard request == nil else { return }
+        request = SubscriptionImport(subscription: subscription, path: path)
+        status = nil
+        error = nil
     }
 }
 

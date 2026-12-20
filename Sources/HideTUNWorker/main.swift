@@ -184,6 +184,9 @@ do {
 } catch is TransportRoute.Failure {
     FileHandle.standardError.write(Data("Worker: cannot verify both lab routes on the leased interface.\n".utf8))
     exit(1)
+} catch let failure as SystemHelper.Failure {
+    FileHandle.standardError.write(Data("Worker: system guard rejected the request (\(failure)).\n".utf8))
+    exit(failure.rawValue)
 } catch WorkerFailure.unverifiedProfileEngine {
     exit(EX_DATAERR)
 } catch {

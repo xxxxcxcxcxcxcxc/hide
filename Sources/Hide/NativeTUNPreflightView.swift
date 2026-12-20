@@ -77,7 +77,7 @@ struct NativeTUNPreflightView: View {
         .onChange(of: useDNS) { result = .idle }
         .task(id: identity.id) {
             do {
-                servers = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity.id) ?? []
+                servers = try ServerLibrary.load(identity.id).nodes
                 resolver = try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity.id)
                 selected = servers.first?.id
                 loadError = false

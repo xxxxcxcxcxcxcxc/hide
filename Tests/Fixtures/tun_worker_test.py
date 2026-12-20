@@ -23,7 +23,7 @@ class WorkerTests(unittest.TestCase):
     def test_system_guard_requires_installed_authorized_helper(self):
         for action in ("--system-profile-guard", "--recover-system"):
             result = subprocess.run([WORKER, action], input=b"", capture_output=True, timeout=3)
-            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.returncode, 82)  # System guard authorization rejected.
             self.assertEqual(result.stdout, b"")
 
     def test_refuses_untrusted_inputs(self):

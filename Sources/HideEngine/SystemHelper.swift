@@ -6,7 +6,9 @@ import Foundation
 package enum SystemHelper {
     package static let directory = "/Library/PrivilegedHelperTools/org.hideclient.system"
     package static let path = directory + "/HideTUNWorker"
-    package enum Failure: Error { case unavailable, conflict, unauthorized, busy, recoveryRequired }
+    package enum Failure: Int32, Error {
+        case unavailable = 80, conflict, unauthorized, busy, recoveryRequired
+    }
 
     package static func installed() -> Bool {
         for name in ["/Library/PrivilegedHelperTools", directory, path] {
@@ -23,5 +25,18 @@ package enum SystemHelper {
             throw Failure.unavailable
         }
         guard try SystemRoutes.read().warning == nil else { throw Failure.conflict }
+    }
+
+    package static func checkAuthorization() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        process.arguments = ["-n", "-v"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw Failure.unauthorized }
     }
 }

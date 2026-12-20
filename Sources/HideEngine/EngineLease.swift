@@ -4,7 +4,7 @@ import Foundation
 /// The engine and its owner hold independent leases. Either closing retires
 /// exceptions. The guard never receives a profile, a PID or an engine path.
 package final class EngineLease {
-    package enum Failure: Error { case invalidRequest, lostClient }
+    package enum Failure: Error { case invalidRequest, lostClient, interfaceUnavailable, activationFailed }
     package let lifetime = Pipe()
     private let system: Bool
     private let channel: FileHandle
@@ -15,6 +15,7 @@ package final class EngineLease {
         if system {
             guard let request, request.uplink.hasPrefix("en") else { throw Failure.invalidRequest }
             try SystemHelper.check(worker: worker)
+            try SystemHelper.checkAuthorization()
         }
         var pair: [Int32] = [-1, -1]
         guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
@@ -41,19 +42,28 @@ package final class EngineLease {
             throw Failure.invalidRequest
         }
         if let request {
-            try request.send(to: channel.fileDescriptor)
+            do { try request.send(to: channel.fileDescriptor) }
+            catch {
+                if system { throw startupFailure(.interfaceUnavailable) }
+                throw error
+            }
         } else {
             try Self.expect(1, on: channel.fileDescriptor)
         }
     }
 
     package func receiveInterface() throws -> FileHandle {
-        let fd = channel.fileDescriptor
-        var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&pending, 1, system ? 20000 : 6000) == 1 else { throw Failure.lostClient }
-        let socket = try PacketHandoff.receive(channel: fd, fixture: !system)
-        try Self.expect(1, on: fd)
-        return socket
+        do {
+            let fd = channel.fileDescriptor
+            var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&pending, 1, system ? 20000 : 6000) == 1 else { throw Failure.lostClient }
+            let socket = try PacketHandoff.receive(channel: fd, fixture: !system)
+            try Self.expect(1, on: fd)
+            return socket
+        } catch {
+            if system { throw startupFailure(.interfaceUnavailable) }
+            throw error
+        }
     }
 
     package static func receiveByte(on fd: Int32, timeout: Int32 = 6000) throws -> UInt8 {
@@ -91,8 +101,21 @@ package final class EngineLease {
     }
 
     package func activate() throws {
-        try Self.notify(2, on: channel.fileDescriptor)
-        try Self.expect(3, on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
+        do {
+            try Self.notify(2, on: channel.fileDescriptor)
+            try Self.expect(3, on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
+        } catch {
+            if system { throw startupFailure(.activationFailed) }
+            throw error
+        }
+    }
+
+    private func startupFailure(_ fallback: Failure) -> any Error {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(150))
+        while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        if !guardProcess.isRunning, guardProcess.terminationReason == .exit,
+           let failure = SystemHelper.Failure(rawValue: guardProcess.terminationStatus) { return failure }
+        return fallback
     }
 
     package func check() throws {

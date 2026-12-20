@@ -67,7 +67,10 @@ package struct SystemRoutes: Equatable, Sendable {
             let index = UInt32(msg.rtm_index)
             if (mask.first ?? 0) == 0 {
                 var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
-                if let pointer = if_indextoname(index, &name), String(cString: pointer).hasPrefix("utun") {
+                let isTunnel = name.withUnsafeMutableBufferPointer { buffer in
+                    if_indextoname(index, buffer.baseAddress).map { String(cString: $0).hasPrefix("utun") } ?? false
+                }
+                if isTunnel {
                     routes.tunnelDefaults.insert(index)
                 }
             } else if mask.first == 128 {

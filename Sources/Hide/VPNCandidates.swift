@@ -28,9 +28,6 @@ struct VPNPreferences: Codable, Equatable, Sendable {
         }
     }
 
-    static func load(_ identity: UUID) throws -> Self {
-        try IdentityVault.load(Self.self, secret: .vpnPreferences, identity: identity) ?? Self()
-    }
 }
 
 struct VPNCandidates: Sendable {
@@ -38,8 +35,8 @@ struct VPNCandidates: Sendable {
     var preferences = VPNPreferences()
 
     static func load(_ identity: UUID) throws -> Self {
-        let nodes = try IdentityVault.load([ImportedNode].self, secret: .nodes, identity: identity) ?? []
-        return Self(nodes: nodes, preferences: try VPNPreferences.load(identity))
+        let library = try ServerLibrary.load(identity)
+        return Self(nodes: library.nodes, preferences: library.preferences)
     }
 
     enum Unavailable: LocalizedError {
