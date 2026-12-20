@@ -386,6 +386,7 @@ struct WorkspaceView: View {
             ("Core UDP activity", udp),
             ("Numeric DNS over HTTPS", internetResult(check?.numericHTTPS)),
             ("Tunnel DNS reply", internetResult(check?.tunnelDNS)),
+            ("Local protected DNS reply", internetResult(check?.loopbackDNS)),
             ("macOS hostname lookup", internetResult(check?.systemDNS)),
             ("Ordinary HTTPS 204", internetResult(check?.ordinaryHTTPS)),
             ("PF carrier packets sent", count(filter?.carrierSent)),

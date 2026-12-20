@@ -86,7 +86,8 @@ private typealias PF = PacketFilterPolicy
     DNS configuration
 
     resolver #1
-      nameserver[0] : 198.18.25.2
+      nameserver[0] : 127.0.0.1
+      port : 15553
       flags : Request A records
 
     resolver #2
@@ -97,8 +98,10 @@ private typealias PF = PacketFilterPolicy
     resolver #1
       nameserver[0] : 192.0.2.53
     """
-    #expect(SystemDNSPolicy.hasTunnelDefault(valid))
-    #expect(!SystemDNSPolicy.hasTunnelDefault(valid.replacingOccurrences(of: "flags : Request A records", with: "nameserver[1] : 192.0.2.53")))
-    #expect(!SystemDNSPolicy.hasTunnelDefault("DNS configuration (for scoped queries)\nresolver #1\nnameserver[0] : 198.18.25.2"))
-    #expect(!SystemDNSPolicy.hasTunnelDefault(valid.replacingOccurrences(of: "198.18.25.2", with: "192.0.2.53")))
+    #expect(SystemDNSPolicy.hasLoopbackDefault(valid))
+    #expect(!SystemDNSPolicy.hasLoopbackDefault(valid.replacingOccurrences(of: "flags : Request A records", with: "nameserver[1] : 192.0.2.53")))
+    #expect(!SystemDNSPolicy.hasLoopbackDefault("DNS configuration (for scoped queries)\nresolver #1\nnameserver[0] : 127.0.0.1\nport : 15553"))
+    #expect(!SystemDNSPolicy.hasLoopbackDefault(valid.replacingOccurrences(of: "127.0.0.1", with: "192.0.2.53")))
+    #expect(!SystemDNSPolicy.hasLoopbackDefault(valid.replacingOccurrences(of: "port : 15553", with: "port : 53")))
+    #expect(!SystemDNSPolicy.hasLoopbackDefault(valid.replacingOccurrences(of: "port : 15553", with: "")))
 }

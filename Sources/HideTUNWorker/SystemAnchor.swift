@@ -24,7 +24,7 @@ final class SystemAnchor {
             guard existing == expected else { throw SystemHelper.Failure.recoveryRequired }
         }
         if !offline {
-            guard !SystemDNSLease.recoveryPending,
+            guard !SystemDNSLease.recoveryPending, !CarrierRouteLease.recoveryPending,
                   try pf(["-a", Self.legacyName, "-s", "rules"]).isEmpty else {
                 throw SystemHelper.Failure.recoveryRequired
             }
@@ -130,7 +130,8 @@ final class SystemAnchor {
     /// The index comes from the descriptor owner. The client cannot nominate
     /// an interface. A lost lease always retires exceptions before returning.
     static func supervise(session: SystemGuard, index: UInt32, lease: Int32,
-                          control: Int32, offline: Bool, profile: Bool = false) throws {
+                          control: Int32, offline: Bool, profile: Bool = false,
+                          carrierRoutes: CarrierRouteLease? = nil) throws {
         var dnsLease: SystemDNSLease?
         defer { try? dnsLease?.close() }
         var events = [pollfd(fd: lease, events: Int16(POLLIN), revents: 0),
@@ -138,6 +139,7 @@ final class SystemAnchor {
         func verify() throws {
             guard poll(&events, 2, 0) == 0 else { throw WorkerFailure.lostClient }
             if !offline { try SystemRoutes.read().verify(index: index) }
+            try carrierRoutes?.verify()
         }
         do {
             guard lease >= 0, control >= 0, (geteuid() != 0) == offline else {
@@ -151,7 +153,7 @@ final class SystemAnchor {
                 name = String(cString: pointer)
             }
             try EngineLease.notify(1, on: control)
-            try EngineLease.expect(2, on: control)
+            try EngineLease.expect(2, on: control, timeout: profile && !offline ? 12000 : 6000)
             try session.activate(index: index, name: name, verify: verify)
             if profile && !offline { dnsLease = try SystemDNSLease(index: index, interface: name) }
             try verify()
@@ -189,6 +191,7 @@ final class SystemAnchor {
                         usleep(50_000)
                     }
                     guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed }
+                    try carrierRoutes?.close()
                 }
             }
             if action == 8 { try session.hold(verifyStopped: verifyStopped) }
@@ -197,7 +200,7 @@ final class SystemAnchor {
         }
     }
 
-    private static func prepareCarrier(session: SystemGuard, offline: Bool) throws {
+    private static func prepareCarrier(session: SystemGuard, offline: Bool, carrierRoutes: CarrierRouteLease?) throws {
         try EngineLease.notify(8, on: STDOUT_FILENO)
         let deadline = ContinuousClock.now.advanced(by: .seconds(420))
         var events = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
@@ -209,9 +212,11 @@ final class SystemAnchor {
                 try EngineLease.expect(9, on: STDOUT_FILENO)
                 try session.requireStarting()
                 if !offline { guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed } }
+                try carrierRoutes?.verify()
                 return
             }
             try session.requireStarting()
+            try carrierRoutes?.verify()
         }
         throw WorkerFailure.invalidRequest
     }
@@ -229,9 +234,14 @@ final class SystemAnchor {
                   try SystemRoutes.read().warning == nil else { throw SystemHelper.Failure.conflict }
         }
         let session = try prepare(uplink: request.uplink, uid: uid, endpoints: request.endpoints, offline: offline, adopting: request.staged)
+        var carrierRoutes: CarrierRouteLease?
+        defer { try? carrierRoutes?.close() }
         do {
             try session.start()
-            if request.staged { try prepareCarrier(session: session, offline: offline) }
+            if !offline {
+                carrierRoutes = try CarrierRouteLease(request: request, requireGuard: session.requireStarting)
+            }
+            if request.staged { try prepareCarrier(session: session, offline: offline, carrierRoutes: carrierRoutes) }
             let index: UInt32
             var peer: FileHandle?
             defer { try? peer?.close() }
@@ -240,11 +250,13 @@ final class SystemAnchor {
                 index = 17
             } else {
                 index = try LabInterface.lendSystem(mtu: request.mtu, session: session)
+                try carrierRoutes?.verify(effective: true)
             }
             try supervise(session: session, index: index, lease: STDIN_FILENO,
-                          control: STDOUT_FILENO, offline: offline, profile: true)
+                          control: STDOUT_FILENO, offline: offline, profile: true, carrierRoutes: carrierRoutes)
         } catch {
             if session.state != .released { try session.block() }
+            try carrierRoutes?.close()
             throw error
         }
     }

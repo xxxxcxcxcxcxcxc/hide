@@ -47,6 +47,8 @@ package struct SystemPathObservation: Sendable {
     private static func resolverMatches(index: UInt32) async -> Bool? {
         guard let route = await matches([SystemDNSPolicy.address], index: index) else { return nil }
         guard route else { return false }
+        guard let local = try? await TransportRoute.lookup(SystemDNSPolicy.loopbackAddress) else { return nil }
+        guard local.interface == "lo0" else { return false }
         return await Task.detached { () -> Bool? in
             let process = Process()
             let output = Pipe()
@@ -73,7 +75,7 @@ package struct SystemPathObservation: Sendable {
                 let data = await reader.value
                 guard process.terminationStatus == 0, data.count <= 1_048_576,
                       let report = String(data: data, encoding: .utf8) else { return nil }
-                return SystemDNSPolicy.hasTunnelDefault(report)
+                return SystemDNSPolicy.hasLoopbackDefault(report)
             } catch { return nil }
         }.value
     }

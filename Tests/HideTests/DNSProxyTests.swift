@@ -33,17 +33,21 @@ func nativePacketDNSUsesProtectedDoHAndRejectsDirectFallback() throws {
                                      verified: .init(tcp: [node.id]))
     let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: VPNSelection.server(node).outbound)
     let intent = try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns)
-    let profile = try NativePacketEngine.configuration(profile: intent)
+    let profile = try NativePacketEngine.configuration(profile: intent, systemDNS: true)
     let config = try #require(JSONSerialization.jsonObject(with: profile) as? [String: Any])
     let tunnel = try #require(config["tun"] as? [String: Any])
     #expect(tunnel["dns-hijack"] as? [String] == ["any:53", "tcp://any:53"])
     #expect(tunnel["stack"] as? String == "gvisor")
+    let localDNS = try #require(config["dns"] as? [String: Any])
+    #expect(localDNS["listen"] as? String == SystemDNSPolicy.listener)
+    #expect(localDNS["nameserver"] as? [String] == ["https://192.0.2.53/dns-query#\(VPNSelection.server(node).outbound)"])
     let data = try JSONSerialization.data(withJSONObject: tunnel)
     try runDoHFixture(tunnel: data)
     try runDoHFixture(tunnel: data, systemAddresses: true)
+    try runDoHFixture(tunnel: data, systemAddresses: true, localListener: true)
 }
 
-private func runDoHFixture(tunnel: Data?, systemAddresses: Bool = false) throws {
+private func runDoHFixture(tunnel: Data?, systemAddresses: Bool = false, localListener: Bool = false) throws {
     let binary = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
     let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/doh_proxy_probe.py")
@@ -56,6 +60,7 @@ private func runDoHFixture(tunnel: Data?, systemAddresses: Bool = false) throws 
     if tunnel != nil {
         process.arguments?.append("--packet")
         if systemAddresses { process.arguments?.append("--system-addresses") }
+        if localListener { process.arguments?.append("--local-listener") }
         process.standardInput = input
     }
     try process.run()

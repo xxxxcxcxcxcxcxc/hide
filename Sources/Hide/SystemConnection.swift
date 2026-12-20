@@ -125,7 +125,7 @@ final class SystemConnection {
         case .active:
             if checkingInternet { "Tunnel running · Checking internet" }
             else if internetCheck?.ordinaryHTTPS == .passed { "Tunnel running · HTTPS verified" }
-            else if internetCheck?.ordinaryHTTPS == .failed || internetCheck?.numericHTTPS == .failed || internetCheck?.tunnelDNS == .failed || internetCheck?.systemDNS == .failed { "Tunnel running · Internet check failed" }
+            else if internetCheck?.ordinaryHTTPS == .failed || internetCheck?.numericHTTPS == .failed || internetCheck?.tunnelDNS == .failed || internetCheck?.loopbackDNS == .failed || internetCheck?.systemDNS == .failed { "Tunnel running · Internet check failed" }
             else if internetCheck != nil { "Tunnel running · Internet check incomplete" }
             else { "Tunnel running · Protection unverified" }
         case .stopping: "Disconnecting"
@@ -427,6 +427,8 @@ final class SystemConnection {
                     detail = "The tunnel engine or firewall guard stopped. Check recovery before reconnecting."
                 case MihomoPreflightError.timedOut:
                     detail = "Mihomo did not acknowledge the tunnel interface before its deadline."
+                case MihomoPreflightError.systemDNSUnavailable:
+                    detail = "The protected local DNS listener could not start. Check recovery and retry."
                 case MihomoPreflightError.configurationRejected, EngineLease.Failure.invalidRequest:
                     detail = "The system tunnel configuration could not be applied. Review the checked profile and recovery options."
                 case VPNProfileCheck.Failure.noTCP:

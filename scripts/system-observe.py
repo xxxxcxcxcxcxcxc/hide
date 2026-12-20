@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 HTTPS = "https://www.gstatic.com/generate_204"
 DNS = "198.18.25.2"
+LOCAL_DNS = (("127.0.0.1",), 15553)
 STUN = "stun.cloudflare.com"
 STUN_COOKIE = 0x2112A442
 # Numeric route lookups only. No packets are sent to these documentation/sample addresses.
@@ -55,7 +56,11 @@ def first_resolver(report):
     match = re.search(r"(?m)^DNS configuration\s*\n(?:\s*\n)*resolver #1\s*\n"
                       r"(.*?)(?=^resolver #\d+|^DNS configuration \(|\Z)",
                       report or "", re.DOTALL)
-    return tuple(re.findall(r"(?m)^\s+nameserver\[\d+\]\s*:\s*(\S+)\s*$", match.group(1))) if match else None
+    if not match:
+        return None
+    servers = tuple(re.findall(r"(?m)^\s+nameserver\[\d+\]\s*:\s*(\S+)\s*$", match.group(1)))
+    ports = re.findall(r"(?m)^\s+port\s*:\s*(\d+)\s*$", match.group(1))
+    return servers, int(ports[0]) if len(ports) == 1 else None
 
 
 def firewall():
@@ -89,7 +94,7 @@ def snapshot():
 
 def active_path(state):
     tunnel = state["tunnel"]
-    return bool(tunnel and state["resolver"] == (DNS,) and
+    return bool(tunnel and state["resolver"] == LOCAL_DNS and
                 all(path and path[0] == tunnel for path in state["samples"]))
 
 
@@ -104,7 +109,7 @@ def describe(label, state):
     print("- Independent split-route / DNS-address lookup samples: " +
           ", ".join("Hide" if own and path and path[0] == own else "other" if path else "unavailable"
                     for path in state["samples"]))
-    print("- First unscoped resolver: " + ("Hide" if state["resolver"] == (DNS,) else
+    print("- First unscoped resolver: " + ("Hide" if state["resolver"] == LOCAL_DNS else
                                           "other" if state["resolver"] else "unavailable"))
     print("- Hide PF anchor: " + state["firewall"][0])
 

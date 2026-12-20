@@ -15,6 +15,10 @@ package struct SystemRoutes: Equatable, Sendable {
     }
 
     package static func read() throws -> Self {
+        try parse(readTable())
+    }
+
+    package static func readTable() throws -> Data {
         var mib = [CTL_NET, PF_ROUTE, 0, AF_UNSPEC, NET_RT_DUMP, 0]
         for _ in 0..<3 {
             var size = 0
@@ -26,7 +30,7 @@ package struct SystemRoutes: Equatable, Sendable {
             if result == -1 && errno == ENOMEM { continue }
             guard result == 0, size > 0, size <= data.count else { throw TransportRoute.Failure.unavailable }
             data.count = size
-            return try parse(data)
+            return data
         }
         throw TransportRoute.Failure.unavailable
     }

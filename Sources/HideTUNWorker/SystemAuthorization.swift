@@ -20,6 +20,7 @@ enum SystemAuthorization {
         case .recover:
             try LabInterface.requireUnusedHideAddresses()
             try SystemDNSLease.restorePersistentIfNeeded()
+            try CarrierRouteLease.restorePersistentIfNeeded()
             try SystemAnchor.recover()
         case .diagnose:
             let warning = try SystemRoutes.read().warning

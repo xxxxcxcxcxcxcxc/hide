@@ -4,10 +4,9 @@ import SystemConfiguration
 import HideEngine
 
 /// Temporary Dynamic Store values are owned by this root guard's store session.
-/// They disappear when the guard exits, including abnormal termination. No
-/// network-service preferences are rewritten.
+/// They disappear when the guard exits, including abnormal termination. If
+/// configd ignores the temporary service, journal the primary DNS override.
 final class SystemDNSLease {
-    static let address = SystemDNSPolicy.address
     private let store: SCDynamicStore
     private let ipv4Key: String
     private let dnsKey: String
@@ -33,7 +32,8 @@ final class SystemDNSLease {
             "InterfaceName": interface
         ]
         let dns: [String: Any] = [
-            "ServerAddresses": [Self.address], "SupplementalMatchDomains": [""],
+            "ServerAddresses": [SystemDNSPolicy.loopbackAddress], "ServerPort": SystemDNSPolicy.loopbackPort,
+            "SupplementalMatchDomains": [""],
             "SupplementalMatchOrders": [0], "SupplementalMatchDomainsNoSearch": 1,
             "SearchOrder": 0, "InterfaceName": interface
         ]
@@ -67,11 +67,12 @@ final class SystemDNSLease {
         nextCheck = ContinuousClock.now.advanced(by: .seconds(2))
         if !usesPersistent {
             guard let dns = SCDynamicStoreCopyValue(store, dnsKey as CFString) as? [String: Any],
-                  dns["ServerAddresses"] as? [String] == [Self.address] else {
+                  dns["ServerAddresses"] as? [String] == [SystemDNSPolicy.loopbackAddress],
+                  dns["ServerPort"] as? Int == SystemDNSPolicy.loopbackPort else {
                 throw SystemGuard.Failure.protectionUnverified
             }
         }
-        guard try routeMatches(), try Self.defaultResolverIsTunnel() else {
+        guard try routeMatches(), try Self.defaultResolverIsLocal() else {
             throw SystemGuard.Failure.protectionUnverified
         }
     }
@@ -96,7 +97,7 @@ final class SystemDNSLease {
     private func waitForResolver() throws -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
-            if try Self.defaultResolverIsTunnel() { return true }
+            if try Self.defaultResolverIsLocal() { return true }
             usleep(100_000)
         }
         return false
@@ -106,6 +107,9 @@ final class SystemDNSLease {
         let serviceID: String
         let originalAddresses: [String]?
         let hadConfiguration: Bool
+        // Optional fields allow recovery of a previously installed helper's lease.
+        let originalPort: Int?
+        let appliedPort: Int?
     }
 
     private static let recoveryPath = SystemHelper.directory + "/DNSRecovery.json"
@@ -135,12 +139,16 @@ final class SystemDNSLease {
             }
             let original = SCNetworkProtocolGetConfiguration(dns) as? [String: Any]
             let addresses = original?["ServerAddresses"] as? [String]
-            guard original?["ServerAddresses"] == nil || addresses != nil else {
+            let port = original?["ServerPort"] as? Int
+            guard original?["ServerAddresses"] == nil || addresses != nil,
+                  original?["ServerPort"] == nil || port != nil else {
                 throw SystemGuard.Failure.protectionUnverified
             }
-            try Self.saveRecovery(.init(serviceID: id, originalAddresses: addresses, hadConfiguration: original != nil))
+            try Self.saveRecovery(.init(serviceID: id, originalAddresses: addresses, hadConfiguration: original != nil,
+                                        originalPort: port, appliedPort: SystemDNSPolicy.loopbackPort))
             var applied = original ?? [:]
-            applied["ServerAddresses"] = [Self.address]
+            applied["ServerAddresses"] = [SystemDNSPolicy.loopbackAddress]
+            applied["ServerPort"] = SystemDNSPolicy.loopbackPort
             guard SCNetworkProtocolSetConfiguration(dns, applied as CFDictionary),
                   SCPreferencesCommitChanges(prefs), SCPreferencesApplyChanges(prefs) else {
                 throw SystemGuard.Failure.protectionUnverified
@@ -180,8 +188,18 @@ final class SystemDNSLease {
                   let dns = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS) else { return }
             var current = SCNetworkProtocolGetConfiguration(dns) as? [String: Any] ?? [:]
             // Do not overwrite a resolver the maintainer changed independently.
-            guard current["ServerAddresses"] as? [String] == [address] else { return }
-            current["ServerAddresses"] = record.originalAddresses
+            let appliedAddress = record.appliedPort == nil ? SystemDNSPolicy.address : SystemDNSPolicy.loopbackAddress
+            let ownsAddress = current["ServerAddresses"] as? [String] == [appliedAddress]
+            var changed = ownsAddress
+            if ownsAddress { current["ServerAddresses"] = record.originalAddresses }
+            if let port = record.appliedPort {
+                guard port == SystemDNSPolicy.loopbackPort else { throw SystemHelper.Failure.recoveryRequired }
+                if current["ServerPort"] as? Int == port {
+                    current["ServerPort"] = record.originalPort
+                    changed = true
+                }
+            }
+            guard changed else { return }
             let configuration: CFDictionary? = current.isEmpty && !record.hadConfiguration ? nil : current as CFDictionary
             guard SCNetworkProtocolSetConfiguration(dns, configuration),
                   SCPreferencesCommitChanges(prefs), SCPreferencesApplyChanges(prefs) else {
@@ -192,17 +210,20 @@ final class SystemDNSLease {
     }
 
     private func routeMatches() throws -> Bool {
-        let report = try LabInterface.run("/sbin/route", ["-n", "get", Self.address])
-        let name = report.split(separator: "\n").compactMap { line -> String? in
-            let fields = line.split(separator: ":", maxSplits: 1)
-            guard fields.count == 2, fields[0].trimmingCharacters(in: .whitespaces) == "interface" else { return nil }
-            return fields[1].trimmingCharacters(in: .whitespaces)
-        }.first
-        return name == interface && if_nametoindex(interface) == index
+        func routeInterface(_ address: String) throws -> String? {
+            let report = try LabInterface.run("/sbin/route", ["-n", "get", address])
+            return report.split(separator: "\n").compactMap { line -> String? in
+                let fields = line.split(separator: ":", maxSplits: 1)
+                guard fields.count == 2, fields[0].trimmingCharacters(in: .whitespaces) == "interface" else { return nil }
+                return fields[1].trimmingCharacters(in: .whitespaces)
+            }.first
+        }
+        return try routeInterface(SystemDNSPolicy.address) == interface && if_nametoindex(interface) == index &&
+            routeInterface(SystemDNSPolicy.loopbackAddress) == "lo0"
     }
 
-    private static func defaultResolverIsTunnel() throws -> Bool {
+    private static func defaultResolverIsLocal() throws -> Bool {
         let report = try LabInterface.run("/usr/sbin/scutil", ["--dns"])
-        return SystemDNSPolicy.hasTunnelDefault(report)
+        return SystemDNSPolicy.hasLoopbackDefault(report)
     }
 }

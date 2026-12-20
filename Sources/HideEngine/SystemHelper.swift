@@ -12,6 +12,7 @@ package enum SystemHelper {
         case firewallRuleVerificationFailed, tunnelAddressConflict, tunnelConfigurationFailed
         case splitRoutesFailed, descriptorTransferFailed, controlChannelUnavailable
         case firewallAnchorOrderConflict, firewallSkippedInterface, firewallEarlierAnchor
+        case carrierRouteFailed
 
         package var message: String {
             switch self {
@@ -19,7 +20,7 @@ package enum SystemHelper {
             case .conflict: "Another VPN or conflicting route is active. Hide! preserved the existing routes."
             case .unauthorized: "Administrator authorization is unavailable. Restart Hide! with the system lab launcher."
             case .busy: "Another Hide! system session is running. Close it before reconnecting."
-            case .recoveryRequired: "A previous firewall or DNS session needs recovery. Use Unlock Internet before retrying."
+            case .recoveryRequired: "A previous firewall, DNS or carrier route session needs recovery. Use Unlock Internet before retrying."
             case .firewallDisabled: "The macOS packet firewall (PF) is disabled. Enable it before starting system protection."
             case .firewallLayoutConflict: "Existing PF rules or skipped interfaces prevent verified system-wide blocking."
             case .firewallStateConflict: "PF connection states remained after the blocking rules were installed."
@@ -33,6 +34,7 @@ package enum SystemHelper {
             case .firewallAnchorOrderConflict: "The active PF filter rules do not start with the unrestricted macOS wildcard anchor."
             case .firewallSkippedInterface: "PF skips filtering on a non-loopback network interface. System-wide blocking cannot be verified."
             case .firewallEarlierAnchor: "Another populated PF filter anchor runs before Hide!’s firewall anchor."
+            case .carrierRouteFailed: "The system helper could not verify the physical route to the selected server. Check your network connection and retry."
             }
         }
     }

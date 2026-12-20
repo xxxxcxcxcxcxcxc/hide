@@ -7,6 +7,7 @@ import Testing
         endpoint: VPNReachability.carrierHealthEndpoint, active: { false })
     #expect(report.numericHTTPS == .skipped)
     #expect(report.tunnelDNS == .skipped)
+    #expect(report.loopbackDNS == .skipped)
     #expect(report.systemDNS == .skipped)
     #expect(report.ordinaryHTTPS == .skipped)
     #expect(report.filterDelta == nil)

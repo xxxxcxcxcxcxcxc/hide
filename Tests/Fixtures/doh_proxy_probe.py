@@ -110,19 +110,25 @@ def main(binary):
             'proxies': [{'name': 'fixture', 'type': 'socks5', 'server': '127.0.0.1', 'port': proxy_port}],
             'rules': ['MATCH,REJECT']}
         packet = '--packet' in sys.argv
+        local_listener = '--local-listener' in sys.argv
         inherited = ()
         if packet:
-            probe.close()
-            probe, reader = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
-            probe.settimeout(.3)
+            if local_listener:
+                packet_peer, reader = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            else:
+                probe.close()
+                probe, reader = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+                packet_peer = probe
+                probe.settimeout(.3)
             inherited = (reader.fileno(),)
             config['tun'] = json.load(sys.stdin)
             config['tun']['file-descriptor'] = reader.fileno()
-            del config['dns']['listen']
+            if not local_listener:
+                del config['dns']['listen']
             config['dns']['fake-ip-range'] = '198.18.25.1/16'
 
         def send_query(name):
-            if packet:
+            if packet and not local_listener:
                 probe.send(dns_frame(name))
             else:
                 probe.sendto(query(name), ('127.0.0.1', dns_port))
@@ -143,7 +149,7 @@ def main(binary):
                 except socket.timeout:
                     time.sleep(.1)
             assert response is not None and response.endswith(b'\xc0\x00\x02\x01')
-            if packet:
+            if packet and not local_listener:
                 source, destination = system_addresses()
                 assert response[16:24] == socket.inet_aton(destination) + socket.inet_aton(source)
                 assert response[24:28] == struct.pack('!HH', 53, 51808)
@@ -173,6 +179,8 @@ def main(binary):
             process.wait(timeout=5)
             if packet:
                 reader.close()
+                if local_listener:
+                    packet_peer.close()
             proxy.close()
             witness.close()
             probe.close()

@@ -93,7 +93,7 @@ import Testing
     let traffic = try TrafficSnapshot.decode(Data(#"{"downloadTotal":0,"uploadTotal":0,"connections":[]}"#.utf8))
     let observation = SystemPathObservation(ipv4: true, ipv6: true, resolver: true,
         counters: .init(received: 350, sent: 1800), time: .now)
-    let check = SystemInternetCheck(numericHTTPS: .failed, tunnelDNS: .failed, systemDNS: .failed,
+    let check = SystemInternetCheck(numericHTTPS: .failed, tunnelDNS: .failed, loopbackDNS: .failed, systemDNS: .failed,
         ordinaryHTTPS: .skipped, filterDelta: .init(carrierSent: 5, carrierReceived: 0, tunnelSent: 12, blockedSent: 3), time: .now)
     let connection = SystemConnection.preview(detail: "Synthetic VPN session", traffic: traffic, routeNames: [:],
         observation: observation, internet: check)

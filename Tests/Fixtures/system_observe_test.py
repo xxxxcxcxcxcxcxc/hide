@@ -14,9 +14,9 @@ SPEC.loader.exec_module(OBSERVER)
 class SystemObserverTests(unittest.TestCase):
     def test_guard_requires_owned_routes_resolver_and_firewall(self):
         state = {"tunnel": "utun7", "samples": [("utun7", None)] * len(OBSERVER.SAMPLES),
-                 "resolver": (OBSERVER.DNS,), "firewall": ("marked anchor with exceptions", None)}
+                 "resolver": OBSERVER.LOCAL_DNS, "firewall": ("marked anchor with exceptions", None)}
         self.assertTrue(OBSERVER.guarded_path(state))
-        for change in ({"resolver": ("192.0.2.53",)}, {"firewall": ("unavailable", None)},
+        for change in ({"resolver": (("192.0.2.53",), None)}, {"resolver": (("127.0.0.1",), 53)}, {"firewall": ("unavailable", None)},
                        {"samples": [("en0", None)] * len(OBSERVER.SAMPLES)}):
             self.assertFalse(OBSERVER.guarded_path(state | change))
 
@@ -36,13 +36,14 @@ utun7: flags=1
         self.assertEqual(OBSERVER.first_resolver("""DNS configuration
 
 resolver #1
-    nameserver[0] : 198.18.25.2
+    nameserver[0] : 127.0.0.1
+    port : 15553
 resolver #2
     nameserver[0] : 192.0.2.53
 DNS configuration (for scoped queries)
 resolver #1
     nameserver[0] : 192.0.2.54
-"""), (OBSERVER.DNS,))
+"""), OBSERVER.LOCAL_DNS)
 
     def test_stun_response_requires_matching_transaction_and_mapped_address(self):
         transaction = b"123456789012"

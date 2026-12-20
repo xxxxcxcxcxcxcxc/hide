@@ -41,6 +41,7 @@ struct SystemInternetCheck: Codable, Equatable, Sendable {
 
     let numericHTTPS: Result
     let tunnelDNS: Result
+    let loopbackDNS: Result
     let systemDNS: Result
     let ordinaryHTTPS: Result
     let filterDelta: FilterCounters?
@@ -74,10 +75,18 @@ struct SystemInternetCheck: Codable, Equatable, Sendable {
         }
 
         var systemDNS = Result.skipped
+        var loopbackDNS = Result.skipped
         var https = Result.skipped
+        let resolverReady = await owns(SystemDNSPolicy.address) ?
+            await SystemPathObservation.read(index: index).resolver == true : false
+        if resolverReady {
+            let reply = await command("/usr/bin/dig", ["@" + SystemDNSPolicy.loopbackAddress,
+                "-p", String(SystemDNSPolicy.loopbackPort), "example.com", "A",
+                "+time=2", "+tries=1", "+noall", "+answer"], active: active)
+            loopbackDNS = reply?.isEmpty == false ? .passed : .failed
+        }
         if let parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false), let host = parts.host,
-           (try? VPNReachability.validate(endpoint)) != nil, await owns(SystemDNSPolicy.address),
-           await SystemPathObservation.read(index: index).resolver == true {
+           (try? VPNReachability.validate(endpoint)) != nil, resolverReady, await owns(SystemDNSPolicy.address) {
             let addresses: [String]
             if let numeric = numericHost(endpoint) {
                 addresses = [numeric]
@@ -99,7 +108,7 @@ struct SystemInternetCheck: Codable, Equatable, Sendable {
         }
         let after = await filterCounters(active: active)
         let delta = before.flatMap { initial in after?.delta(from: initial) }
-        return .init(numericHTTPS: numeric, tunnelDNS: tunnelDNS, systemDNS: systemDNS,
+        return .init(numericHTTPS: numeric, tunnelDNS: tunnelDNS, loopbackDNS: loopbackDNS, systemDNS: systemDNS,
                      ordinaryHTTPS: https, filterDelta: delta, time: .now)
     }
 

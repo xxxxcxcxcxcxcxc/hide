@@ -39,4 +39,5 @@ package enum MihomoPreflightError: Error, Equatable {
     case unverifiedBinary
     case timedOut
     case configurationRejected
+    case systemDNSUnavailable
 }
