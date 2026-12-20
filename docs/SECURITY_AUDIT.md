@@ -4,7 +4,9 @@
 
 Hide! should carry ordinary network connections from macOS applications, including independent command-line tools, through the same full-tunnel policy. A user should not need per-tool proxy settings. No special application allowlist, local proxy or scanner integration is required. Inspector observes the selected policy without relaxing it.
 
-The preview is offline. It cannot verify system routing. All live checks start as **Not tested**.
+In Settings → Mihomo TUN, enable **Security Audit compatibility** for an identity. This explicitly disables Mihomo destination sniffing and uses the existing protected `redir-host` DNS configuration. The fixed internal fake-IP range remains in the generated settings because the pinned engine derives the TUN IPv4 address from it. Real DNS responses do not use the synthetic address pool in `redir-host` mode. Audit compatibility selects gVisor, the currently supported system-reader stack, with MTU 1400 for VPN-only profiles and 1280 for Tor paths. It preserves the user's normal saved stack and MTU when disabled. Traffic still follows the active VPN/Tor policy and rejects unsupported traffic. The option does not establish raw L3 or ICMP forwarding. See the [Mihomo TUN configuration](https://wiki.metacubex.one/en/config/inbound/tun/).
+
+Inspector reports sampled OS routes, the default DNS resolver, kernel tunnel byte counters and observed core UDP activity during an active session. End-to-end routing, kill-switch behavior and identity transitions remain unverified until the independent live acceptance test.
 
 ## Protocol contract
 

@@ -27,6 +27,7 @@ struct ProtectedDNS {
     }
 
     var configuration: [String: Any] {
+        // Mihomo derives the TUN IPv4 address from this range even in redir-host mode.
         ["enable": true, "ipv6": true, "enhanced-mode": "redir-host", "use-hosts": false,
          "use-system-hosts": false, "fake-ip-range": "198.18.25.1/16",
          "nameserver": [address + "#" + outbound]]

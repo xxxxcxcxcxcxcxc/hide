@@ -11,6 +11,9 @@ final class SystemConnection {
     private(set) var phase = Phase.idle
     private(set) var detail = ""
     private(set) var traffic: TrafficSnapshot?
+    private(set) var systemObservation: SystemPathObservation?
+    @ObservationIgnored private var systemObservationTask: Task<Void, Never>?
+    @ObservationIgnored private var nextSystemObservation = ContinuousClock.now
     private var routeNames: [String: String] = [:]
     private var currentEngine: URL?
     private var pendingSwitch: (() -> Void)?
@@ -68,8 +71,17 @@ final class SystemConnection {
     }
 
     private func observe(_ snapshot: TrafficSnapshot?) async {
-        guard active else { return }
+        guard case .active(let index) = phase else { return }
         traffic = snapshot
+        if index > 0, systemObservationTask == nil, ContinuousClock.now >= nextSystemObservation {
+            nextSystemObservation = .now.advanced(by: .seconds(5))
+            systemObservationTask = Task { [weak self] in
+                let result = await SystemPathObservation.read(index: UInt32(index))
+                guard !Task.isCancelled, let self, self.phase == .active(index) else { return }
+                self.systemObservation = result
+                self.systemObservationTask = nil
+            }
+        }
         if let control = torControl, ContinuousClock.now >= nextTorObservation {
             nextTorObservation = ContinuousClock.now.advanced(by: .seconds(5))
             let hiddenEntry = hideTorEntryLocation
@@ -113,12 +125,14 @@ final class SystemConnection {
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--system-lab") }
 
     #if DEBUG
-    static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String]) -> SystemConnection {
+    static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String],
+                        observation: SystemPathObservation? = nil) -> SystemConnection {
         let connection = SystemConnection()
         connection.phase = .active(-1)
         connection.detail = detail
         connection.traffic = traffic
         connection.routeNames = routeNames
+        connection.systemObservation = observation
         return connection
     }
     #endif
@@ -309,6 +323,10 @@ final class SystemConnection {
         phase = .starting
         currentEngine = engine
         traffic = nil
+        systemObservationTask?.cancel()
+        systemObservationTask = nil
+        systemObservation = nil
+        nextSystemObservation = .now
         vpnLocations = [:]
         torVPNEntry = nil
         self.detail = connectionDetail
@@ -317,6 +335,9 @@ final class SystemConnection {
             defer {
                 if access { engine.stopAccessingSecurityScopedResource() }
                 traffic = nil
+                systemObservationTask?.cancel()
+                systemObservationTask = nil
+                systemObservation = nil
                 vpnLocations = [:]
                 torVPNEntry = nil
                 setTorControl(nil)

@@ -273,18 +273,39 @@ struct WorkspaceView: View {
             }
             Text("Configured policy").font(.headline)
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
+            if model.identity.tunnelSettings.auditEnabled {
+                Label("Audit compatibility enabled · real DNS · sniffing off", systemImage: "checkmark.shield")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Text("System observations").font(.headline)
+            let observation = model.connection.systemObservation
+            let rows = [
+                ("IPv4 sampled routes", observedPath(observation?.ipv4)),
+                ("IPv6 sampled routes", observedPath(observation?.ipv6)),
+                ("System DNS resolver", observedPath(observation?.resolver)),
+                ("Kernel tunnel bytes", observation?.counters.map {
+                    "In \(ByteCountFormatter.string(fromByteCount: Int64(clamping: $0.received), countStyle: .file)) · Out \(ByteCountFormatter.string(fromByteCount: Int64(clamping: $0.sent), countStyle: .file))"
+                } ?? "Unavailable"),
+                ("Core UDP activity", model.connection.traffic.map { "\($0.routes.reduce(0) { $0 + $1.udp }) active flows" } ?? "Unavailable"),
+                ("End-to-end egress", "Not tested"),
+                ("Kill switch on tunnel loss", "Not tested"),
+                ("Identity transitions", "Not tested")
+            ]
             VStack(spacing: 0) {
-                ForEach(["IPv4 and IPv6 egress", "DNS resolution", "UDP reachability", "Kill switch on tunnel loss", "Identity transitions"], id: \.self) { check in
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     HStack {
-                        Text(check).foregroundStyle(.secondary)
+                        Text(row.0).foregroundStyle(.secondary)
                         Spacer(minLength: 12)
-                        Text("Not tested")
+                        Text(row.1).multilineTextAlignment(.trailing)
                     }.padding(14)
-                    if check != "Identity transitions" { Divider().padding(.leading, 14) }
+                    if index < rows.count - 1 { Divider().padding(.leading, 14) }
                 }
             }
             .hidePanel()
+            if let observation {
+                Text("Last kernel observation · " + observation.time.formatted(date: .omitted, time: .standard))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         case .settings:
             Text("Appearance").font(.headline)
             VStack(alignment: .leading, spacing: 12) {
@@ -299,7 +320,7 @@ struct WorkspaceView: View {
             .padding(18)
             .hidePanel()
             Text("Connection · \(model.identity.name)").font(.headline)
-            Text("These settings update the preview profile. A system tunnel is not active.")
+            Text("These settings apply the next time this identity connects.")
                 .font(.callout).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 16) {
                 Picker("TCP route", selection: Binding(
@@ -335,7 +356,7 @@ struct WorkspaceView: View {
                 }
                 .disabled(!model.identity.profile.policy.tcp.usesTor)
             }.padding(18).hidePanel()
-            TunnelSettingsPanel(settings: $model.tunnelSettings)
+            TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
                 .id(model.identity.id).padding(18).hidePanel()
             CustomDNSSettings(identity: model.identity).id(model.identity.id)
         }
@@ -349,10 +370,19 @@ struct WorkspaceView: View {
         .padding(16).hidePanel()
     }
 
+    private func observedPath(_ value: Bool?) -> String {
+        guard let value else {
+            if !model.connection.active { return "Not tested" }
+            return model.connection.systemObservation == nil ? "Awaiting observation" : "Unavailable"
+        }
+        return value ? "Matches Hide! tunnel" : "Mismatch observed"
+    }
+
 }
 
-private struct TunnelSettingsPanel: View {
+struct TunnelSettingsPanel: View {
     @Binding var settings: TunnelSettings
+    let tcp: TCP
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -363,23 +393,34 @@ private struct TunnelSettingsPanel: View {
                     .disabled(settings == TunnelSettings())
                     .accessibilityLabel("Reset tunnel settings")
             }
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-                GridRow {
-                    Text("Network stack")
-                    Picker("Network stack", selection: $settings.stack) {
-                        ForEach(TunnelSettings.Stack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Toggle("Security Audit compatibility", isOn: $settings.auditEnabled)
+                .toggleStyle(.switch)
+            Text("Uses real DNS answers, disables sniffing and enforces the profile’s allowed routes.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if settings.auditEnabled {
+                let effective = settings.effective(for: tcp)
+                HStack { Text("Network stack"); Spacer(); Text(effective.stack.rawValue) }
+                HStack { Text("MTU (bytes)"); Spacer(); Text(String(effective.mtu.rawValue)) }
+                Text("TCP and VPN-carried UDP follow the configured routes. Raw packets and ICMP require separate support and verification.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
+                    GridRow {
+                        Text("Network stack")
+                        Picker("Network stack", selection: $settings.stack) {
+                            ForEach(TunnelSettings.Stack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
                     }
-                }
-                GridRow {
-                    Text("MTU (bytes)")
-                    Picker("MTU in bytes", selection: $settings.mtu) {
-                        ForEach(TunnelSettings.MTU.allCases, id: \.self) { Text(String($0.rawValue)).tag($0) }
+                    GridRow {
+                        Text("MTU (bytes)")
+                        Picker("MTU in bytes", selection: $settings.mtu) {
+                            ForEach(TunnelSettings.MTU.allCases, id: \.self) { Text(String($0.rawValue)).tag($0) }
+                        }
                     }
-                }
+                }.labelsHidden().pickerStyle(.segmented)
             }
-            .labelsHidden().pickerStyle(.segmented)
-            Text("Inspector uses these values when checking this identity’s configuration. System routes stay unchanged.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text("The experimental system session uses gVisor. Inspector can also check System and Mixed configuration syntax.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -443,6 +484,7 @@ private struct ConnectionStatusPanel: View {
                 }
                 if let traffic = connection.traffic {
                     HStack(spacing: 14) {
+                        Text("Core")
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
                               systemImage: "arrow.down").monospacedDigit()
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),

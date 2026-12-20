@@ -23,6 +23,12 @@ struct MihomoNativeTUNPreflight {
             ],
             "rules": ["MATCH,REJECT"]
         ]
+        if tunnel.auditEnabled {
+            guard tunnel.stack == .gvisor, [.medium, .minimum].contains(tunnel.mtu) else {
+                throw MihomoPreflightError.configurationRejected
+            }
+            result["sniffer"] = ["enable": false]
+        }
         if let vpn {
             guard let rendered = try JSONSerialization.jsonObject(with: vpn.encode()) as? [String: Any],
                   let rules = rendered["rules"] as? [String],

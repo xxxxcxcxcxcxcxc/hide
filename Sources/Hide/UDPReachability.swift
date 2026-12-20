@@ -213,7 +213,7 @@ extension UDPReachability {
         // System and Mixed require an assigned interface address. The local
         // datagram pair uses gVisor regardless of the live profile stack.
         let profile = try MihomoNativeTUNPreflight.configuration(
-            vpn: vpn, tunnel: .init(stack: .gvisor, mtu: tunnel.mtu))
+            vpn: vpn, tunnel: .init(stack: .gvisor, mtu: tunnel.mtu, auditMode: tunnel.auditMode))
         return try await packetExchange(engine: engine, profile: profile, target: target)
     }
 

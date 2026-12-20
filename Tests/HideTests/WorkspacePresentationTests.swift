@@ -5,25 +5,25 @@ import SwiftUI
 import Testing
 @testable import Hide
 
+@MainActor private func saveWorkspaceImage<V: View>(_ content: V, size: CGSize, directory: URL, name: String) throws {
+    let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+    host.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.contentView = host
+    window.setContentSize(size)
+    host.frame = NSRect(origin: .zero, size: size)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    try png.write(to: directory.appendingPathComponent(name + ".png"))
+    window.contentView = nil
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"] != nil))
 @MainActor func renderWorkspaceStatusAndKeychain() async throws {
     let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"]))
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-    func save<V: View>(_ content: V, size: CGSize, name: String) throws {
-        let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
-        host.sizingOptions = []
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.contentView = host
-        window.setContentSize(size)
-        host.frame = NSRect(origin: .zero, size: size)
-        host.layoutSubtreeIfNeeded()
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        let png = try #require(bitmap.representation(using: .png, properties: [:]))
-        try png.write(to: directory.appendingPathComponent(name + ".png"))
-        window.contentView = nil
-    }
 
     let traffic = try TrafficSnapshot.decode(Data("""
     {"downloadTotal":1234567,"uploadTotal":456789,"connections":[
@@ -46,16 +46,43 @@ import Testing
         await model.unlockKeychain { _ in }
         model.destination = .inspector
         let content = WorkspaceView(model: model).environment(\.colorScheme, appearance.scheme ?? .dark)
-        try save(content, size: CGSize(width: 720, height: 535), name: "126-status-\(appearance.rawValue.lowercased())")
+        try saveWorkspaceImage(content, size: CGSize(width: 720, height: 535), directory: directory, name: "126-status-\(appearance.rawValue.lowercased())")
         if appearance == .system {
-            try save(content, size: CGSize(width: 1050, height: 690), name: "126-status-standard")
+            try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 690), directory: directory, name: "126-status-standard")
         }
     }
     for (access, name) in [(Workspace.KeychainAccess.warning, "warning"), (.checking, "waiting"), (.denied, "denied")] {
         let content = KeychainExplanation(appearance: .system, access: access) {}
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Appearance.system.surface).environment(\.colorScheme, .dark).tint(Appearance.system.accent)
-        try save(content, size: CGSize(width: 720, height: 535), name: "126-keychain-\(name)")
+        try saveWorkspaceImage(content, size: CGSize(width: 720, height: 535), directory: directory, name: "126-keychain-\(name)")
     }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_AUDIT_SCREENSHOT"] != nil))
+@MainActor func renderAuditAndSystemObservations() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_AUDIT_SCREENSHOT"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let settings = TunnelSettings(stack: .mixed, mtu: .large, auditMode: true)
+    for appearance in Appearance.allCases {
+        let panel = TunnelSettingsPanel(settings: .constant(settings), tcp: .chained)
+            .padding(24).background(appearance.surface)
+            .environment(\.colorScheme, appearance.scheme ?? .dark).tint(appearance.accent)
+        try saveWorkspaceImage(panel, size: CGSize(width: 640, height: 320), directory: directory,
+                               name: "127-audit-\(appearance.rawValue.lowercased())")
+    }
+    let traffic = try TrafficSnapshot.decode(Data(#"{"downloadTotal":0,"uploadTotal":0,"connections":[]}"#.utf8))
+    let observation = SystemPathObservation(ipv4: true, ipv6: false, resolver: true,
+        counters: .init(received: 34_800, sent: 81_500), time: .now)
+    let connection = SystemConnection.preview(detail: "Synthetic VPN session", traffic: traffic, routeNames: [:], observation: observation)
+    var preferences = Preferences()
+    preferences.appearance = .dark
+    preferences.identities[0].tunnel = settings
+    preferences.identities[0].profile.policy = Preset.vpn.policy
+    let model = Workspace(preferences: preferences, connection: connection)
+    await model.unlockKeychain { _ in }
+    model.destination = .inspector
+    let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
+    try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 950), directory: directory, name: "127-system-observations")
 }
 #endif

@@ -6,6 +6,23 @@ Inspector can validate the initial blocking configuration against the pinned App
 
 ## Experimental system launch
 
+### Independent session observations
+
+On a compatible host, the combined acceptance launcher builds the preview, installs or updates the matching helper, obtains administrator authorization, opens Hide and starts the independent observer in the same terminal:
+
+```sh
+./scripts/system-lab.sh --acceptance --cycles 4
+```
+
+Use `--cycles 1` for one selected identity. Alternatively, use a second terminal after launching the experimental app with `./scripts/system-lab.sh --resume` and run the observer before connecting:
+
+```sh
+sudo -v
+python3 scripts/system-observe.py
+```
+
+Follow its prompts to connect the selected identity, observe ordinary HTTPS and system DNS traffic, disconnect with the firewall block retained, and explicitly unlock. Ordinary UDP is exercised with one bounded STUN binding request per resolved address family to [Cloudflare's public STUN server](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/); the matching transaction establishes a reply and the mapped address is discarded. Use `--udp-echo ADDRESS PORT` to substitute an owned echo receiver with a fresh random payload. A UDP reply is unexpected with a Tor-only UDP-blocking policy; a timeout alone cannot establish blocking. The optional blocked-phase HTTPS probe discloses that the endpoint could receive the current IP if the block fails. Other checks send no probes unless the Hide interface, sampled routes, DNS configuration and marked PF anchor are observed. Only sanitized statuses and byte deltas are printed; no addresses, DNS settings or credentials are included in the observer's report. The observer changes no settings, does not disconnect any existing VPN and exits before probing if another VPN owns a default route. Four-cycle mode repeats the workflow for VPN, Tor over VPN, Tor-only and Hybrid, stopping if the baseline is not restored. These bounded observations do not prove system-wide coverage or an absence of transition leaks.
+
 The ordinary preview stays unprivileged. On a controlled Mac with a recovery terminal, the opt-in launcher is `./scripts/system-lab.sh --launch`. It stops on an existing tunnel default or a split-route conflict, runs the scoped checks, and requires an already enabled PF firewall. It installs a root-owned, non-setuid helper in `/Library/PrivilegedHelperTools/org.hideclient.system` and starts the UI as the current user. After administrator authentication, both launch and resume run a read-only diagnosis of PF and routing prerequisites. The helper reports specific firewall, address, route and descriptor failures to the session terminal and the application. An expired terminal authorization or a mismatched helper stops activation. The launcher never edits sudoers.
 
 In Overview choose **Connect VPN**, run the endpoint checks, then select **Connect system tunnel** and confirm within 60 seconds. The VPN and Tor system profiles use gVisor, numeric carrier addresses, an Ethernet or Wi-Fi uplink and numeric HTTPS DNS. The system helper accepts the caller UID from sudo, checks the local channel peer, holds an exclusive lock and owns the fixed PF anchor `com.apple/000-hide.system`. The menu bar and window share the session and Disconnect action. The guard loads bidirectional no-state filters, then clears existing PF states while blocked so pre-existing connections cannot bypass the new policy. It rejects earlier populated wildcard anchors or non-loopback interfaces marked skip. This deliberately interrupts existing connections. During startup and while connected, DHCP and IPv6 neighbor/router discovery on the physical uplink are permitted as narrow network control exceptions. No live PF state-clearing test has been performed. Legacy marked anchors can be recovered with the same explicit recovery command.

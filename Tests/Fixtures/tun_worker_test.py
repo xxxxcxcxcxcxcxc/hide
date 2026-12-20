@@ -76,6 +76,9 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryFile() as source:
             for body, expected in [(data, 0), (b"", 1), (b" " * (16 * 1024 * 1024 + 1), 1),
                                    (json.dumps(dict(profile, listeners=[])).encode(), 1),
+                                   (json.dumps(dict(profile, sniffer={"enable": False})).encode(), 0),
+                                   (json.dumps(dict(profile, sniffer={"enable": True})).encode(), 1),
+                                   (json.dumps(dict(profile, sniffer={"enable": False, "override-destination": True})).encode(), 1),
                                    (json.dumps(dict(profile, rules=["MATCH,DIRECT"])).encode(), 1)]:
                 source.seek(0)
                 source.truncate()

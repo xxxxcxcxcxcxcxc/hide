@@ -77,7 +77,7 @@ final class Workspace {
     }
 
     var tunnelSettings: TunnelSettings {
-        get { identity.tunnelSettings }
+        get { identity.tunnel ?? TunnelSettings() }
         set {
             guard let index = preferences.activeIndex else { return }
             preferences.identities[index].tunnel = newValue

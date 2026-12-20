@@ -100,6 +100,21 @@ struct TunnelSettings: Codable, Equatable {
 
     var stack = Stack.gvisor
     var mtu = MTU.standard
+    // Older identities omit this field.
+    var auditMode: Bool? = nil
+
+    var auditEnabled: Bool {
+        get { auditMode ?? false }
+        set { auditMode = newValue ? true : nil }
+    }
+
+    func effective(for tcp: TCP) -> Self {
+        guard auditEnabled else { return self }
+        var settings = self
+        settings.stack = .gvisor
+        settings.mtu = tcp.usesTor ? .minimum : .medium
+        return settings
+    }
 }
 
 struct Identity: Identifiable, Codable, Equatable {
@@ -108,7 +123,7 @@ struct Identity: Identifiable, Codable, Equatable {
     var profile = ConnectionProfile()
     // Older identities omit this local preference. Imported profiles cannot change it.
     var tunnel: TunnelSettings? = nil
-    var tunnelSettings: TunnelSettings { tunnel ?? TunnelSettings() }
+    var tunnelSettings: TunnelSettings { (tunnel ?? TunnelSettings()).effective(for: profile.policy.tcp) }
 }
 
 struct Preferences: Codable {

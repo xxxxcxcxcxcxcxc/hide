@@ -3,8 +3,8 @@ set -euo pipefail
 cd "${0:A:h:h}"
 directory=/Library/PrivilegedHelperTools/org.hideclient.system
 helper="$directory/HideTUNWorker"
-if (( EUID == 0 || $# != 1 )); then
-    print -u2 'Run as your ordinary user with --launch, --launch-prepared, --retry, --resume or --recover.'
+if (( EUID == 0 || $# == 0 )) || [[ "$1" != --acceptance && $# != 1 ]]; then
+    print -u2 'Run as your ordinary user with --launch, --launch-prepared, --retry, --resume, --acceptance or --recover.'
     exit 2
 fi
 check_owner() {
@@ -39,8 +39,12 @@ case "$1" in
         /usr/bin/sudo "$helper" --recover-system
         print 'The Hide system anchor is empty.'
         ;;
-    --launch|--launch-prepared|--retry|--resume)
-        if [[ "$1" == --launch || "$1" == --retry ]]; then ./scripts/run-preview.sh --package-only; fi
+    --launch|--launch-prepared|--retry|--resume|--acceptance)
+        if [[ "$1" == --acceptance ]] && /usr/bin/pgrep -x Hide >/dev/null; then
+            print -u2 'Quit the existing Hide app before starting acceptance.'
+            exit 1
+        fi
+        if [[ "$1" == --launch || "$1" == --retry || "$1" == --acceptance ]]; then ./scripts/run-preview.sh --package-only; fi
         bundle="$PWD/.build/packaged/Hide Preview.app"
         worker="$bundle/Contents/Helpers/HideTUNWorker"
         /usr/bin/codesign --verify --deep --strict "$bundle"
@@ -54,7 +58,7 @@ case "$1" in
         print 'Experimental VPN session. Quit other copies of Hide first.'
         print 'To release a stranded block after the tunnel stops, run ./scripts/system-lab.sh --recover.'
         check_owner /Library/PrivilegedHelperTools
-        if [[ "$1" == --resume ]]; then
+        if [[ "$1" == --resume || ( "$1" == --acceptance && -e "$helper" ) ]]; then
             check_owner "$directory"
             check_owner "$helper"
             print 'Resuming with the previously installed system helper.'
@@ -85,7 +89,17 @@ case "$1" in
         ) &
         refresh_pid=$!
         trap 'kill "$refresh_pid" 2>/dev/null || true' EXIT
-        "$bundle/Contents/MacOS/Hide" --system-lab
+        if [[ "$1" == --acceptance ]]; then
+            "$bundle/Contents/MacOS/Hide" --system-lab </dev/null &
+            app_pid=$!
+            result=0
+            /usr/bin/python3 -B scripts/system-observe.py "${@:2}" || result=$?
+            print 'Observer finished. Close Hide to return to this terminal. Recovery remains available if needed.'
+            wait "$app_pid" || true
+            exit "$result"
+        else
+            "$bundle/Contents/MacOS/Hide" --system-lab
+        fi
         ;;
-    *) print -u2 'Expected --launch, --launch-prepared, --retry, --resume or --recover.'; exit 2 ;;
+    *) print -u2 'Expected --launch, --launch-prepared, --retry, --resume, --acceptance or --recover.'; exit 2 ;;
 esac

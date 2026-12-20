@@ -12,6 +12,38 @@ private func server(_ number: Int) -> ImportedNode {
                  port: 443, options: ["password": .text("example")])
 }
 
+@Test func auditCompatibilityPreservesSavedSettingsAndProtectedDNS() async throws {
+    let old = try JSONDecoder().decode(TunnelSettings.self, from: Data(#"{"stack":"Mixed","mtu":1500}"#.utf8))
+    #expect(!old.auditEnabled)
+    var saved = old
+    saved.auditEnabled = true
+    var identity = Identity(name: "Audit fixture", profile: .init(policy: Preset.vpn.policy), tunnel: saved)
+    #expect(identity.tunnelSettings.stack == .gvisor)
+    #expect(identity.tunnelSettings.mtu == .medium)
+    identity.profile.policy = Preset.chained.policy
+    #expect(identity.tunnelSettings.mtu == .minimum)
+    identity.tunnel?.auditEnabled = false
+    #expect(identity.tunnelSettings == old)
+
+    let node = server(1)
+    let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: .init(nodes: [node]),
+        resolver: CustomDNS("https://192.0.2.53/dns-query"), lookup: fixtureRoute) { _, _, _ in true }
+    let effective = saved.effective(for: .vpn)
+    let data = try MihomoNativeTUNPreflight.configuration(vpn: plan.vpn, protectedDNS: plan.dns, tunnel: effective)
+    let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(config["sniffer"] as? [String: Bool] == ["enable": false])
+    let dns = try #require(config["dns"] as? [String: Any])
+    #expect(dns["enhanced-mode"] as? String == "redir-host")
+    #expect(dns["fake-ip-range"] as? String == "198.18.25.1/16")
+    let rules = try #require(config["rules"] as? [String])
+    #expect(rules.last == "MATCH,REJECT")
+    #expect(!rules.contains { $0.contains(",DIRECT") })
+    if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path), vpn: plan.vpn,
+            protectedDNS: plan.dns, tunnel: effective)
+    }
+}
+
 @Test func profileUsesOnlyObservedTransportWinners() async throws {
     let a = server(1), b = server(2), unused = server(3)
     let plan = try await VPNProfileCheck.prepare(policy: Preset.vpn.policy, candidates: .init(nodes: [a, b, unused]),
