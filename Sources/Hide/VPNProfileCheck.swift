@@ -4,7 +4,7 @@ import Foundation
 /// Evidence belongs to one run. Never persist it as permission for a later connection.
 struct VPNProfileCheck {
     enum Failure: Error {
-        case requiresTor, noTCP, noUDP, invalidDNS, duplicateServer
+        case requiresTor, noTCP, noUDP, invalidDNS, duplicateServer, preparedDNSUnavailable
     }
 
     let vpn: MihomoVPNConfiguration
@@ -142,12 +142,14 @@ struct VPNProfileCheck {
         let resolvedCount: Int
         let filter: MihomoNativeTUNPreflight.FilterCheck
         let startedProfile: Bool
+        let verifiedPreparedDNS: Bool
     }
 
-    func validate(engine: URL, tunnel: TunnelSettings,
+    func validate(engine: URL, tunnel: TunnelSettings, verifyPreparedDNS: Bool = false,
                   lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> Report {
         let filter = try await MihomoNativeTUNPreflight.validateProfile(
-            binary: engine, vpn: vpn, dns: dns, tunnel: tunnel, startPreparedProfile: true) { address in
+            binary: engine, vpn: vpn, dns: dns, tunnel: tunnel, startPreparedProfile: true,
+            verifyPreparedDNS: verifyPreparedDNS) { address in
                 let current = try await lookup(address)
                 guard observed[address] == current else { throw TransportRoute.Failure.changed }
                 return current
@@ -159,6 +161,8 @@ struct VPNProfileCheck {
             try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.displayName ?? "Block"
         }
         let standby = vpn.fallback.flatMap { fallback in vpn.candidates.nodes.first { $0.id == fallback.serverID }?.displayName }
-        return Report(tcp: tcp, udp: udp, splitRoute: split, standby: standby, includesDNS: dns != nil, resolvedCount: resolvedCount, filter: filter, startedProfile: started)
+        return Report(tcp: tcp, udp: udp, splitRoute: split, standby: standby, includesDNS: dns != nil,
+                      resolvedCount: resolvedCount, filter: filter, startedProfile: started,
+                      verifiedPreparedDNS: verifyPreparedDNS && started && dns != nil)
     }
 }

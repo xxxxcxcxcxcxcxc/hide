@@ -12,6 +12,11 @@ final class SystemConnection {
     private(set) var detail = ""
     private(set) var traffic: TrafficSnapshot?
     private(set) var systemObservation: SystemPathObservation?
+    private(set) var internetCheck: SystemInternetCheck?
+    private(set) var checkingInternet = false
+    @ObservationIgnored private var internetCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var checkResolver: String?
+    @ObservationIgnored private var checkEndpoint = VPNReachability.carrierHealthEndpoint
     @ObservationIgnored private var systemObservationTask: Task<Void, Never>?
     @ObservationIgnored private var nextSystemObservation = ContinuousClock.now
     private var routeNames: [String: String] = [:]
@@ -73,6 +78,7 @@ final class SystemConnection {
     private func observe(_ snapshot: TrafficSnapshot?) async {
         guard case .active(let index) = phase else { return }
         traffic = snapshot
+        if internetCheck == nil, !checkingInternet { checkInternet() }
         if index > 0, systemObservationTask == nil, ContinuousClock.now >= nextSystemObservation {
             nextSystemObservation = .now.advanced(by: .seconds(5))
             systemObservationTask = Task { [weak self] in
@@ -80,6 +86,7 @@ final class SystemConnection {
                 guard !Task.isCancelled, let self, self.phase == .active(index) else { return }
                 self.systemObservation = result
                 self.systemObservationTask = nil
+                self.saveSessionObservation()
             }
         }
         if let control = torControl, ContinuousClock.now >= nextTorObservation {
@@ -115,7 +122,12 @@ final class SystemConnection {
         switch phase {
         case .idle: "Tunnel inactive"
         case .starting: "Starting system tunnel"
-        case .active: "Tunnel running · Protection unverified"
+        case .active:
+            if checkingInternet { "Tunnel running · Checking internet" }
+            else if internetCheck?.ordinaryHTTPS == .passed { "Tunnel running · HTTPS verified" }
+            else if internetCheck?.ordinaryHTTPS == .failed || internetCheck?.numericHTTPS == .failed || internetCheck?.tunnelDNS == .failed || internetCheck?.systemDNS == .failed { "Tunnel running · Internet check failed" }
+            else if internetCheck != nil { "Tunnel running · Internet check incomplete" }
+            else { "Tunnel running · Protection unverified" }
         case .stopping: "Disconnecting"
         case .blocked: "Firewall block retained"
         case .failed: "Protection unverified"
@@ -124,15 +136,43 @@ final class SystemConnection {
 
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--system-lab") }
 
+    func checkInternet() {
+        guard case .active(let index) = phase, index > 0, let resolver = checkResolver, !checkingInternet else { return }
+        let endpoint = checkEndpoint
+        checkingInternet = true
+        saveSessionObservation()
+        internetCheckTask = Task { [weak self] in
+            let report = await SystemInternetCheck.run(index: UInt32(index), resolver: resolver, endpoint: endpoint) { [weak self] in
+                await self?.phase == .active(index)
+            }
+            guard !Task.isCancelled, let self, self.phase == .active(index) else { return }
+            self.internetCheck = report
+            self.checkingInternet = false
+            self.internetCheckTask = nil
+            self.saveSessionObservation()
+        }
+    }
+
+    private func saveSessionObservation() {
+        guard active else { return }
+        let observation = systemObservation
+        let evidence = SessionObservationFile(time: .now, routeIPv4: observation?.ipv4,
+            routeIPv6: observation?.ipv6, resolver: observation?.resolver,
+            tunnelReceived: observation?.counters?.received, tunnelSent: observation?.counters?.sent,
+            coreDownload: traffic?.download, coreUpload: traffic?.upload, internet: internetCheck)
+        evidence.save()
+    }
+
     #if DEBUG
     static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String],
-                        observation: SystemPathObservation? = nil) -> SystemConnection {
+                        observation: SystemPathObservation? = nil, internet: SystemInternetCheck? = nil) -> SystemConnection {
         let connection = SystemConnection()
         connection.phase = .active(-1)
         connection.detail = detail
         connection.traffic = traffic
         connection.routeNames = routeNames
         connection.systemObservation = observation
+        connection.internetCheck = internet
         return connection
     }
     #endif
@@ -152,7 +192,10 @@ final class SystemConnection {
     }
 
     func disconnect() {
-        if active || phase == .starting { phase = .stopping }
+        if active || phase == .starting {
+            internetCheckTask?.cancel()
+            phase = .stopping
+        }
     }
 
     private func selection(for identity: Identity) async throws -> StagedSystemSelection {
@@ -223,7 +266,8 @@ final class SystemConnection {
         switchingIdentity = false
         setRouteNames(selection.candidates.nodes)
         hideTorEntryLocation = selection.identity.profile.bridges != .off
-        start(engine: engine, detail: selection.identity.name + " · Preparing with internet blocked", fromBlock: true) { keepRunning in
+        start(engine: engine, detail: selection.identity.name + " · Preparing with internet blocked", fromBlock: true,
+              resolver: selection.resolver.address, endpoint: URL(string: inputs.endpoint) ?? VPNReachability.carrierHealthEndpoint) { keepRunning in
             let variants = selection.variants()
             for (index, variant) in variants.enumerated() {
                 guard self.phase == .starting else { throw CancellationError() }
@@ -271,10 +315,11 @@ final class SystemConnection {
         }
     }
 
-    func connect(plan: VPNProfileCheck, engine: URL, identity: Identity) {
+    func connect(plan: VPNProfileCheck, engine: URL, identity: Identity, endpoint: URL) {
         guard !busy, Self.enabled else { return }
         setRouteNames(plan.vpn.candidates.nodes)
-        start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked")) { keepRunning in
+        start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked"),
+              resolver: plan.dns?.address, endpoint: endpoint) { keepRunning in
             await self.setVPNLocations(plan.vpn.candidates.nodes)
             try await plan.runSystem(engine: engine, tunnel: identity.tunnelSettings,
                                      observe: { await self.observe($0) }, keepRunning: keepRunning)
@@ -285,7 +330,8 @@ final class SystemConnection {
                     resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = true) {
         guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
         setRouteNames(candidates.nodes)
-        start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue) { keepRunning in
+        start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue,
+              resolver: resolver.address, endpoint: check.endpoint) { keepRunning in
             self.hideTorEntryLocation = check.profile.bridges != .off
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
@@ -318,11 +364,17 @@ final class SystemConnection {
         }
     }
 
-    private func start(engine: URL, detail connectionDetail: String, fromBlock: Bool = false,
+    private func start(engine: URL, detail connectionDetail: String, fromBlock: Bool = false, resolver: String?, endpoint: URL,
                        run: @escaping (@escaping @MainActor @Sendable (Int32) -> Bool) async throws -> Void) {
         phase = .starting
         currentEngine = engine
         traffic = nil
+        internetCheckTask?.cancel()
+        internetCheckTask = nil
+        checkingInternet = false
+        internetCheck = nil
+        checkResolver = resolver
+        checkEndpoint = endpoint
         systemObservationTask?.cancel()
         systemObservationTask = nil
         systemObservation = nil
@@ -335,6 +387,9 @@ final class SystemConnection {
             defer {
                 if access { engine.stopAccessingSecurityScopedResource() }
                 traffic = nil
+                internetCheckTask?.cancel()
+                internetCheckTask = nil
+                checkingInternet = false
                 systemObservationTask?.cancel()
                 systemObservationTask = nil
                 systemObservation = nil

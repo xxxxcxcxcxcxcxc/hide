@@ -96,6 +96,7 @@ struct MihomoNativeTUNPreflight {
     static func validateProfile(binary: URL, vpn: MihomoVPNConfiguration?, dns: ProtectedDNS?,
                                 tunnel: TunnelSettings,
                                 startPreparedProfile: Bool = false,
+                                verifyPreparedDNS: Bool = false,
                                 lookup: (String) async throws -> TransportRoute = TransportRoute.lookup) async throws -> FilterCheck {
         func checkLifecycle() async throws {
             try await check(workerURL, ["--verify-local-handoff", binary.path],
@@ -123,6 +124,19 @@ struct MihomoNativeTUNPreflight {
                     }
                 }
                 let data = try configuration(vpn: startup, protectedDNS: startupDNS, tunnel: tunnel)
+                if verifyPreparedDNS, startupDNS != nil {
+                    // Probe the same resolver IP and native input packet used by the real system profile.
+                    // The primary carrier was already validated; the recurring fallback probes start only under the guard.
+                    let target = try UDPEchoTarget(host: SystemDNSPolicy.address, port: 53, mode: .dns)
+                    do {
+                        guard try await UDPReachability.packetExchange(engine: binary, profile: data, target: target) else {
+                            throw VPNProfileCheck.Failure.preparedDNSUnavailable
+                        }
+                    } catch {
+                        try Task.checkCancellation()
+                        throw VPNProfileCheck.Failure.preparedDNSUnavailable
+                    }
+                }
                 try await NativePacketEngine.runProfile(worker: workerURL, binary: binary, profile: data,
                                                         request: request, system: false) { _ in false }
             } else {

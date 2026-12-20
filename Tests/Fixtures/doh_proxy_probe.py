@@ -39,7 +39,8 @@ def query(name):
 
 def dns_frame(name):
     payload = query(name)
-    src, dst = socket.inet_aton('198.18.25.2'), socket.inet_aton('192.0.2.53')
+    source, destination = system_addresses()
+    src, dst = socket.inet_aton(source), socket.inet_aton(destination)
     header = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 28 + len(payload), 0, 0, 64, 17, 0, src, dst)
     total = sum(struct.unpack('!10H', header))
     while total > 65535:
@@ -47,6 +48,12 @@ def dns_frame(name):
     header = header[:10] + struct.pack('!H', 65535 - total) + header[12:]
     udp = struct.pack('!HHHH', 51808, 53, 8 + len(payload), 0)
     return struct.pack('!I', socket.AF_INET) + header + udp + payload
+
+
+def system_addresses():
+    if '--system-addresses' in sys.argv:
+        return '198.18.25.1', '198.18.25.2'
+    return '198.18.25.2', '192.0.2.53'
 
 
 def main(binary):
@@ -137,7 +144,8 @@ def main(binary):
                     time.sleep(.1)
             assert response is not None and response.endswith(b'\xc0\x00\x02\x01')
             if packet:
-                assert response[16:24] == socket.inet_aton('192.0.2.53') + socket.inet_aton('198.18.25.2')
+                source, destination = system_addresses()
+                assert response[16:24] == socket.inet_aton(destination) + socket.inet_aton(source)
                 assert response[24:28] == struct.pack('!HH', 53, 51808)
                 assert response[32:34] == b'\x13\x37'
             thread.join(timeout=3)

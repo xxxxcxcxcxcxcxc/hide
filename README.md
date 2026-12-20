@@ -16,6 +16,8 @@ Before a usable VPN release, Hide! still needs live validation of the privileged
 
 The combined acceptance launcher `./scripts/system-lab.sh --acceptance --cycles 4` opens the experimental system client and walks through independent IPv4/IPv6 HTTPS, DNS, UDP (public STUN or an owned echo receiver), retained-block and restoration observations for the four preset paths. A compatible default route and administrator authorization are required. Inspector also reads sample kernel routes, the first system DNS resolver and 64-bit tunnel interface byte counters independently of Mihomo telemetry. These observations do not establish complete system-wide coverage.
 
+Before enabling the VPN system session, the connection check now exercises the protected DNS resolver on the prepared primary packet-reader profile. Once the guarded interface is active, Hide! checks numeric DNS-over-HTTPS, the tunnel DNS address, macOS hostname resolution and the selected HTTP 204 endpoint through the ordinary OS route. Inspector shows each result and, when administrator readback is available, packet-filter counter deltas during the check. A redacted latest-session record is saved locally in `~/Library/Caches/org.hideclient.preview/last-tunnel-check.json` so a failed session can be diagnosed after disconnect. Failed probes leave protection and recovery status explicit; successful probes establish only the tested exchanges.
+
 ![Hide! overview with an illustrative route across Europe, a New identity button and automatic Tor bridge selection](.design/globe.png)
 
 [Design brief](.design/brief.md) · [Connection profiles](docs/connections.md) · [Contributor guide](AGENTS.md)

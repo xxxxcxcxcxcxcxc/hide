@@ -279,18 +279,7 @@ struct WorkspaceView: View {
             }
             Text("System observations").font(.headline)
             let observation = model.connection.systemObservation
-            let rows = [
-                ("IPv4 sampled routes", observedPath(observation?.ipv4)),
-                ("IPv6 sampled routes", observedPath(observation?.ipv6)),
-                ("System DNS resolver", observedPath(observation?.resolver)),
-                ("Kernel tunnel bytes", observation?.counters.map {
-                    "In \(ByteCountFormatter.string(fromByteCount: Int64(clamping: $0.received), countStyle: .file)) · Out \(ByteCountFormatter.string(fromByteCount: Int64(clamping: $0.sent), countStyle: .file))"
-                } ?? "Unavailable"),
-                ("Core UDP activity", model.connection.traffic.map { "\($0.routes.reduce(0) { $0 + $1.udp }) active flows" } ?? "Unavailable"),
-                ("End-to-end egress", "Not tested"),
-                ("Kill switch on tunnel loss", "Not tested"),
-                ("Identity transitions", "Not tested")
-            ]
+            let rows = systemObservationRows
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     HStack {
@@ -376,6 +365,45 @@ struct WorkspaceView: View {
             return model.connection.systemObservation == nil ? "Awaiting observation" : "Unavailable"
         }
         return value ? "Matches Hide! tunnel" : "Mismatch observed"
+    }
+
+    private var systemObservationRows: [(String, String)] {
+        let observation = model.connection.systemObservation
+        let check = model.connection.internetCheck
+        let filter = check?.filterDelta
+        let counters = observation?.counters.map { counters in
+            let incoming = ByteCountFormatter.string(fromByteCount: Int64(clamping: counters.received), countStyle: .file)
+            let outgoing = ByteCountFormatter.string(fromByteCount: Int64(clamping: counters.sent), countStyle: .file)
+            return "In \(incoming) · Out \(outgoing)"
+        } ?? "Unavailable"
+        let udp = model.connection.traffic.map { "\($0.routes.reduce(0) { $0 + $1.udp }) active flows" } ?? "Unavailable"
+        func count(_ value: UInt64?) -> String { value.map { String($0) } ?? "Unavailable" }
+        return [
+            ("IPv4 sampled routes", observedPath(observation?.ipv4)),
+            ("IPv6 sampled routes", observedPath(observation?.ipv6)),
+            ("System DNS resolver", observedPath(observation?.resolver)),
+            ("Kernel tunnel bytes", counters),
+            ("Core UDP activity", udp),
+            ("Numeric DNS over HTTPS", internetResult(check?.numericHTTPS)),
+            ("Tunnel DNS reply", internetResult(check?.tunnelDNS)),
+            ("macOS hostname lookup", internetResult(check?.systemDNS)),
+            ("Ordinary HTTPS 204", internetResult(check?.ordinaryHTTPS)),
+            ("PF carrier packets sent", count(filter?.carrierSent)),
+            ("PF carrier packets received", count(filter?.carrierReceived)),
+            ("PF tunnel packets sent", count(filter?.tunnelSent)),
+            ("PF blocked packets", count(filter?.blockedSent)),
+            ("Kill switch on tunnel loss", "Not tested"),
+            ("Identity transitions", "Not tested")
+        ]
+    }
+
+    private func internetResult(_ result: SystemInternetCheck.Result?) -> String {
+        switch result {
+        case .passed: "Passed"
+        case .failed: "Failed"
+        case .skipped: "Not checked"
+        case nil: model.connection.checkingInternet ? "Checking…" : "Not tested"
+        }
     }
 
 }
@@ -475,6 +503,13 @@ private struct ConnectionStatusPanel: View {
             Text(connection.detail).font(.callout).foregroundStyle(.secondary)
                 .lineLimit(2).truncationMode(.middle).help(connection.detail)
             if connection.active {
+                if let check = connection.internetCheck {
+                    Text("Protection unverified · Numeric HTTPS \(check.numericHTTPS.rawValue) · Tunnel DNS \(check.tunnelDNS.rawValue) · macOS DNS \(check.systemDNS.rawValue) · HTTPS \(check.ordinaryHTTPS.rawValue)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                } else if connection.checkingInternet {
+                    Text("Checking system DNS and HTTPS · Protection unverified")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let count = connection.torCircuitCount {
                     Text("Tor · \(count) built general circuits").font(.caption).foregroundStyle(.secondary)
                 }
@@ -520,6 +555,9 @@ private struct ConnectionStatusPanel: View {
     }
 
     @ViewBuilder private var actions: some View {
+        if connection.active && connection.internetCheck != nil {
+            Button("Retry checks") { connection.checkInternet() }.disabled(connection.checkingInternet)
+        }
         if connection.canRotateTor {
             Button("New Tor circuit") { connection.newTorCircuit() }
         }

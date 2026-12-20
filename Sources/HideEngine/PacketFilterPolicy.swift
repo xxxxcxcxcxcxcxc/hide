@@ -39,10 +39,10 @@ package enum PacketFilterPolicy {
             self.carrier = carrier
         }
 
-        fileprivate func rules(on interface: String, uid: uid_t) -> [String] {
+        fileprivate func rules(on interface: String, uid: uid_t, index: Int) -> [String] {
             [
-                "pass out quick on \(interface) \(family) proto \(carrier.rawValue) to \(address) port = \(port) user = \(uid) no state",
-                "pass in quick on \(interface) \(family) proto \(carrier.rawValue) from \(address) port = \(port) no state"
+                "pass out quick on \(interface) \(family) proto \(carrier.rawValue) to \(address) port = \(port) user = \(uid) no state label \"hide-carrier-\(index)-out\"",
+                "pass in quick on \(interface) \(family) proto \(carrier.rawValue) from \(address) port = \(port) no state label \"hide-carrier-\(index)-in\""
             ]
         }
     }
@@ -64,7 +64,10 @@ package enum PacketFilterPolicy {
             guard uid != 0, uid != uid_t.max else { throw Failure.invalidUser }
             guard supportsUplink(uplink) else { throw Failure.invalidInterface }
             guard (1...2).contains(endpoints.count) else { throw Failure.invalidEndpoint }
-            lines += endpoints.flatMap { $0.rules(on: uplink, uid: uid) }.sorted()
+            let ordered = endpoints.sorted {
+                ($0.address, $0.port, $0.carrier.rawValue) < ($1.address, $1.port, $1.carrier.rawValue)
+            }
+            lines += ordered.enumerated().flatMap { $1.rules(on: uplink, uid: uid, index: $0) }.sorted()
             // Keep the physical link usable without permitting ordinary IP data.
             lines += [
                 "pass out quick on \(uplink) inet proto udp from any port 68 to any port 67 no state",
@@ -75,7 +78,7 @@ package enum PacketFilterPolicy {
             ]
             if case .connected(let tunnel) = phase {
                 guard tunnel != uplink, valid(tunnel, prefix: "utun") else { throw Failure.invalidInterface }
-                lines.append("pass quick on \(tunnel) all no state")
+                lines.append("pass quick on \(tunnel) all no state label \"hide-tunnel-pass\"")
             }
         }
         lines.append("block drop quick all")
@@ -85,11 +88,15 @@ package enum PacketFilterPolicy {
     /// pfctl -s labels prints the outbound packet count in column seven.
     /// Missing, malformed and duplicate labels cannot establish a block.
     package static func outboundPackets(_ report: String, label: String) -> UInt64? {
+        labeledPackets(report, label: label, outbound: true)
+    }
+
+    package static func labeledPackets(_ report: String, label: String, outbound: Bool) -> UInt64? {
         let rows = report.split(separator: "\n").map { $0.split(whereSeparator: { $0.isWhitespace }) }
         let matching = rows.filter { $0.first == Substring(label) }
         guard matching.count == 1, let row = matching.first, row.count >= 8,
               row[1...7].allSatisfy({ UInt64($0) != nil }) else { return nil }
-        return UInt64(row[6])
+        return UInt64(row[outbound ? 6 : 4])
     }
 
     package static func supportsUplink(_ name: String) -> Bool {

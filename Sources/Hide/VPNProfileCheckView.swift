@@ -51,15 +51,14 @@ struct VPNProfileCheckView: View {
                     }
                     if report.resolvedCount > 0 {
                         LabeledContent("Names resolved via VPN", value: String(report.resolvedCount))
-                    } else {
-                        LabeledContent("Saved DNS", value: report.includesDNS ? "Syntax checked" : "None")
                     }
+                    LabeledContent("Saved DNS", value: report.verifiedPreparedDNS ? "Packet reply verified" : report.includesDNS ? "Syntax checked" : "None")
                 }.lineLimit(2)
                 Text((report.startedProfile ? "Core started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if SystemConnection.enabled, let report {
-                if report.startedProfile && report.includesDNS {
+                if report.startedProfile && report.verifiedPreparedDNS {
                     Button("Connect system tunnel…") { confirming = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(prepared == nil || connection.busy)
@@ -96,7 +95,8 @@ struct VPNProfileCheckView: View {
                     self.prepared = nil
                     return
                 }
-                connection.connect(plan: prepared.plan, engine: prepared.binary, identity: identity)
+                connection.connect(plan: prepared.plan, engine: prepared.binary, identity: identity,
+                                   endpoint: URL(string: inputs.endpoint) ?? VPNReachability.carrierHealthEndpoint)
                 dismiss()
             }
         } message: {
@@ -142,9 +142,9 @@ struct VPNProfileCheckView: View {
                     }
                 }
                 message = "Checking the packet engine and firewall rules…"
-                let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings)
+                let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings, verifyPreparedDNS: SystemConnection.enabled)
                 try Task.checkCancellation()
-                if SystemConnection.enabled && result.startedProfile && result.includesDNS {
+                if SystemConnection.enabled && result.startedProfile && result.verifiedPreparedDNS {
                     prepared = (plan, engine, ContinuousClock.now.advanced(by: .seconds(60)))
                 }
                 report = result
@@ -160,6 +160,7 @@ struct VPNProfileCheckView: View {
                 case VPNProfileCheck.Failure.noTCP: "No server returned HTTPS 204."
                 case VPNProfileCheck.Failure.noUDP: "No eligible server returned the UDP probe."
                 case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."
+                case VPNProfileCheck.Failure.preparedDNSUnavailable: "The prepared packet profile did not return a protected DNS reply. System routing is unchanged."
                 case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
                 case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."
                 case is VaultError: "Unable to read this identity from Keychain."

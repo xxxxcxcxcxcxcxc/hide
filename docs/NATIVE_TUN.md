@@ -8,6 +8,8 @@ Inspector can validate the initial blocking configuration against the pinned App
 
 ### Independent session observations
 
+For a VPN connection the app first checks a DNS reply on the prepared primary packet-reader profile with the reserved TUN resolver address. During an active guarded session it automatically checks numeric DoH reachability, the tunnel DNS address, macOS hostname lookup and ordinary HTTPS against the selected check endpoint. The status panel distinguishes a failed internet check from a successful exchange. Inspector provides optional PF packet counter deltas for the labeled carrier, tunnel and block rules. The latest redacted observations remain in `~/Library/Caches/org.hideclient.preview/last-tunnel-check.json` after disconnect. A missing administrator readback is shown as unavailable. These checks do not replace the independent acceptance test.
+
 On a compatible host, the combined acceptance launcher builds the preview, installs or updates the matching helper, obtains administrator authorization, opens Hide and starts the independent observer in the same terminal:
 
 ```sh

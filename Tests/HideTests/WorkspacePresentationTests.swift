@@ -85,4 +85,26 @@ import Testing
     let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
     try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 950), directory: directory, name: "127-system-observations")
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_INTERNET_SCREENSHOT"] != nil))
+@MainActor func renderInternetFailure() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_INTERNET_SCREENSHOT"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let traffic = try TrafficSnapshot.decode(Data(#"{"downloadTotal":0,"uploadTotal":0,"connections":[]}"#.utf8))
+    let observation = SystemPathObservation(ipv4: true, ipv6: true, resolver: true,
+        counters: .init(received: 350, sent: 1800), time: .now)
+    let check = SystemInternetCheck(numericHTTPS: .failed, tunnelDNS: .failed, systemDNS: .failed,
+        ordinaryHTTPS: .skipped, filterDelta: .init(carrierSent: 5, carrierReceived: 0, tunnelSent: 12, blockedSent: 3), time: .now)
+    let connection = SystemConnection.preview(detail: "Synthetic VPN session", traffic: traffic, routeNames: [:],
+        observation: observation, internet: check)
+    var preferences = Preferences()
+    preferences.appearance = .system
+    preferences.identities[0].profile.policy = Preset.vpn.policy
+    let model = Workspace(preferences: preferences, connection: connection)
+    await model.unlockKeychain { _ in }
+    model.destination = .inspector
+    let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
+    try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 1000), directory: directory, name: "128-internet-check")
+    try saveWorkspaceImage(content, size: CGSize(width: 720, height: 535), directory: directory, name: "128-internet-check-compact")
+}
 #endif
