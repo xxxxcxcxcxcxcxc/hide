@@ -11,6 +11,7 @@ package enum SystemHelper {
         case firewallDisabled, firewallLayoutConflict, firewallStateConflict, firewallCommandFailed
         case firewallRuleVerificationFailed, tunnelAddressConflict, tunnelConfigurationFailed
         case splitRoutesFailed, descriptorTransferFailed, controlChannelUnavailable
+        case firewallAnchorOrderConflict, firewallSkippedInterface, firewallEarlierAnchor
 
         package var message: String {
             switch self {
@@ -29,6 +30,9 @@ package enum SystemHelper {
             case .splitRoutesFailed: "macOS rejected or changed the system-wide IPv4/IPv6 tunnel routes."
             case .descriptorTransferFailed: "The helper could not create or transfer the native tunnel descriptor."
             case .controlChannelUnavailable: "The administrator helper did not receive Hide!’s private control socket."
+            case .firewallAnchorOrderConflict: "The active PF filter rules do not start with the unrestricted macOS wildcard anchor."
+            case .firewallSkippedInterface: "PF skips filtering on a non-loopback network interface. System-wide blocking cannot be verified."
+            case .firewallEarlierAnchor: "Another populated PF filter anchor runs before Hide!’s firewall anchor."
             }
         }
     }

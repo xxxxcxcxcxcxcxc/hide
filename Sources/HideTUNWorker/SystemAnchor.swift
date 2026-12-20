@@ -41,13 +41,18 @@ final class SystemAnchor {
         guard try pf(["-s", "info"]).contains("Status: Enabled") else {
             throw SystemHelper.Failure.firewallDisabled
         }
-        guard try pf(["-s", "rules"]).split(separator: "\n").first == "anchor \"com.apple/*\" all" else {
-            throw SystemHelper.Failure.firewallLayoutConflict
+        guard try PacketFilterPolicy.hasUnconditionalFirstAnchor(pf(["-s", "rules"])) else {
+            throw SystemHelper.Failure.firewallAnchorOrderConflict
         }
         let interfaces = try pf(["-s", "Interfaces", "-v"])
         for line in interfaces.split(separator: "\n") where line.contains("(skip)") {
             let name = line.trimmingCharacters(in: .whitespaces).split(separator: " ").first
-            guard name == "lo0" else { throw SystemHelper.Failure.firewallLayoutConflict }
+            guard name == "lo0" else {
+                if let name, name.utf8.count < IFNAMSIZ, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+                    FileHandle.standardError.write(Data("Worker: PF skip interface: \(name).\n".utf8))
+                }
+                throw SystemHelper.Failure.firewallSkippedInterface
+            }
         }
         if requiresStateFree {
             guard try pf(["-s", "states"]).isEmpty else { throw SystemHelper.Failure.firewallStateConflict }
@@ -56,8 +61,11 @@ final class SystemAnchor {
         for line in siblings.split(separator: "\n") {
             let name = line.trimmingCharacters(in: .whitespaces)
             let qualified = name.hasPrefix("com.apple/") ? name : "com.apple/" + name
-            if qualified < anchor, try !pf(["-a", qualified, "-s", "rules"]).isEmpty {
-                throw SystemHelper.Failure.firewallLayoutConflict
+            if qualified < anchor, try !PacketFilterPolicy.filterRules(pf(["-a", qualified, "-s", "rules"])).isEmpty {
+                if qualified.utf8.count <= 120, qualified.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 47, 95].contains($0) }) {
+                    FileHandle.standardError.write(Data("Worker: earlier PF anchor: \(qualified).\n".utf8))
+                }
+                throw SystemHelper.Failure.firewallEarlierAnchor
             }
         }
         return try pf(["-a", anchor, "-s", "rules"])

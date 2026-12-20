@@ -3,6 +3,21 @@ import HideEngine
 import Testing
 @testable import Hide
 
+@Test func stockMacOSNormalizationAnchorDoesNotPrecedeFilterDecision() {
+    let rules = """
+    scrub-anchor "com.apple/*" all fragment reassemble
+    anchor "com.apple/*" all
+    """
+    #expect(PacketFilterPolicy.hasUnconditionalFirstAnchor(rules))
+    #expect(PacketFilterPolicy.hasUnconditionalFirstAnchor("anchor \"com.apple/*\" all\n"))
+    #expect(PacketFilterPolicy.filterRules("scrub on en0 all fragment reassemble\n").isEmpty)
+    #expect(!PacketFilterPolicy.hasUnconditionalFirstAnchor("pass out quick all\n" + rules))
+    #expect(!PacketFilterPolicy.hasUnconditionalFirstAnchor("anchor \"another-vpn\" all\n" + rules))
+    #expect(!PacketFilterPolicy.hasUnconditionalFirstAnchor("scrub-anchor \"com.apple/*\" all fragment reassemble\n"))
+    #expect(!PacketFilterPolicy.hasUnconditionalFirstAnchor("anchor \"com.apple/*\" on en0"))
+    #expect(!PacketFilterPolicy.filterRules("scrub all\npass out quick all\n").isEmpty)
+}
+
 private typealias PF = PacketFilterPolicy
 
 @Test func filterRulesFollowSelectedCarriers() async throws {

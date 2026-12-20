@@ -6,7 +6,7 @@ struct ImportedServers: View {
     var prefilledAddress: String? = nil
     var onPrefillUsed: () -> Void = {}
 
-    private enum Group: Hashable { case all, manual, subscription(UUID) }
+    private enum Group: Hashable { case manual, subscription(UUID) }
     private struct Edit: Identifiable {
         let id = UUID()
         var subscription: VPNSubscription?
@@ -14,7 +14,7 @@ struct ImportedServers: View {
     }
 
     @State private var library: ServerLibrary?
-    @State private var group = Group.all
+    @State private var group = Group.manual
     @State private var editor: Edit?
     @State private var request: SubscriptionImport?
     @State private var refreshServer: UUID?
@@ -112,7 +112,7 @@ struct ImportedServers: View {
             get: { removingSubscription != nil }, set: { if !$0 { removingSubscription = nil } }
         ), presenting: removingSubscription) { subscription in
             Button("Remove subscription", role: .destructive) {
-                if persist({ $0.removeSubscription(subscription.id) }) { group = .all }
+                if persist({ $0.removeSubscription(subscription.id) }) { selectFirstGroup() }
             }
         } message: { subscription in
             Text("Remove “\(subscription.name)” and its server list from this identity?")
@@ -138,7 +138,7 @@ struct ImportedServers: View {
             Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
             ServerChoice(title: "TCP · VPN entry", nodes: library.nodes, selection: choice(.tcp))
             ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp))
-            Text("Auto follows the order in All servers. Manual route choices stay fixed.")
+            Text("Auto follows the saved order shown in the route menus. Manual route choices stay fixed.")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
             .disabled(request != nil)
@@ -162,16 +162,15 @@ struct ImportedServers: View {
     }
 
     @ViewBuilder private func tabItems(_ library: ServerLibrary) -> some View {
-        tab("All servers", icon: "server.rack", count: library.nodes.count, selection: .all)
+        ForEach(library.subscriptionsByName) { subscription in
+            tab(subscription.name, icon: "link", count: subscription.nodeIDs.count,
+                selection: .subscription(subscription.id))
+        }
         tab("Manual", icon: "tray", count: library.manualNodes.count, selection: .manual)
             .contextMenu {
                 Button("Remove all manual servers…", role: .destructive) { removingManualServers = true }
                     .disabled(library.manualNodes.isEmpty || request != nil)
             }
-        ForEach(library.subscriptions) { subscription in
-            tab(subscription.name, icon: "link", count: subscription.nodeIDs.count,
-                selection: .subscription(subscription.id))
-        }
     }
 
     private func tab(_ title: String, icon: String, count: Int, selection: Group) -> some View {
@@ -257,12 +256,7 @@ struct ImportedServers: View {
             }
             ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                 HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ImportedServerLabel(presentation: node.presentation(in: locations))
-                        if group == .all, let subscription = library.subscriptions.first(where: { $0.nodeIDs.contains(node.id) }) {
-                            Label(subscription.name, systemImage: "link").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
+                    ImportedServerLabel(presentation: node.presentation(in: locations))
                     Spacer(minLength: 8)
                     Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
                         .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
@@ -286,7 +280,6 @@ struct ImportedServers: View {
 
     private func visibleNodes(_ library: ServerLibrary) -> [ImportedNode] {
         switch group {
-        case .all: library.nodes
         case .manual: library.manualNodes
         case .subscription(let id): library.nodes(in: id)
         }
@@ -302,11 +295,16 @@ struct ImportedServers: View {
         do {
             library = try ServerLibrary.load(identity.id)
             refreshServer = library?.preferences.tcp
+            selectFirstGroup()
             error = nil
         } catch {
             library = nil
             self.error = "Unable to unlock the saved server library in macOS Keychain."
         }
+    }
+
+    private func selectFirstGroup() {
+        group = library?.subscriptionsByName.first.map { .subscription($0.id) } ?? .manual
     }
 
     private func presentPrefill() {

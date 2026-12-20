@@ -24,6 +24,10 @@ struct ServerLibrary: Codable, Equatable, Sendable {
     private static let lock = NSLock()
     private static let legacySecrets: [IdentitySecret] = [.nodes, .subscription, .subscriptionDeviceBinding, .vpnPreferences]
 
+    var subscriptionsByName: [VPNSubscription] {
+        subscriptions.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     var manualNodes: [ImportedNode] {
         let owned = Set(subscriptions.flatMap(\.nodeIDs))
         return nodes.filter { !owned.contains($0.id) }

@@ -91,6 +91,16 @@ private func libraryNode(_ name: String, _ address: String) -> ImportedNode {
     #expect(library.preferences.tcp == owned.id)
 }
 
+@Test func subscriptionsDisplayAlphabeticallyWithoutChangingSavedFallbackOrder() {
+    let first = libraryNode("Zulu node", "192.0.2.1")
+    let second = libraryNode("Alpha node", "192.0.2.2")
+    let zulu = VPNSubscription(name: "Zulu", address: "https://zulu.example/sub", nodeIDs: [first.id])
+    let alpha = VPNSubscription(name: "Alpha", address: "https://alpha.example/sub", nodeIDs: [second.id])
+    let library = ServerLibrary(nodes: [first, second], subscriptions: [zulu, alpha])
+    #expect(library.subscriptionsByName.map(\.name) == ["Alpha", "Zulu"])
+    #expect(library.nodes.map(\.id) == [first.id, second.id])
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_KEYCHAIN"] == "1"))
 func legacyLibraryMigratesToOnePrivateKeychainItem() throws {
     let identity = UUID()

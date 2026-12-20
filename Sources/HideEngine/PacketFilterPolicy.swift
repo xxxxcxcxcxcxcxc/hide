@@ -1,10 +1,21 @@
 import Darwin
+import Foundation
 
 /// Standalone anchor contents. The caller must independently verify anchor
 /// reachability, state handling, interface ownership and the engine UID.
 package enum PacketFilterPolicy {
     package enum Failure: Error { case invalidInterface, invalidEndpoint, requiresNumericAddress, invalidUser }
     package enum Carrier: String { case tcp, udp }
+
+    /// macOS includes normalization rules in `pfctl -s rules`; they do not decide the filter verdict.
+    package static func filterRules(_ report: String) -> [String] {
+        report.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("scrub ") && !$0.hasPrefix("scrub-anchor ") && !$0.hasPrefix("no scrub ") }
+    }
+
+    package static func hasUnconditionalFirstAnchor(_ report: String) -> Bool {
+        filterRules(report).first == "anchor \"com.apple/*\" all"
+    }
 
     package struct Endpoint: Hashable {
         package let address: String
