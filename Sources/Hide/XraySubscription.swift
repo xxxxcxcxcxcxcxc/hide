@@ -1,7 +1,7 @@
 import Foundation
 
 /// Extract compatible endpoint fields from Xray/Happ JSON. The provider's
-/// routing, listeners, scripts and resolver settings are never installed.
+/// routing selectors are projected separately. Provider listeners, scripts and resolver settings stay inactive.
 enum XraySubscription {
     enum Failure: LocalizedError, Equatable {
         case deviceBindingRequired
@@ -87,7 +87,8 @@ enum XraySubscription {
             if placeholders > 0 { throw Failure.deviceBindingRequired }
             throw MihomoImportError.noSupportedNodes
         }
-        return MihomoImport(nodes: nodes, rejected: rejected, omittedSections: omitted)
+        return MihomoImport(nodes: nodes, rejected: rejected, omittedSections: omitted,
+                            providerRouting: ProviderRoutingPolicy.xray(configs))
     }
 
     private static func credentials(_ settings: Object) -> [(Object, Object)] {

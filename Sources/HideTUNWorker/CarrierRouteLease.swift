@@ -7,7 +7,7 @@ import HideEngine
 final class CarrierRouteLease {
     private static let recoveryPath = SystemHelper.directory + "/CarrierRouteRecovery.json"
     private let pins: [CarrierRoutePin]
-    private let owned: Set<String>
+    private var owned = Set<String>()
     private var closed = false
 
     static var recoveryPending: Bool {
@@ -25,6 +25,23 @@ final class CarrierRouteLease {
             try requireGuard()
             return try Self.lookup($0, interface: request.uplink, index: index)
         }
+    }
+
+    /// Adding the split prefixes can discard cloned host entries created by
+    /// preflight traffic. Decide ownership only after that change, while PF
+    /// still blocks ordinary traffic and the descriptor has not been lent.
+    func install(requireGuard: () throws -> Void) throws {
+        let destinations = Set(pins.map(\.destination))
+        let initial = try Self.snapshot(destinations)
+        for pin in pins where !initial.contains(where: { $0.destination == pin.destination }) {
+            try requireGuard()
+            // An unscoped lookup here could generate a new cloned host
+            // route to the utun. Check the physical route in its scope.
+            guard try Self.lookup(pin.destination, interface: pin.interface, index: pin.index, scoped: true) == pin else {
+                throw SystemHelper.Failure.carrierRouteLookupFailed
+            }
+        }
+        // Take ownership decisions after all route lookups that can clone entries.
         let records = try Self.snapshot(destinations)
         var planned = [CarrierRoutePin]()
         for pin in pins {
@@ -32,7 +49,7 @@ final class CarrierRouteLease {
             if existing.isEmpty { planned.append(pin) }
             else {
                 guard existing.count == 1, existing[0].matches(pin), !existing[0].tagged else {
-                    throw SystemHelper.Failure.carrierRouteFailed
+                    throw SystemHelper.Failure.carrierRouteConflict
                 }
             }
         }
@@ -41,29 +58,41 @@ final class CarrierRouteLease {
         do {
             for pin in planned {
                 try requireGuard()
-                guard try Self.snapshot([pin.destination]).isEmpty else { throw SystemHelper.Failure.carrierRouteFailed }
-                _ = try LabInterface.run("/sbin/route", pin.arguments(add: true))
+                guard try Self.snapshot([pin.destination]).isEmpty else { throw SystemHelper.Failure.carrierRouteConflict }
+                do { try LabInterface.run("/sbin/route", pin.arguments(add: true)) }
+                catch let error as LabInterface.CommandFailure {
+                    FileHandle.standardError.write(Data("Worker: carrier route add failed (\(error.message)).\n".utf8))
+                    throw SystemHelper.Failure.carrierRouteInstallFailed
+                }
             }
             try requireGuard()
             try verify(effective: true)
         } catch {
             try Self.restorePersistentIfNeeded()
-            throw SystemHelper.Failure.carrierRouteFailed
+            throw error
         }
     }
 
-    private static func lookup(_ destination: String, interface: String, index: UInt32) throws -> CarrierRoutePin {
-        guard if_nametoindex(interface) == index else { throw SystemHelper.Failure.carrierRouteFailed }
+    private static func lookup(_ destination: String, interface: String, index: UInt32,
+                               scoped: Bool = false) throws -> CarrierRoutePin {
+        guard if_nametoindex(interface) == index else { throw SystemHelper.Failure.carrierRouteLookupFailed }
         let family = destination.contains(":") ? "-inet6" : "-inet"
-        guard let report = try? LabInterface.run("/sbin/route", ["-n", "get", family, destination]) else {
-            throw SystemHelper.Failure.carrierRouteFailed
+        var arguments = ["-n", "get", family]
+        if scoped { arguments += ["-ifscope", interface] }
+        arguments.append(destination)
+        do {
+            let report = try LabInterface.run("/sbin/route", arguments)
+            return try CarrierRoutePin.parseLookup(report, destination: destination, interface: interface, index: index)
+        } catch {
+            let detail = (error as? LabInterface.CommandFailure)?.message ?? "gateway or interface mismatch"
+            FileHandle.standardError.write(Data("Worker: carrier \(scoped ? "scoped" : "effective") lookup failed (\(detail)).\n".utf8))
+            throw SystemHelper.Failure.carrierRouteLookupFailed
         }
-        return try CarrierRoutePin.parseLookup(report, destination: destination, interface: interface, index: index)
     }
 
     private static func snapshot(_ destinations: Set<String>) throws -> [CarrierRoutePin.Record] {
         guard let result = try? CarrierRoutePin.exactHosts(SystemRoutes.readTable(), destinations: destinations) else {
-            throw SystemHelper.Failure.carrierRouteFailed
+            throw SystemHelper.Failure.carrierRouteReadbackFailed
         }
         return result
     }
@@ -74,10 +103,10 @@ final class CarrierRouteLease {
             let entries = records.filter { $0.destination == pin.destination }
             guard if_nametoindex(pin.interface) == pin.index, entries.count == 1,
                   owned.contains(pin.destination) ? entries[0].owned(pin) : entries[0].matches(pin) && !entries[0].tagged else {
-                throw SystemHelper.Failure.carrierRouteFailed
+                throw SystemHelper.Failure.carrierRouteReadbackFailed
             }
             if effective, try Self.lookup(pin.destination, interface: pin.interface, index: pin.index) != pin {
-                throw SystemHelper.Failure.carrierRouteFailed
+                throw SystemHelper.Failure.carrierRouteReadbackFailed
             }
         }
     }

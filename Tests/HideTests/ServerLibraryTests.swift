@@ -139,7 +139,8 @@ import SwiftUI
     let first = libraryNode("🇩🇪 Germany · Frankfurt", "192.0.2.1")
     let second = libraryNode("🇫🇮 Finland · Helsinki", "192.0.2.2")
     let other = libraryNode("🇳🇱 Netherlands", "192.0.2.3")
-    let a = VPNSubscription(name: "Example subscription", address: "https://one.example/sub", nodeIDs: [first.id, second.id], lastUpdated: .now)
+    let a = VPNSubscription(name: "Example subscription", address: "https://one.example/sub", nodeIDs: [first.id, second.id], lastUpdated: .now,
+                            usage: SubscriptionUsage(header: "upload=5000000000;download=42000000000;total=100000000000;expire=2000000000"))
     let b = VPNSubscription(name: "Backup subscription", address: "https://two.example/sub", nodeIDs: [other.id])
     let library = ServerLibrary(nodes: [first, second, other], subscriptions: [a, b])
     func save<V: View>(_ view: V, name: String) throws {
@@ -176,3 +177,32 @@ import SwiftUI
     try save(notice, name: "123-keychain-explanation")
 }
 #endif
+@Test func subscriptionUsageParsesProviderCountersAndExpiry() throws {
+    let usage = try #require(SubscriptionUsage(header: "Upload=10; download = 20; total=100; expire=2000000000"))
+    #expect(usage.remaining == 70)
+    #expect(usage.expiresAt == Date(timeIntervalSince1970: 2_000_000_000))
+    let over = try #require(SubscriptionUsage(header: "upload=9223372036854775807;download=9223372036854775807;total=100"))
+    #expect(over.remaining == 0)
+    let unlimited = try #require(SubscriptionUsage(header: "total=0;expire=0"))
+    #expect(unlimited.remaining == nil)
+    #expect(unlimited.expiresAt == nil)
+    let partial = try #require(SubscriptionUsage(header: "upload=10;upload=20;download=10;total=100;expire=-1"))
+    #expect(partial.remaining == nil)
+    #expect(partial.expiresAt == nil)
+    #expect(SubscriptionUsage(header: "upload=-1;download=oops;total=9223372036854775808;expire=253402300800") == nil)
+    #expect(SubscriptionUsage(header: nil) == nil)
+}
+
+@Test func subscriptionUsagePersistsWithSuccessfulRefresh() throws {
+    let subscription = VPNSubscription(name: "Example", address: "https://provider.example/token")
+    var library = ServerLibrary(subscriptions: [subscription])
+    let usage = try #require(SubscriptionUsage(header: "upload=10;download=20;total=100;expire=2000000000"))
+    try library.refresh(subscription, incoming: [], usage: usage)
+    let restored = try JSONDecoder().decode(ServerLibrary.self, from: JSONEncoder().encode(library))
+    #expect(restored.subscriptions.first?.usage == usage)
+    let refreshed = try #require(restored.subscriptions.first)
+    try library.refresh(refreshed, incoming: [])
+    #expect(library.subscriptions.first?.usage == nil)
+    let previous = try JSONDecoder().decode(VPNSubscription.self, from: JSONEncoder().encode(subscription))
+    #expect(previous.usage == nil)
+}

@@ -46,7 +46,9 @@ struct StagedSystemSelection: Sendable {
             guard let selected else { throw Failure.unavailable }
             append(selected)
         }
-        if policy.tcp == .vpn, let split = try geoRoutes?.node(in: candidates, udp: policy.udp) { append(split) }
+        if policy.tcp == .vpn {
+            for split in try geoRoutes?.selectedNodes(in: candidates, udp: policy.udp) ?? [] { append(split) }
+        }
         let bridge: TorBridge?
         var alternateBridges = [TorBridge]()
         if policy.tcp == .tor {
@@ -63,7 +65,7 @@ struct StagedSystemSelection: Sendable {
         } else { bridge = nil }
         if policy.tcp == .vpn, nodes.count == 1, candidates.preferences.tcp == nil,
            !policy.udp || candidates.preferences.udp == nil,
-           geoRoutes?.serverID == nil,
+           geoRoutes?.serverIDs.isEmpty != false,
            let standby = candidates.attempts(for: .tcp, selected: nil).first(where: {
                $0.id != tcp?.id && (!policy.udp || $0.supportsUDP) && TransportRoute.isNumeric($0.server)
            }) {

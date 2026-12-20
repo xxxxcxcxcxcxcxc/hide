@@ -97,10 +97,13 @@ struct ImportedServers: View {
                 guard request?.id == current.id else { return }
                 saving = true
                 defer { saving = false }
-                self.library = try await IdentityVault.perform { [id = identity.id, subscription = current.subscription, nodes = imported.nodes] in
-                    try ServerLibrary.update(id) { try $0.refresh(subscription, incoming: nodes) }
+                self.library = try await IdentityVault.perform { [id = identity.id, subscription = current.subscription] in
+                    try ServerLibrary.update(id) {
+                        try $0.refresh(subscription, incoming: imported.configuration.nodes, usage: imported.usage,
+                                       providerRouting: imported.configuration.providerRouting)
+                    }
                 }
-                status = "\(imported.nodes.count) supported servers saved · \(imported.rejected) skipped."
+                status = "\(imported.configuration.nodes.count) supported servers saved · \(imported.configuration.rejected) skipped."
                 error = nil
             } catch {
                 if !Task.isCancelled && request?.id == current.id { self.error = SubscriptionImport.message(for: error) }
@@ -220,6 +223,12 @@ struct ImportedServers: View {
                 Button("Edit…") { editor = Edit(subscription: subscription) }
                 Button(role: .destructive) { removingSubscription = subscription } label: { Image(systemName: "trash") }
                     .help("Remove subscription and its servers").accessibilityLabel("Remove subscription")
+            }
+            SubscriptionAllowance(usage: subscription.usage)
+            if let routing = subscription.providerRouting {
+                Text("Provider routing · \(routing.ruleCount) entries · \(routing.omittedRules) omitted. Review Routing.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Toggle("Happ-compatible device binding", isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
                 Task { await persist { library in
@@ -363,6 +372,8 @@ struct ImportedServers: View {
                 if library.subscriptions[index].address != address {
                     library.subscriptions[index].legacyCandidates = []
                     library.subscriptions[index].lastUpdated = nil
+                    library.subscriptions[index].usage = nil
+                    library.subscriptions[index].providerRouting = nil
                 }
                 library.subscriptions[index].address = address
                 library.subscriptions[index].deviceBinding = binding
@@ -382,6 +393,62 @@ struct ImportedServers: View {
         request = SubscriptionImport(subscription: subscription, path: path)
         status = nil
         error = nil
+    }
+}
+
+private struct SubscriptionAllowance: View {
+    let usage: SubscriptionUsage?
+
+    private var allowance: String {
+        if let remaining = usage?.remaining, let total = usage?.total {
+            return "\(ByteCountFormatter.string(fromByteCount: remaining, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)) left"
+        }
+        if usage?.total == 0 { return "No limit reported" }
+        return "Not reported"
+    }
+
+    private var expiration: String {
+        if let date = usage?.expiresAt {
+            return (date <= .now ? "Expired · " : "") + date.formatted(date: .abbreviated, time: .shortened)
+        }
+        return usage?.expire == 0 ? "No expiry reported" : "Not reported"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            metric("Traffic remaining", icon: "chart.bar", value: allowance)
+            if let remaining = usage?.remaining, let total = usage?.total {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.primary.opacity(0.1))
+                        Capsule().fill(.tint)
+                            .frame(width: geometry.size.width * Double(remaining) / Double(total))
+                    }
+                }
+                    .frame(height: 5)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Remaining subscription traffic")
+                    .accessibilityValue(allowance)
+            }
+            metric("Expiration", icon: "calendar", value: expiration)
+        }
+        .padding(10).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func metric(_ title: String, icon: String, value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Label(title, systemImage: icon).foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 8)
+                Text(value).fontWeight(.medium).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Label(title, systemImage: icon).foregroundStyle(.secondary)
+                Text(value).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

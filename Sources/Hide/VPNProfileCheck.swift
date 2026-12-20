@@ -31,7 +31,7 @@ struct VPNProfileCheck {
             do { _ = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound) }
             catch { throw Failure.invalidDNS }
         }
-        let split = try geoRoutes?.node(in: candidates, udp: policy.udp)
+        let splits = try geoRoutes?.selectedNodes(in: candidates, udp: policy.udp) ?? []
         var pinned: [String: String] = [:]
         var observed: [String: TransportRoute] = [:]
         func check(_ transport: Transport, _ original: ImportedNode) async throws -> Bool? {
@@ -83,7 +83,7 @@ struct VPNProfileCheck {
         let defaultUDP = verified.udp.first
         // Keep the primary selection fixed even when the split server
         // precedes it in the imported list.
-        if let split {
+        for split in splits {
             if !verified.tcp.contains(split.id) {
                 guard try await check(.tcp, split) == true else { throw GeoRoutes.Failure.checkFailed }
                 verified.tcp.insert(split.id)
@@ -94,7 +94,7 @@ struct VPNProfileCheck {
             }
         }
         var fallback: MihomoVPNConfiguration.Fallback?
-        if let failoverEndpoint, geoRoutes?.serverID == nil, candidates.preferences.tcp == nil,
+        if let failoverEndpoint, geoRoutes?.serverIDs.isEmpty != false, candidates.preferences.tcp == nil,
            (!policy.udp || (candidates.preferences.udp == nil && defaultUDP == tcp.node.id)) {
             try VPNReachability.validate(failoverEndpoint)
             let remaining = VPNCandidates(nodes: candidates.nodes.filter { !testedTCP.contains($0.id) && (!policy.udp || !testedUDP.contains($0.id)) })
@@ -121,7 +121,7 @@ struct VPNProfileCheck {
             return try node.pinningServer(to: ip)
         }
         var choices = candidates.preferences
-        if split != nil || fallback != nil {
+        if !splits.isEmpty || fallback != nil {
             choices.tcp = tcp.node.id
             choices.udp = defaultUDP
         }
@@ -158,7 +158,8 @@ struct VPNProfileCheck {
         let started: Bool
         if case .numeric = filter { started = tunnel.stack == .gvisor } else { started = false }
         let split = try vpn.geoRoutes.map { routes in
-            try routes.node(in: vpn.candidates, udp: vpn.policy.udp)?.displayName ?? "Block"
+            let nodes = try routes.selectedNodes(in: vpn.candidates, udp: vpn.policy.udp)
+            return nodes.isEmpty ? "Block" : nodes.map(\.displayName).joined(separator: " · ")
         }
         let standby = vpn.fallback.flatMap { fallback in vpn.candidates.nodes.first { $0.id == fallback.serverID }?.displayName }
         return Report(tcp: tcp, udp: udp, splitRoute: split, standby: standby, includesDNS: dns != nil,

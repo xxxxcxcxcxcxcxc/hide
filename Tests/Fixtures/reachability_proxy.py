@@ -1,5 +1,6 @@
 import base64
 import http.server
+import json
 import select
 import socket
 import socketserver
@@ -42,10 +43,16 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
                 return
             self.send_response(302)
             self.send_header("Location", "/OpaqueSubscription")
+            self.send_header("Subscription-Userinfo", "upload=0; download=0; total=1; expire=0")
+            old_policy = base64.b64encode(json.dumps({"BlockSites": ["full:old.example"]}).encode()).decode()
+            self.send_header("Routing", "happ://routing/add/" + old_policy)
             self.end_headers()
             return
         if self.path == "/OpaqueSubscription":
             self.send_response(200)
+            self.send_header("sUbScRiPtIoN-uSeRiNfO", "upload=10; download=20; total=100; expire=2000000000")
+            rule_policy = base64.b64encode(json.dumps({"Name": "Fixture", "GlobalProxy": "true", "BlockSites": ["full:blocked.example"], "ProxySites": ["domain:work.example"], "RouteOrder": "BLOCK_DIRECT_PROXY"}).encode()).decode()
+            self.send_header("rOuTiNg", "happ://routing/onadd/" + rule_policy)
             self.end_headers()
             self.wfile.write(b"hy2://sample@node.example:443?sni=node.example#Example")
             return

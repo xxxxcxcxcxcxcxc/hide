@@ -62,11 +62,12 @@ enum LabInterface {
     }
 
     // Only the authorized guard can supply this session.
-    static func lendSystem(mtu: Int, session: SystemGuard) throws -> UInt32 {
+    static func lendSystem(mtu: Int, session: SystemGuard, configureCarrierRoutes: () throws -> Void) throws -> UInt32 {
         guard [1280, 1380, 1400, 1500].contains(mtu) else { throw WorkerFailure.invalidRequest }
         do {
             try session.requireStarting()
-            return try lendConfigured(mtu: mtu, targets: [], requireGuard: session.requireStarting)
+            return try lendConfigured(mtu: mtu, targets: [], requireGuard: session.requireStarting,
+                                      configureCarrierRoutes: configureCarrierRoutes)
         } catch {
             try session.block()
             throw error
@@ -75,7 +76,7 @@ enum LabInterface {
 
     @discardableResult
     private static func lendConfigured(mtu: Int, targets: [String],
-                                       requireGuard: (() throws -> Void)?) throws -> UInt32 {
+                                       requireGuard: (() throws -> Void)?, configureCarrierRoutes: () throws -> Void = {}) throws -> UInt32 {
         var leasedIndex: UInt32 = 0
         var phase = "utun descriptor creation"
         var systemFailure = SystemHelper.Failure.descriptorTransferFailed
@@ -107,6 +108,9 @@ enum LabInterface {
                         phase = arguments.contains("-inet6") ? "IPv6 split route" : "IPv4 split route"
                         try run("/sbin/route", arguments)
                     }
+                    phase = "carrier host routes"
+                    systemFailure = .carrierRouteInstallFailed
+                    try configureCarrierRoutes()
                 } else {
                     // Add only. A privileged route lookup can create a cloned host route;
                     // the kernel rejects conflicting additions without changing an existing route.
@@ -135,7 +139,7 @@ enum LabInterface {
         return leasedIndex
     }
 
-    private struct CommandFailure: Error {
+    struct CommandFailure: Error {
         let message: String
     }
 

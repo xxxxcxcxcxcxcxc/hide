@@ -153,13 +153,13 @@ final class SystemConnection {
         }
     }
 
-    private func saveSessionObservation() {
-        guard active else { return }
+    private func saveSessionObservation(failure: String? = nil) {
+        guard active || failure != nil else { return }
         let observation = systemObservation
         let evidence = SessionObservationFile(time: .now, routeIPv4: observation?.ipv4,
             routeIPv6: observation?.ipv6, resolver: observation?.resolver,
             tunnelReceived: observation?.counters?.received, tunnelSent: observation?.counters?.sent,
-            coreDownload: traffic?.download, coreUpload: traffic?.upload, internet: internetCheck)
+            coreDownload: traffic?.download, coreUpload: traffic?.upload, internet: internetCheck, failure: failure)
         evidence.save()
     }
 
@@ -444,6 +444,7 @@ final class SystemConnection {
                 default:
                     detail = "System session interrupted. Check administrator authorization and run system recovery before retrying."
                 }
+                saveSessionObservation(failure: detail)
             }
         }
     }

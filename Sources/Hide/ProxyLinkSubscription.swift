@@ -23,9 +23,16 @@ enum ProxyLinkSubscription {
         let lines = text.split(whereSeparator: \.isNewline).map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
         }.filter { !$0.isEmpty }
-        guard !lines.isEmpty, lines.count <= 128 else { throw MihomoImportError.missingProxies }
+        let routingLinks = lines.filter { $0.hasPrefix("happ://routing/") }
+        let proxyLines = lines.filter { !$0.hasPrefix("happ://routing/") }
+        guard !proxyLines.isEmpty, proxyLines.count <= 128, routingLinks.count <= 4 else { throw MihomoImportError.missingProxies }
+        let routingPolicies = routingLinks.compactMap(ProviderRoutingPolicy.happ)
+        // Independent profiles cannot be merged without changing their rule priorities.
+        let routing = routingPolicies.first.flatMap { first in
+            routingPolicies.allSatisfy { $0 == first } ? first : nil
+        }
         var entries: [[String: Any]] = []
-        for line in lines {
+        for line in proxyLines {
             guard let uri = URLComponents(string: line), let scheme = uri.scheme?.lowercased(),
                   let host = uri.host, !host.isEmpty, uri.path.isEmpty || uri.path == "/" else { continue }
             let entry: [String: Any]?
@@ -39,7 +46,8 @@ enum ProxyLinkSubscription {
         guard !entries.isEmpty else { throw MihomoImportError.noSupportedNodes }
         let encoded = try JSONSerialization.data(withJSONObject: ["proxies": entries])
         let imported = try MihomoImport.decode(encoded)
-        return MihomoImport(nodes: imported.nodes, rejected: lines.count - imported.nodes.count, omittedSections: 0)
+        return MihomoImport(nodes: imported.nodes, rejected: proxyLines.count - imported.nodes.count,
+                            omittedSections: routingLinks.count - (routing == nil ? 0 : routingLinks.count), providerRouting: routing)
     }
 
     private static func parameters(_ uri: URLComponents, allowed: Set<String>) -> [String: String]? {

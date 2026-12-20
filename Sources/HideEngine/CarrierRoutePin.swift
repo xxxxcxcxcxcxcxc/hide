@@ -46,7 +46,9 @@ package struct CarrierRoutePin: Codable, Equatable, Sendable {
         return inet_pton(AF_INET6, address, &bytes) == 1 && bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80
     }
 
-    /// Parse the effective (unscoped) route obtained before the split routes are installed.
+    /// A physical-interface lookup can report IFSCOPE even when it resolves
+    /// the same gateway as the unscoped route. Ownership is checked separately
+    /// using the unscoped host entries in the kernel table.
     package static func parseLookup(_ report: String, destination: String, interface: String, index: UInt32) throws -> Self {
         let fields = Dictionary(report.split(separator: "\n").compactMap { line -> (String, String)? in
             let pair = line.split(separator: ":", maxSplits: 1)
@@ -57,7 +59,7 @@ package struct CarrierRoutePin: Codable, Equatable, Sendable {
             throw SystemHelper.Failure.carrierRouteFailed
         }
         let flags = Set(text.dropFirst().dropLast().split(separator: ","))
-        guard flags.contains("UP"), flags.isDisjoint(with: ["REJECT", "BLACKHOLE", "IFSCOPE"]) else {
+        guard flags.contains("UP"), flags.isDisjoint(with: ["REJECT", "BLACKHOLE"]) else {
             throw SystemHelper.Failure.carrierRouteFailed
         }
         var gateway: String?

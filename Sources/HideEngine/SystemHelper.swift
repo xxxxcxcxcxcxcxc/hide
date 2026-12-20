@@ -13,6 +13,7 @@ package enum SystemHelper {
         case splitRoutesFailed, descriptorTransferFailed, controlChannelUnavailable
         case firewallAnchorOrderConflict, firewallSkippedInterface, firewallEarlierAnchor
         case carrierRouteFailed
+        case carrierRouteLookupFailed, carrierRouteConflict, carrierRouteInstallFailed, carrierRouteReadbackFailed
 
         package var message: String {
             switch self {
@@ -35,6 +36,10 @@ package enum SystemHelper {
             case .firewallSkippedInterface: "PF skips filtering on a non-loopback network interface. System-wide blocking cannot be verified."
             case .firewallEarlierAnchor: "Another populated PF filter anchor runs before Hide!’s firewall anchor."
             case .carrierRouteFailed: "The system helper could not verify the physical route to the selected server. Check your network connection and retry."
+            case .carrierRouteLookupFailed: "Hide! could not locate a physical gateway for the selected VPN server. Check the current network and reconnect."
+            case .carrierRouteConflict: "An existing host route conflicts with the selected VPN server. Hide! has preserved that route."
+            case .carrierRouteInstallFailed: "macOS rejected the protected carrier host route. Unlock Internet and try another server."
+            case .carrierRouteReadbackFailed: "The carrier route changed or did not match the physical gateway after installation. Unlock Internet and retry."
             }
         }
     }

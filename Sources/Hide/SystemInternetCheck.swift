@@ -198,6 +198,7 @@ struct SessionObservationFile: Codable {
     let coreDownload: UInt64?
     let coreUpload: UInt64?
     let internet: SystemInternetCheck?
+    let failure: String?
 
     func save() {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }

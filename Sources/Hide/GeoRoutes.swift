@@ -1,14 +1,27 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Yams
 
-/// Strict text lists only. A file cannot supply a provider URL, a rule action
-/// or a proxy name. The identity supplies the action separately.
+/// Local literal lists and explicitly assigned subscription rules. The identity
+/// supplies every engine outbound; provider labels never become engine actions.
 struct GeoRoutes: Sendable {
     static let limit = 12 * 1024 * 1024
     let networks: [String]
     let domains: [String]
     let serverID: UUID?
+    let provider: ProviderSelection?
+
+    struct ProviderSelection: Codable, Sendable {
+        let name: String
+        let policy: ProviderRoutingPolicy
+        let assignments: [String: UUID]
+    }
+
+    var serverIDs: Set<UUID> {
+        if let provider { return Set(provider.assignments.values) }
+        return Set([serverID].compactMap { $0 })
+    }
 
     enum Failure: LocalizedError, Equatable {
         case invalidLine(Int), empty, tooLarge, unavailable, missingServer, checkFailed, tooManyCarriers
@@ -20,9 +33,41 @@ struct GeoRoutes: Sendable {
             case .unavailable: "Cannot read the saved routing list. Replace or clear it in Routing."
             case .missingServer: "Choose an available split VPN server in Routing."
             case .checkFailed: "The split VPN server failed a required transport check."
-            case .tooManyCarriers: "The system guard supports two carrier endpoints. Use the same default server for TCP and UDP."
+            case .tooManyCarriers: "The system guard supports two carrier endpoints. Use fewer split servers or the same default server for TCP and UDP."
             }
         }
+    }
+
+    /// Accept a local Mihomo payload file. Only literal destination selectors
+    /// survive; provider URLs, actions, aliases and other YAML are rejected.
+    static func localList(_ data: Data, yaml: Bool) throws -> Data {
+        guard yaml else { return data }
+        guard data.count <= limit, let text = String(data: data, encoding: .utf8) else { throw Failure.tooLarge }
+        try MihomoImport.preflight(data)
+        guard let root = try Yams.compose(yaml: text), case .mapping(let fields) = root,
+              fields.count == 1, fields[0].key.string == "payload", case .sequence(let payload) = fields[0].value else {
+            throw Failure.invalidLine(1)
+        }
+        let entries = try payload.enumerated().map { index, item -> String in
+            guard let value = item.string, !value.contains(where: \.isNewline), !value.hasPrefix("#") else {
+                throw Failure.invalidLine(index + 1)
+            }
+            let parts = value.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 1 { return value }
+            guard parts.count == 2 || (parts.count == 3 && parts[2] == "no-resolve" && ["IP-CIDR", "IP-CIDR6"].contains(parts[0])) else {
+                throw Failure.invalidLine(index + 1)
+            }
+            switch parts[0] {
+            case "DOMAIN" where !parts[1].contains("/") && !parts[1].hasPrefix("+."): return String(parts[1])
+            case "DOMAIN-SUFFIX" where !parts[1].contains("/"): return "+." + parts[1]
+            case "IP-CIDR" where parts[1].contains("/") && !parts[1].contains(":"): return String(parts[1])
+            case "IP-CIDR6" where parts[1].contains("/") && parts[1].contains(":"): return String(parts[1])
+            default: throw Failure.invalidLine(index + 1)
+            }
+        }
+        let normalized = Data(entries.joined(separator: "\n").utf8)
+        _ = try GeoRoutes(data: normalized, serverID: nil)
+        return normalized
     }
 
     init(data: Data, serverID: UUID?) throws {
@@ -65,6 +110,20 @@ struct GeoRoutes: Sendable {
         networks = ip
         domains = names
         self.serverID = serverID
+        provider = nil
+    }
+
+    init(provider selection: ProviderSelection) throws {
+        try selection.policy.validate()
+        guard !selection.policy.rules.isEmpty else { throw Failure.empty }
+        guard Set(selection.assignments.keys).isSubset(of: Set(selection.policy.targets)),
+              ImportedNode.normalizedName(selection.name) == selection.name else { throw Failure.unavailable }
+        let entries = selection.policy.rules.flatMap(\.entries)
+        let parsed = try GeoRoutes(data: Data(entries.joined(separator: "\n").utf8), serverID: nil)
+        networks = parsed.networks
+        domains = parsed.domains
+        serverID = nil
+        provider = selection
     }
 
     func node(in candidates: VPNCandidates, udp: Bool) throws -> ImportedNode? {
@@ -74,15 +133,34 @@ struct GeoRoutes: Sendable {
         return node
     }
 
-    func apply(to config: inout [String: Any], outbound: String, udp: Bool) {
+    func selectedNodes(in candidates: VPNCandidates, udp: Bool) throws -> [ImportedNode] {
+        try serverIDs.sorted { $0.uuidString < $1.uuidString }.map { id in
+            guard let node = candidates.nodes.first(where: { $0.id == id }),
+                  !udp || node.supportsUDP else { throw Failure.missingServer }
+            return node
+        }
+    }
+
+    func apply(to config: inout [String: Any], udp: Bool) {
         var providers = [String: Any]()
         var rules = [String]()
-        for (tag, behavior, entries) in [("HideSites", "domain", domains), ("HideIPs", "ipcidr", networks)] where !entries.isEmpty {
-            providers[tag] = ["type": "inline", "behavior": behavior, "payload": entries] as [String: Any]
-            let match = "RULE-SET," + tag + (behavior == "ipcidr" ? ",no-resolve" : "")
-            for transport in (udp ? ["tcp", "udp"] : ["tcp"]) {
-                rules.append("AND,((NETWORK,\(transport)),(\(match))),\(outbound)")
+        func append(prefix: String, domains: [String], networks: [String], server: UUID?) {
+            let outbound = server.map { "Hide-node-" + $0.uuidString } ?? Route.block.rawValue
+            for (tag, behavior, entries) in [(prefix + "Sites", "domain", domains), (prefix + "IPs", "ipcidr", networks)] where !entries.isEmpty {
+                providers[tag] = ["type": "inline", "behavior": behavior, "payload": entries] as [String: Any]
+                let match = "RULE-SET," + tag + (behavior == "ipcidr" ? ",no-resolve" : "")
+                for transport in (udp ? ["tcp", "udp"] : ["tcp"]) {
+                    rules.append("AND,((NETWORK,\(transport)),(\(match))),\(outbound)")
+                }
             }
+        }
+        if let provider {
+            for (index, group) in provider.policy.rules.enumerated() {
+                append(prefix: "HideProvider\(index)", domains: group.entries.filter { !$0.contains("/") },
+                       networks: group.entries.filter { $0.contains("/") }, server: provider.assignments[group.target])
+            }
+        } else {
+            append(prefix: "Hide", domains: domains, networks: networks, server: serverID)
         }
         config["rule-providers"] = providers
         config["rules"] = rules + (config["rules"] as? [String] ?? ["MATCH,REJECT"])
@@ -96,6 +174,7 @@ enum GeoRouteStore {
         let file: UUID
         let digest: Data
         let server: UUID?
+        var provider: Bool? = nil
     }
 
     private static func path(_ file: UUID) throws -> URL {
@@ -112,6 +191,9 @@ enum GeoRouteStore {
         guard let data = try? read(path(ref.file)), Data(SHA256.hash(data: data)) == ref.digest else {
             throw GeoRoutes.Failure.unavailable
         }
+        if ref.provider == true {
+            return try GeoRoutes(provider: JSONDecoder().decode(GeoRoutes.ProviderSelection.self, from: data))
+        }
         return try GeoRoutes(data: data, serverID: ref.server)
     }
 
@@ -125,10 +207,20 @@ enum GeoRouteStore {
     }
 
     static func save(_ data: Data?, server: UUID?, identity: UUID) throws {
+        if let data { _ = try GeoRoutes(data: data, serverID: server) }
+        try publish(data, server: server, provider: nil, identity: identity)
+    }
+
+    static func saveProvider(_ selection: GeoRoutes.ProviderSelection, identity: UUID) throws {
+        _ = try GeoRoutes(provider: selection)
+        try publish(JSONEncoder().encode(selection), server: nil, provider: true, identity: identity)
+    }
+
+    private static func publish(_ data: Data?, server: UUID?, provider: Bool?, identity: UUID) throws {
         let previous = try IdentityVault.load(Reference.self, secret: .geoRoutes, identity: identity)
         if let data {
-            _ = try GeoRoutes(data: data, serverID: server)
-            let ref = Reference(file: UUID(), digest: Data(SHA256.hash(data: data)), server: server)
+            guard data.count <= GeoRoutes.limit else { throw GeoRoutes.Failure.tooLarge }
+            let ref = Reference(file: UUID(), digest: Data(SHA256.hash(data: data)), server: server, provider: provider)
             let url = try path(ref.file)
             try data.write(to: url, options: .withoutOverwriting)
             do {

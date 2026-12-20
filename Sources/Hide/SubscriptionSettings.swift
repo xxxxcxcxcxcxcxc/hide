@@ -34,11 +34,11 @@ struct SubscriptionEditor: View {
             Toggle("Happ-compatible device binding", isOn: $deviceBinding)
             Text("Happ compatibility sends a persistent Hide! device ID and macOS information to the provider. It may count as a registered device.")
                 .font(.callout).foregroundStyle(.secondary)
-            Label("The link and server credentials are protected by macOS Keychain.", systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary)
-            if downloads {
-                Label("The subscription will be downloaded over your current network and its supported servers saved automatically. The provider receives your current IP address.", systemImage: "network")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                notice("The link and server credentials are protected by macOS Keychain.", icon: "lock.shield")
+                if downloads {
+                    notice("The subscription will be downloaded over your current network and its supported servers saved automatically. The provider receives your current IP address.", icon: "network")
+                }
             }
             if let error { Text(error).foregroundStyle(.red).font(.callout) }
             if saving { ProgressView("Saving to Keychain…") }
@@ -67,6 +67,15 @@ struct SubscriptionEditor: View {
         .disabled(saving)
         .interactiveDismissDisabled(saving)
     }
+
+    private func notice(_ message: String, icon: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).frame(width: 20).accessibilityHidden(true)
+            Text(message).frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout).foregroundStyle(.secondary)
+    }
 }
 
 struct SubscriptionImport: Identifiable {
@@ -79,7 +88,7 @@ struct SubscriptionImport: Identifiable {
     let subscription: VPNSubscription
     let path: Path
 
-    func download(identity: UUID, nodes: [ImportedNode]) async throws -> MihomoImport {
+    func download(identity: UUID, nodes: [ImportedNode]) async throws -> SubscriptionDownload.Result {
         let device = try await subscription.deviceBinding ? SubscriptionDevice.current() : nil
         switch path {
         case .currentNetwork:

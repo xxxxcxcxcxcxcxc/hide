@@ -149,6 +149,7 @@ struct MihomoImport {
     let nodes: [ImportedNode]
     let rejected: Int
     let omittedSections: Int
+    var providerRouting: ProviderRoutingPolicy? = nil
 
     static func decode(_ source: Data) throws -> Self {
         guard source.count <= maxBytes else { throw MihomoImportError.tooLarge }
@@ -167,11 +168,12 @@ struct MihomoImport {
 
         let nodes = proxies.compactMap { try? makeEndpoint($0) }
         guard !nodes.isEmpty else { throw MihomoImportError.noSupportedNodes }
-        return Self(nodes: nodes, rejected: proxies.count - nodes.count, omittedSections: document.count - 1)
+        return Self(nodes: nodes, rejected: proxies.count - nodes.count, omittedSections: document.count - 1,
+                    providerRouting: ProviderRoutingPolicy.mihomo(document))
     }
 
     // Yams builds its tree recursively. Bound depth and forbid aliases at the event layer first.
-    private static func preflight(_ source: Data) throws {
+    static func preflight(_ source: Data) throws {
         try source.withUnsafeBytes { bytes in
             var parser = yaml_parser_t()
             guard let start = bytes.bindMemory(to: UInt8.self).baseAddress,

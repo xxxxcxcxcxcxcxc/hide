@@ -47,6 +47,8 @@ private func carrierRecord(_ destination: String, gateway: String, index: UInt16
     """
     let pin = try CarrierRoutePin.parseLookup(report, destination: "192.0.2.14", interface: "en0", index: 5)
     #expect(pin.gateway == "192.0.2.1")
+    let scoped = report.replacingOccurrences(of: "PRCLONING>", with: "PRCLONING,IFSCOPE,GLOBAL>")
+    #expect(try CarrierRoutePin.parseLookup(scoped, destination: "192.0.2.14", interface: "en0", index: 5) == pin)
     #expect(pin.arguments(add: true) == ["-n", "add", "-inet", "-host", "192.0.2.14", "192.0.2.1", "-ifp", "en0", "-static", "-proto1", "-proto2"])
     #expect(throws: SystemHelper.Failure.carrierRouteFailed) {
         try CarrierRoutePin.parseLookup(report.replacingOccurrences(of: "en0", with: "utun4"), destination: "192.0.2.14", interface: "en0", index: 5)
@@ -97,4 +99,28 @@ private func carrierRecord(_ destination: String, gateway: String, index: UInt16
     #expect(throws: SystemHelper.Failure.recoveryRequired) { try pin.requiresRemoval(hosts(foreignTagged)) }
     #expect(throws: SystemHelper.Failure.recoveryRequired) { try pin.requiresRemoval(hosts(own + unrelated)) }
     #expect(throws: TransportRoute.Failure.unavailable) { try hosts(own.dropLast()) }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_SYSTEM_ROUTE"] != nil))
+func carrierRouteParserAcceptsTheLiveKernelTable() throws {
+    let data = try SystemRoutes.readTable()
+    _ = try CarrierRoutePin.exactHosts(data, destinations: ["192.0.2.14", "2001:db8::14"])
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_SYSTEM_ROUTE"] != nil))
+func carrierRouteParserAcceptsThePhysicalScopedLookup() throws {
+    let index = if_nametoindex("en0")
+    guard index > 0 else { return }
+    let command = Process()
+    let output = Pipe()
+    command.executableURL = URL(fileURLWithPath: "/sbin/route")
+    command.arguments = ["-n", "get", "-inet", "-ifscope", "en0", "192.0.2.14"]
+    command.standardOutput = output
+    command.standardError = FileHandle.nullDevice
+    try command.run()
+    command.waitUntilExit()
+    guard command.terminationStatus == 0 else { return }
+    let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let pin = try CarrierRoutePin.parseLookup(report, destination: "192.0.2.14", interface: "en0", index: index)
+    #expect(pin.index == index)
 }

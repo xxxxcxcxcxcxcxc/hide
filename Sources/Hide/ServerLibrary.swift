@@ -7,6 +7,8 @@ struct VPNSubscription: Codable, Identifiable, Equatable, Sendable {
     var deviceBinding = true
     var nodeIDs: [UUID] = []
     var lastUpdated: Date?
+    var usage: SubscriptionUsage?
+    var providerRouting: ProviderRoutingPolicy?
     // A flat legacy list has no ownership information. Adopt only matching nodes on refresh.
     var legacyCandidates: [UUID] = []
 
@@ -80,7 +82,9 @@ struct ServerLibrary: Codable, Equatable, Sendable {
         replaceNodes(owned: Set(previous.map(\.id)), with: imported)
     }
 
-    mutating func refresh(_ snapshot: VPNSubscription, incoming: [ImportedNode], date: Date = .now) throws {
+    mutating func refresh(_ snapshot: VPNSubscription, incoming: [ImportedNode],
+                          usage: SubscriptionUsage? = nil, providerRouting: ProviderRoutingPolicy? = nil,
+                          date: Date = .now) throws {
         guard let index = subscriptions.firstIndex(where: { $0.id == snapshot.id }),
               subscriptions[index].address == snapshot.address,
               subscriptions[index].deviceBinding == snapshot.deviceBinding,
@@ -96,6 +100,8 @@ struct ServerLibrary: Codable, Equatable, Sendable {
         subscriptions[index].nodeIDs = imported.map(\.id)
         subscriptions[index].legacyCandidates = []
         subscriptions[index].lastUpdated = date
+        subscriptions[index].usage = usage
+        subscriptions[index].providerRouting = providerRouting
     }
 
     mutating func removeSubscription(_ id: UUID) {
@@ -140,6 +146,7 @@ struct ServerLibrary: Codable, Equatable, Sendable {
             throw Failure.invalidLibrary
         }
         guard Set(subscriptions.map(\.address)).count == subscriptions.count else { throw Failure.duplicateSubscription }
+        for subscription in subscriptions { try subscription.providerRouting?.validate() }
     }
 
     enum Failure: LocalizedError {

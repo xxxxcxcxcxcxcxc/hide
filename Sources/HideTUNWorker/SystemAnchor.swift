@@ -200,7 +200,7 @@ final class SystemAnchor {
         }
     }
 
-    private static func prepareCarrier(session: SystemGuard, offline: Bool, carrierRoutes: CarrierRouteLease?) throws {
+    private static func prepareCarrier(session: SystemGuard, offline: Bool) throws {
         try EngineLease.notify(8, on: STDOUT_FILENO)
         let deadline = ContinuousClock.now.advanced(by: .seconds(420))
         var events = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
@@ -212,11 +212,9 @@ final class SystemAnchor {
                 try EngineLease.expect(9, on: STDOUT_FILENO)
                 try session.requireStarting()
                 if !offline { guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed } }
-                try carrierRoutes?.verify()
                 return
             }
             try session.requireStarting()
-            try carrierRoutes?.verify()
         }
         throw WorkerFailure.invalidRequest
     }
@@ -241,7 +239,7 @@ final class SystemAnchor {
             if !offline {
                 carrierRoutes = try CarrierRouteLease(request: request, requireGuard: session.requireStarting)
             }
-            if request.staged { try prepareCarrier(session: session, offline: offline, carrierRoutes: carrierRoutes) }
+            if request.staged { try prepareCarrier(session: session, offline: offline) }
             let index: UInt32
             var peer: FileHandle?
             defer { try? peer?.close() }
@@ -249,8 +247,9 @@ final class SystemAnchor {
                 peer = try PacketHandoff.lendFixture(channel: STDOUT_FILENO)
                 index = 17
             } else {
-                index = try LabInterface.lendSystem(mtu: request.mtu, session: session)
-                try carrierRoutes?.verify(effective: true)
+                index = try LabInterface.lendSystem(mtu: request.mtu, session: session) {
+                    try carrierRoutes?.install(requireGuard: session.requireStarting)
+                }
             }
             try supervise(session: session, index: index, lease: STDIN_FILENO,
                           control: STDOUT_FILENO, offline: offline, profile: true, carrierRoutes: carrierRoutes)

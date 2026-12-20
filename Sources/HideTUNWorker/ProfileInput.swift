@@ -7,13 +7,27 @@ import HideEngine
 enum ProfileInput {
     private static func validProviders(_ raw: Any?) -> Bool {
         guard let raw else { return true }
-        guard let providers = raw as? [String: [String: Any]], (1...2).contains(providers.count) else { return false }
-        let supported = ["HideIPs": "ipcidr", "HideSites": "domain"]
+        guard let providers = raw as? [String: [String: Any]], (1...512).contains(providers.count) else { return false }
+        func allowedBehavior(_ key: String) -> String? {
+            let suffix = key.hasSuffix("IPs") ? "IPs" : key.hasSuffix("Sites") ? "Sites" : nil
+            guard let suffix else { return nil }
+            let prefix = key.dropLast(suffix.count)
+            if prefix != "Hide" {
+                guard prefix.hasPrefix("HideProvider"), let index = Int(prefix.dropFirst("HideProvider".count)),
+                      (0..<256).contains(index), prefix == "HideProvider\(index)" else { return nil }
+            }
+            return suffix == "IPs" ? "ipcidr" : "domain"
+        }
+        let providerMode = providers.keys.allSatisfy { $0.hasPrefix("HideProvider") }
+        guard providerMode || Set(providers.keys).isSubset(of: ["HideIPs", "HideSites"]) else { return false }
+        var total = 0
         return providers.allSatisfy { key, value in
-            guard let behavior = supported[key], Set(value.keys) == ["type", "behavior", "payload"],
+            guard let behavior = allowedBehavior(key), Set(value.keys) == ["type", "behavior", "payload"],
                   value["type"] as? String == "inline", value["behavior"] as? String == behavior,
                   let items = value["payload"] as? [String], (1...500_000).contains(items.count) else { return false }
-            return items.allSatisfy { !$0.isEmpty && $0.utf8.count <= 255 && !$0.contains(",") }
+            total += items.count
+            return total <= (providerMode ? 3000 : 500_000) &&
+                items.allSatisfy { !$0.isEmpty && $0.utf8.count <= 255 && !$0.contains(",") }
         }
     }
 

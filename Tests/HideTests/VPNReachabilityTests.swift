@@ -130,10 +130,13 @@ import Testing
                                                certificateAuthority: certificate, isRunning: { true })
     }
     let opaque = try #require(URL(string: "https://vpn.test:\(ports[1])/OpaqueAb12Cd34"))
-    let opaqueData = try await SubscriptionDownload.request(
+    let opaqueResponse = try await SubscriptionDownload.requestResponse(
         url: opaque, port: ports[0], username: "test", password: "secret", certificateAuthority: certificate,
         resolver: resolver, subscription: true, isRunning: { true })
-    #expect(try SubscriptionDownload.decode(opaqueData).nodes.first?.kind == .hysteria2)
+    #expect(try SubscriptionDownload.decode(opaqueResponse.data).nodes.first?.kind == .hysteria2)
+    #expect(opaqueResponse.usage?.remaining == 70)
+    #expect(opaqueResponse.usage?.expiresAt == Date(timeIntervalSince1970: 2_000_000_000))
+    #expect(opaqueResponse.providerRouting?.rules.flatMap(\.entries) == ["blocked.example", "+.work.example"])
     let bound = try #require(URL(string: "https://vpn.test:\(ports[1])/device-bound"))
     let device = try SubscriptionDevice(identifier: String(repeating: "a", count: 32))
     let boundData = try await SubscriptionDownload.request(
