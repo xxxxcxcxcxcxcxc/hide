@@ -11,6 +11,7 @@ import Testing
     #expect(report.systemDNS == .skipped)
     #expect(report.ordinaryHTTPS == .skipped)
     #expect(report.filterDelta == nil)
+    #expect(await SystemInternetCheck.checkEgress(index: 0, active: { false }).isEmpty)
 }
 
 @Test func internetCheckReadsOnlyNumericSystemResolverAnswers() {

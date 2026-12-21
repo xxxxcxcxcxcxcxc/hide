@@ -16,7 +16,17 @@ package struct TransportRoute: Equatable, Sendable {
     }
     package let interface: String
     package let index: UInt32
-    private let gateway: Data?
+    package let gateway: Data?
+
+    package struct Lookup: Sendable {
+        package let route: TransportRoute
+        package let flags: Int32
+
+        package init(route: TransportRoute, flags: Int32) {
+            self.route = route
+            self.flags = flags
+        }
+    }
 
     package init(interface: String, index: UInt32, gateway: Data? = nil) {
         self.interface = interface
@@ -28,7 +38,7 @@ package struct TransportRoute: Equatable, Sendable {
         destinationBytes(address) != nil
     }
 
-    private static func destinationBytes(_ address: String) -> Data? {
+    private static func destinationBytes(_ address: String, scope: UInt32? = nil) -> Data? {
         var v4 = sockaddr_in()
         var v6 = sockaddr_in6()
         guard !address.utf8.contains(0) else { return nil }
@@ -39,6 +49,9 @@ package struct TransportRoute: Equatable, Sendable {
         } else if inet_pton(AF_INET6, address, &v6.sin6_addr) == 1 {
             v6.sin6_family = sa_family_t(AF_INET6)
             v6.sin6_len = UInt8(MemoryLayout.size(ofValue: v6))
+            if let scope, withUnsafeBytes(of: v6.sin6_addr, { $0[0] == 0xfe && $0[1] & 0xc0 == 0x80 }) {
+                v6.sin6_scope_id = scope
+            }
             return withUnsafeBytes(of: v6) { Data($0) }
         }
         return nil
@@ -59,7 +72,16 @@ package struct TransportRoute: Equatable, Sendable {
 
     package static func lookup(_ address: String) async throws -> Self {
         try Task.checkCancellation()
-        guard let destination = destinationBytes(address) else { throw Failure.unavailable }
+        let result = try await Task.detached { try lookupNow(address).route }.value
+        try Task.checkCancellation()
+        return result
+    }
+
+    /// The macOS route socket also supports an interface-scoped lookup. This
+    /// is shared by the app's preflight and the helper's physical path checks.
+    package static func lookupNow(_ address: String, scope: UInt32? = nil) throws -> Lookup {
+        if let scope, !(1...UInt32(UInt16.max)).contains(scope) { throw Failure.unavailable }
+        guard let destination = destinationBytes(address, scope: scope) else { throw Failure.unavailable }
         let fd = socket(PF_ROUTE, SOCK_RAW, 0)
         guard fd >= 0 else { throw Failure.unavailable }
         defer { close(fd) }
@@ -73,6 +95,10 @@ package struct TransportRoute: Equatable, Sendable {
         header.rtm_type = UInt8(RTM_GET)
         header.rtm_addrs = RTA_DST
         header.rtm_seq = Int32.random(in: 1...Int32.max)
+        if let scope {
+            header.rtm_flags = RTF_IFSCOPE
+            header.rtm_index = UInt16(scope)
+        }
         let request = withUnsafeBytes(of: header) { Data($0) } + destination
         guard request.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == request.count else {
             throw Failure.unavailable
@@ -80,10 +106,12 @@ package struct TransportRoute: Equatable, Sendable {
         var buffer = [UInt8](repeating: 0, count: 8192)
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
+            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&event, 1, 25)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0 else { throw Failure.unavailable }
             let count = read(fd, &buffer, buffer.count)
             if count < 0 && (errno == EAGAIN || errno == EINTR) {
-                try await Task.sleep(for: .milliseconds(10))
                 continue
             }
             guard count > 0 else { throw Failure.unavailable }
@@ -107,8 +135,8 @@ package struct TransportRoute: Equatable, Sendable {
                 guard end > offset, end <= count else { throw Failure.unavailable }
                 gateway = Data(buffer[offset..<end])
             }
-            return Self(interface: name.withUnsafeBufferPointer { String(cString: $0.baseAddress!) },
-                        index: index, gateway: gateway)
+            return Lookup(route: Self(interface: name.withUnsafeBufferPointer { String(cString: $0.baseAddress!) },
+                                      index: index, gateway: gateway), flags: reply.rtm_flags)
         }
         throw Failure.unavailable
     }

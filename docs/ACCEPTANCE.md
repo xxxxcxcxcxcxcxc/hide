@@ -34,6 +34,7 @@ Use saved profiles and test destinations you control. Confirm the expected behav
 | --- | --- |
 | Import a real VPN subscription and connect with its supported TCP and UDP carrier | The tunnel starts, the independent test endpoint observes the selected VPN path, and ordinary GUI and CLI connections use it. |
 | IPv4, IPv6 and DNS | Each applicable address family reaches the selected path or is blocked. The first unscoped system resolver is 127.0.0.1 port 15553 while connected. The TUN address 198.18.25.2 still responds to intercepted port-53 queries. Both use the profile's encrypted DNS policy. |
+| Destination-specific exit IP | In Servers, use the globe action on a saved gateway. Compare Russian and international witness addresses. While connected, compare the separate Inspector results. A gateway may select different exits, and a failed witness is reported separately. |
 | VPN-only UDP | A controlled UDP receiver receives the expected datagram through the VPN. |
 | Tor-only and Tor over VPN | The TCP endpoint sees a Tor exit. General application UDP is blocked. Test saved or automatic bridges as applicable, then request a new circuit. |
 | Hybrid | TCP follows Tor and UDP follows the chosen VPN. The two observations are independent. |

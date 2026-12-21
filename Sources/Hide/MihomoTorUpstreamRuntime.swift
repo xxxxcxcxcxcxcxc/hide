@@ -12,6 +12,7 @@ actor MihomoTorUpstreamRuntime {
     private let directTor: Bool
     private let route: TransportRoute?
     private let udpProbe: UDPEchoTarget?
+    private let probeDNS: ProtectedDNS?
     private var session: Session?
 
     private struct Session {
@@ -31,18 +32,25 @@ actor MihomoTorUpstreamRuntime {
         self.directTor = false
         self.route = nil
         self.udpProbe = nil
+        self.probeDNS = nil
     }
 
     /// The probe listener never implies a verified or system-protected connection.
-    init(probeNode: ImportedNode, port: UInt16, udpProbe: UDPEchoTarget? = nil, route: TransportRoute? = nil) throws {
+    init(probeNode: ImportedNode, port: UInt16, udpProbe: UDPEchoTarget? = nil, route: TransportRoute? = nil,
+         probeDNS: ProtectedDNS? = nil) throws {
         guard port >= 1024 else { throw MihomoTorUpstreamError.invalidPort }
         guard udpProbe == nil || probeNode.supportsUDP else { throw MihomoTorUpstreamError.noVerifiedVPN }
+        guard probeDNS == nil || (udpProbe == nil && TransportRoute.isNumeric(probeNode.server) &&
+              probeDNS?.outbound == VPNSelection.server(probeNode).outbound) else {
+            throw MihomoTorUpstreamError.noVerifiedVPN
+        }
         self.port = port
         node = probeNode
         bridge = nil
         directTor = false
         self.route = route
         self.udpProbe = udpProbe
+        self.probeDNS = probeDNS
     }
 
     /// A direct Tor carrier may connect only to one saved numeric bridge.
@@ -56,6 +64,7 @@ actor MihomoTorUpstreamRuntime {
         self.node = nil
         self.route = route
         self.udpProbe = nil
+        self.probeDNS = nil
     }
 
     /// The private Tor entry may bootstrap before protection begins. The
@@ -68,6 +77,7 @@ actor MihomoTorUpstreamRuntime {
         self.directTor = true
         self.route = route
         self.udpProbe = nil
+        self.probeDNS = nil
     }
 
     func observedRelayEndpoints() async -> Set<PacketFilterPolicy.Endpoint> {
@@ -130,6 +140,7 @@ actor MihomoTorUpstreamRuntime {
             "rules": rules
         ]
         if let controller { profile["external-controller-unix"] = controller.path }
+        if let probeDNS { profile["dns"] = probeDNS.configuration }
         return try JSONSerialization.data(withJSONObject: profile, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 

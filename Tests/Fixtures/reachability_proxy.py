@@ -37,6 +37,15 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
         if self.path == "/unavailable":
             self.send_error(502)
             return
+        if self.path in ("/egress-a", "/egress-b", "/egress-malformed", "/egress-redirect"):
+            self.send_response(302 if self.path == "/egress-redirect" else 200)
+            if self.path == "/egress-redirect":
+                self.send_header("Location", "/egress-a")
+            self.end_headers()
+            replies = {"/egress-a": b"8.8.8.8\n", "/egress-b": b"2001:4860:4860::8888\n",
+                       "/egress-malformed": b"8.8.8.8, 1.1.1.1", "/egress-redirect": b"8.8.8.8\n"}
+            self.wfile.write(replies[self.path])
+            return
         if self.path == "/OpaqueAb12Cd34":
             if self.headers.get("User-Agent") != "mihomo/1.19.35":
                 self.send_error(406)

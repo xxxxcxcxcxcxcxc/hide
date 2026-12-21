@@ -107,4 +107,27 @@ import Testing
     try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 1000), directory: directory, name: "128-internet-check")
     try saveWorkspaceImage(content, size: CGSize(width: 720, height: 535), directory: directory, name: "128-internet-check-compact")
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_EGRESS_SYSTEM_SCREENSHOT"] != nil))
+@MainActor func renderSystemEgressObservations() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_EGRESS_SYSTEM_SCREENSHOT"]))
+    let traffic = try TrafficSnapshot.decode(Data(#"{"downloadTotal":5000,"uploadTotal":2000,"connections":[]}"#.utf8))
+    let check = SystemInternetCheck(numericHTTPS: .passed, tunnelDNS: .passed, loopbackDNS: .passed,
+        systemDNS: .passed, ordinaryHTTPS: .passed, filterDelta: nil, time: .now)
+    let addresses: [String?] = ["192.0.2.14", "192.0.2.14", "2001:db8::14", nil]
+    let exits = zip(EgressTarget.all, addresses).map { EgressObservation(target: $0.0, address: $0.1) }
+    let connection = SystemConnection.preview(detail: "Synthetic VPN session", traffic: traffic, routeNames: [:],
+        internet: check, egress: exits, egressPlaces: [
+            "192.0.2.14": .init(city: "Moscow", country: "Russia", latitude: 55.75, longitude: 37.62),
+            "2001:db8::14": .init(city: "Amsterdam", country: "Netherlands", latitude: 52.37, longitude: 4.9)
+        ])
+    var preferences = Preferences()
+    preferences.appearance = .dark
+    preferences.identities[0].profile.policy = Preset.vpn.policy
+    let model = Workspace(preferences: preferences, connection: connection)
+    await model.unlockKeychain { _ in }
+    model.destination = .inspector
+    let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
+    try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 900), directory: directory, name: "131-system-egress")
+}
 #endif

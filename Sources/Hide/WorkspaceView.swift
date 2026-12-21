@@ -63,7 +63,7 @@ struct WorkspaceView: View {
                         if model.destination ?? .overview == .overview {
                             Overview(model: model)
                         } else {
-                            pageContent(model.destination ?? .overview).disabled(model.connection.busy)
+                            pageContent(model.destination ?? .overview).disabled(model.connection.busy && model.destination != .inspector)
                         }
                     }
                     .frame(maxWidth: 1050, alignment: .leading)
@@ -256,7 +256,7 @@ struct WorkspaceView: View {
             BridgeDiagnosticView(identity: model.identity).id(model.identity.id.uuidString + model.identity.profile.policy.tcp.rawValue).padding(18).hidePanel()
         case .inspector:
             #if HIDE_PACKET_LAB
-            PacketLabView()
+            PacketLabView().disabled(model.connection.busy)
             Divider()
             #endif
             Label("Protection unverified", systemImage: "shield.slash")
@@ -276,6 +276,39 @@ struct WorkspaceView: View {
             if model.identity.tunnelSettings.auditEnabled {
                 Label("Audit compatibility enabled · real DNS · sniffing off", systemImage: "checkmark.shield")
                     .font(.callout).foregroundStyle(.secondary)
+            }
+            if model.connection.active {
+                Text("Observed exit IPs").font(.headline)
+                VStack(spacing: 0) {
+                    ForEach(Array(EgressTarget.all.enumerated()), id: \.element.id) { index, target in
+                        let observation = model.connection.egressObservations.first { $0.target == target }
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(target.domain).font(.subheadline.weight(.medium))
+                                Text(target.region).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                if let address = observation?.address {
+                                    Text(address).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                                    if let place = model.connection.egressPlaces[address] {
+                                        Text([place.city, place.country].filter { !$0.isEmpty }.joined(separator: ", "))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Text(model.connection.checkingInternet ? "Checking…" : (observation == nil ? "Not checked" : "Unavailable"))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }.multilineTextAlignment(.trailing)
+                        }.padding(14)
+                        if index < EgressTarget.all.count - 1 { Divider().padding(.leading, 14) }
+                    }
+                }.hidePanel()
+                Text("Each HTTPS site reports the public address it sees. The exit can vary by destination.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !model.connection.egressPlaces.isEmpty {
+                    Text(GeoLocation.attribution).font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Text("System observations").font(.headline)
             let observation = model.connection.systemObservation

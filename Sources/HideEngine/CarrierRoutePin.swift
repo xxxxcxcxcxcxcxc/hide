@@ -46,6 +46,40 @@ package struct CarrierRoutePin: Codable, Equatable, Sendable {
         return inet_pton(AF_INET6, address, &bytes) == 1 && bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80
     }
 
+    package static func fromLookup(_ lookup: TransportRoute.Lookup, destination: String,
+                                   interface: String, index: UInt32) throws -> Self {
+        guard lookup.route.interface == interface, lookup.route.index == index,
+              lookup.flags & (RTF_UP | RTF_REJECT | RTF_BLACKHOLE) == RTF_UP else {
+            throw SystemHelper.Failure.carrierRouteLookupFailed
+        }
+        if lookup.flags & RTF_GATEWAY == 0 {
+            return try Self(destination: destination, interface: interface, index: index, gateway: nil, gatewayScope: nil)
+        }
+        guard let raw = lookup.route.gateway, let gateway = sockaddrAddress(raw) else {
+            throw SystemHelper.Failure.carrierRouteLookupFailed
+        }
+        let scope = linkLocal(gateway.address) ? gateway.scope ?? index : gateway.scope
+        return try Self(destination: destination, interface: interface, index: index,
+                        gateway: gateway.address, gatewayScope: scope)
+    }
+
+    package func verifyNextHop(lookup: (String, UInt32) throws -> TransportRoute.Lookup = {
+        try TransportRoute.lookupNow($0, scope: $1)
+    }) throws {
+        // A scoped lookup of the carrier may lose its previous unscoped
+        // route after /1 installation. The original next hop is still valid
+        // if the kernel can reach it directly on the same physical interface.
+        if let result = try? lookup(destination, index),
+           (try? Self.fromLookup(result, destination: destination, interface: interface, index: index)) == self {
+            return
+        }
+        guard let gateway, let result = try? lookup(gateway, index),
+              result.route.interface == interface, result.route.index == index,
+              result.flags & (RTF_UP | RTF_GATEWAY | RTF_REJECT | RTF_BLACKHOLE) == RTF_UP else {
+            throw SystemHelper.Failure.carrierNextHopFailed
+        }
+    }
+
     /// A physical-interface lookup can report IFSCOPE even when it resolves
     /// the same gateway as the unscoped route. Ownership is checked separately
     /// using the unscoped host entries in the kernel table.

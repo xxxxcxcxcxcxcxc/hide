@@ -14,6 +14,7 @@ package enum SystemHelper {
         case firewallAnchorOrderConflict, firewallSkippedInterface, firewallEarlierAnchor
         case carrierRouteFailed
         case carrierRouteLookupFailed, carrierRouteConflict, carrierRouteInstallFailed, carrierRouteReadbackFailed
+        case carrierNextHopFailed, carrierEffectiveRouteFailed
 
         package var message: String {
             switch self {
@@ -40,6 +41,8 @@ package enum SystemHelper {
             case .carrierRouteConflict: "An existing host route conflicts with the selected VPN server. Hide! has preserved that route."
             case .carrierRouteInstallFailed: "macOS rejected the protected carrier host route. Unlock Internet and try another server."
             case .carrierRouteReadbackFailed: "The carrier route changed or did not match the physical gateway after installation. Unlock Internet and retry."
+            case .carrierNextHopFailed: "The previously verified physical gateway became unreachable after installing the tunnel routes. Unlock Internet and retry."
+            case .carrierEffectiveRouteFailed: "The installed carrier host route did not select the physical interface. Unlock Internet and retry."
             }
         }
     }

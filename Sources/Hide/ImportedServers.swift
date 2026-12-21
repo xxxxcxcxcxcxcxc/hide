@@ -23,6 +23,7 @@ struct ImportedServers: View {
     @State private var directRefresh: VPNSubscription?
     @State private var removingSubscription: VPNSubscription?
     @State private var removingNode: ImportedNode?
+    @State private var checkingEgress: ImportedNode?
     @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
@@ -81,6 +82,9 @@ struct ImportedServers: View {
             SubscriptionEditor(subscription: edit.subscription, address: edit.address) { name, address, binding in
                 await saveSubscription(edit.subscription, name: name, address: address, binding: binding)
             }
+        }
+        .sheet(item: $checkingEgress) { node in
+            ServerEgressView(node: node, identity: identity)
         }
         .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
             if let subscription = protectedTarget, case .success(let engine) = result {
@@ -272,6 +276,8 @@ struct ImportedServers: View {
                 HStack {
                     ImportedServerLabel(presentation: node.presentation(in: locations))
                     Spacer(minLength: 8)
+                    Button { checkingEgress = node } label: { Image(systemName: "globe") }
+                        .help("Check exit IPs by destination").accessibilityLabel("Check exit IPs for \(node.name)")
                     Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
                         .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
                     Button { if index + 1 < nodes.count { move(node.id, next: nodes[index + 1].id) } } label: { Image(systemName: "chevron.down") }

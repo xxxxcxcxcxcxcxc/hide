@@ -68,6 +68,22 @@ import Testing
     #expect(try await !VPNReachability.request(endpoint: ok, port: ports[0], username: "test", password: "wrong",
                                                 certificateAuthority: certificate, isRunning: { true }))
 
+    let proxyPort = ports[0], targetPort = ports[1]
+    let witnesses = ["egress-a", "egress-b", "egress-malformed", "egress-redirect"].map { path in
+        EgressTarget(url: URL(string: "https://localhost:\(targetPort)/\(path)")!, region: "Fixture")
+    }
+    let exits = try await EgressProbe.observe(targets: witnesses) { target in
+        try await SubscriptionDownload.request(url: target.url, port: proxyPort, username: "test", password: "secret",
+                                               certificateAuthority: certificate, isRunning: { true })
+    }
+    #expect(exits.map(\.target) == witnesses)
+    #expect(exits.map(\.address) == ["8.8.8.8", "2001:4860:4860::8888", nil, nil])
+    let denied = try await EgressProbe.observe(targets: witnesses) { target in
+        try await SubscriptionDownload.request(url: target.url, port: proxyPort, username: "test", password: "wrong",
+                                               certificateAuthority: certificate, isRunning: { true })
+    }
+    #expect(denied.allSatisfy { $0.address == nil })
+
     let resolver = try ProtectedDNS(address: "https://127.0.0.1:\(ports[1])/dns-query",
                                     outbound: "Hide-node-" + UUID().uuidString)
     for kind in [ServerDNS.Record.a, .aaaa] {

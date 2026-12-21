@@ -14,6 +14,8 @@ final class SystemConnection {
     private(set) var systemObservation: SystemPathObservation?
     private(set) var internetCheck: SystemInternetCheck?
     private(set) var checkingInternet = false
+    private(set) var egressObservations: [EgressObservation] = []
+    private(set) var egressPlaces: [String: GeoPlace] = [:]
     @ObservationIgnored private var internetCheckTask: Task<Void, Never>?
     @ObservationIgnored private var checkResolver: String?
     @ObservationIgnored private var checkEndpoint = VPNReachability.carrierHealthEndpoint
@@ -140,6 +142,8 @@ final class SystemConnection {
         guard case .active(let index) = phase, index > 0, let resolver = checkResolver, !checkingInternet else { return }
         let endpoint = checkEndpoint
         checkingInternet = true
+        egressObservations = []
+        egressPlaces = [:]
         saveSessionObservation()
         internetCheckTask = Task { [weak self] in
             let report = await SystemInternetCheck.run(index: UInt32(index), resolver: resolver, endpoint: endpoint) { [weak self] in
@@ -147,6 +151,14 @@ final class SystemConnection {
             }
             guard !Task.isCancelled, let self, self.phase == .active(index) else { return }
             self.internetCheck = report
+            self.saveSessionObservation()
+            let exits = await SystemInternetCheck.checkEgress(index: UInt32(index)) { [weak self] in
+                await self?.phase == .active(index)
+            }
+            let locations = await Task.detached { GeoLocation.lookup(exits.compactMap(\.address)) }.value
+            guard !Task.isCancelled, self.phase == .active(index) else { return }
+            self.egressObservations = exits
+            self.egressPlaces = locations
             self.checkingInternet = false
             self.internetCheckTask = nil
             self.saveSessionObservation()
@@ -159,13 +171,15 @@ final class SystemConnection {
         let evidence = SessionObservationFile(time: .now, routeIPv4: observation?.ipv4,
             routeIPv6: observation?.ipv6, resolver: observation?.resolver,
             tunnelReceived: observation?.counters?.received, tunnelSent: observation?.counters?.sent,
-            coreDownload: traffic?.download, coreUpload: traffic?.upload, internet: internetCheck, failure: failure)
+            coreDownload: traffic?.download, coreUpload: traffic?.upload, internet: internetCheck, failure: failure,
+            egressSites: egressObservations.isEmpty ? nil : Dictionary(uniqueKeysWithValues: egressObservations.map { ($0.target.domain, $0.address != nil) }))
         evidence.save()
     }
 
     #if DEBUG
     static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String],
-                        observation: SystemPathObservation? = nil, internet: SystemInternetCheck? = nil) -> SystemConnection {
+                        observation: SystemPathObservation? = nil, internet: SystemInternetCheck? = nil,
+                        egress: [EgressObservation] = [], egressPlaces: [String: GeoPlace] = [:]) -> SystemConnection {
         let connection = SystemConnection()
         connection.phase = .active(-1)
         connection.detail = detail
@@ -173,6 +187,8 @@ final class SystemConnection {
         connection.routeNames = routeNames
         connection.systemObservation = observation
         connection.internetCheck = internet
+        connection.egressObservations = egress
+        connection.egressPlaces = egressPlaces
         return connection
     }
     #endif
@@ -373,6 +389,8 @@ final class SystemConnection {
         internetCheckTask = nil
         checkingInternet = false
         internetCheck = nil
+        egressObservations = []
+        egressPlaces = [:]
         checkResolver = resolver
         checkEndpoint = endpoint
         systemObservationTask?.cancel()
@@ -390,6 +408,8 @@ final class SystemConnection {
                 internetCheckTask?.cancel()
                 internetCheckTask = nil
                 checkingInternet = false
+                egressObservations = []
+                egressPlaces = [:]
                 systemObservationTask?.cancel()
                 systemObservationTask = nil
                 systemObservation = nil

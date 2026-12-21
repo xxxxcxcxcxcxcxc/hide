@@ -23,7 +23,7 @@ final class CarrierRouteLease {
         }
         pins = try destinations.sorted().map {
             try requireGuard()
-            return try Self.lookup($0, interface: request.uplink, index: index)
+            return try Self.lookup($0, interface: request.uplink, index: index, allowScopedBaseline: true)
         }
     }
 
@@ -35,11 +35,7 @@ final class CarrierRouteLease {
         let initial = try Self.snapshot(destinations)
         for pin in pins where !initial.contains(where: { $0.destination == pin.destination }) {
             try requireGuard()
-            // An unscoped lookup here could generate a new cloned host
-            // route to the utun. Check the physical route in its scope.
-            guard try Self.lookup(pin.destination, interface: pin.interface, index: pin.index, scoped: true) == pin else {
-                throw SystemHelper.Failure.carrierRouteLookupFailed
-            }
+            try pin.verifyNextHop()
         }
         // Take ownership decisions after all route lookups that can clone entries.
         let records = try Self.snapshot(destinations)
@@ -74,20 +70,26 @@ final class CarrierRouteLease {
     }
 
     private static func lookup(_ destination: String, interface: String, index: UInt32,
-                               scoped: Bool = false) throws -> CarrierRoutePin {
+                               allowScopedBaseline: Bool = false) throws -> CarrierRoutePin {
         guard if_nametoindex(interface) == index else { throw SystemHelper.Failure.carrierRouteLookupFailed }
-        let family = destination.contains(":") ? "-inet6" : "-inet"
-        var arguments = ["-n", "get", family]
-        if scoped { arguments += ["-ifscope", interface] }
-        arguments.append(destination)
-        do {
-            let report = try LabInterface.run("/sbin/route", arguments)
-            return try CarrierRoutePin.parseLookup(report, destination: destination, interface: interface, index: index)
-        } catch {
-            let detail = (error as? LabInterface.CommandFailure)?.message ?? "gateway or interface mismatch"
-            FileHandle.standardError.write(Data("Worker: carrier \(scoped ? "scoped" : "effective") lookup failed (\(detail)).\n".utf8))
+        guard let result = try? TransportRoute.lookupNow(destination) else {
             throw SystemHelper.Failure.carrierRouteLookupFailed
         }
+        guard result.route.interface == interface, result.route.index == index else {
+            throw SystemHelper.Failure.carrierRouteConflict
+        }
+        if let pin = try? CarrierRoutePin.fromLookup(result, destination: destination, interface: interface, index: index) {
+            return pin
+        }
+        // The app already selected this physical interface. Some gateway
+        // routes are available only with an interface scope. Never use this
+        // fallback to override an observed conflicting unscoped route.
+        if allowScopedBaseline, let result = try? TransportRoute.lookupNow(destination, scope: index),
+           let pin = try? CarrierRoutePin.fromLookup(result, destination: destination, interface: interface, index: index) {
+            return pin
+        }
+        FileHandle.standardError.write(Data("Worker: carrier route socket lookup or gateway validation failed.\n".utf8))
+        throw SystemHelper.Failure.carrierRouteLookupFailed
     }
 
     private static func snapshot(_ destinations: Set<String>) throws -> [CarrierRoutePin.Record] {
@@ -105,8 +107,8 @@ final class CarrierRouteLease {
                   owned.contains(pin.destination) ? entries[0].owned(pin) : entries[0].matches(pin) && !entries[0].tagged else {
                 throw SystemHelper.Failure.carrierRouteReadbackFailed
             }
-            if effective, try Self.lookup(pin.destination, interface: pin.interface, index: pin.index) != pin {
-                throw SystemHelper.Failure.carrierRouteReadbackFailed
+            if effective, (try? Self.lookup(pin.destination, interface: pin.interface, index: pin.index)) != pin {
+                throw SystemHelper.Failure.carrierEffectiveRouteFailed
             }
         }
     }

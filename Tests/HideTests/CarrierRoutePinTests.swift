@@ -80,6 +80,28 @@ private func carrierRecord(_ destination: String, gateway: String, index: UInt16
     #expect(!other.owned(pin))
 }
 
+@Test func carrierRouteCanUseOriginalOnLinkGatewayWhenScopedCarrierLookupChanges() throws {
+    let destination = "192.0.2.14", gateway = "192.0.2.1"
+    let pin = try CarrierRoutePin(destination: destination, interface: "en0", index: 5, gateway: gateway, gatewayScope: nil)
+    let direct = TransportRoute.Lookup(route: .init(interface: "en0", index: 5), flags: RTF_UP | RTF_IFSCOPE)
+    try pin.verifyNextHop { host, index in
+        #expect(index == 5)
+        if host == destination { throw TransportRoute.Failure.unavailable }
+        #expect(host == gateway)
+        return direct
+    }
+    #expect(throws: SystemHelper.Failure.carrierNextHopFailed) {
+        try pin.verifyNextHop { _, _ in
+            .init(route: .init(interface: "utun7", index: 7), flags: RTF_UP)
+        }
+    }
+    #expect(throws: SystemHelper.Failure.carrierNextHopFailed) {
+        try pin.verifyNextHop { _, _ in
+            .init(route: direct.route, flags: RTF_UP | RTF_GATEWAY)
+        }
+    }
+}
+
 @Test func carrierRouteRecoveryOnlyRemovesAnExactTaggedRoute() throws {
     let destination = "192.0.2.14"
     let gateway = "192.0.2.1"
@@ -123,4 +145,12 @@ func carrierRouteParserAcceptsThePhysicalScopedLookup() throws {
     let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     let pin = try CarrierRoutePin.parseLookup(report, destination: "192.0.2.14", interface: "en0", index: index)
     #expect(pin.index == index)
+    let binary = try TransportRoute.lookupNow("192.0.2.14", scope: index)
+    let scoped = try CarrierRoutePin.fromLookup(binary, destination: pin.destination, interface: pin.interface, index: index)
+    #expect(scoped == pin)
+    if let gateway = pin.gateway {
+        let nextHop = try TransportRoute.lookupNow(gateway, scope: index)
+        #expect(nextHop.route.index == index)
+        #expect(nextHop.flags & RTF_GATEWAY == 0)
+    }
 }
