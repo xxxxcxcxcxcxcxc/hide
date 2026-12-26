@@ -5,11 +5,11 @@ import HideEngine
 enum SystemAuthorization {
     enum Action { case profile, recover, diagnose }
 
-    static func run(_ action: Action) throws {
+    static func run(_ action: Action, invokingUID: uid_t? = nil) throws {
         guard geteuid() == 0, SystemHelper.installed(),
               Bundle.main.executableURL?.path == SystemHelper.path,
-              let origin = ProcessInfo.processInfo.environment["SUDO_UID"],
-              let uid = uid_t(origin), uid > 0, uid != uid_t.max else {
+              let uid = invokingUID ?? ProcessInfo.processInfo.environment["SUDO_UID"].flatMap(uid_t.init),
+              uid > 0, uid != uid_t.max else {
             throw SystemHelper.Failure.unauthorized
         }
         let lock = open(SystemHelper.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

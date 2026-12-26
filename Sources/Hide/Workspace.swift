@@ -45,6 +45,8 @@ final class Workspace {
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
+    private(set) var subscriptionRefreshErrors = Set<UUID>()
+    @ObservationIgnored private var lastRefreshAttempt: [UUID: Date] = [:]
     let connection: SystemConnection
     var forUDP = false
 
@@ -88,8 +90,42 @@ final class Workspace {
         Binding(get: { self.identity.id }, set: { self.selectIdentity($0) })
     }
 
+    var refreshIdentity: UUID? {
+        guard connection.phase == .idle, destination != .servers, sheet == nil, !removingIdentity else { return nil }
+        return identity.id
+    }
+
+    func refreshSubscriptions(identity id: UUID) async {
+        guard let engine = PinnedMihomo.bundled else { return }
+        while !Task.isCancelled {
+            do {
+                var library = try await IdentityVault.perform { try ServerLibrary.load(id) }
+                for subscription in library.subscriptions where subscription.isDue(at: .now) {
+                    guard !Task.isCancelled, refreshIdentity == id else { return }
+                    if let last = lastRefreshAttempt[subscription.id], Date.now.timeIntervalSince(last) < 3600 { continue }
+                    lastRefreshAttempt[subscription.id] = .now
+                    do {
+                        let request = SubscriptionImport(subscription: subscription, path: .vpn(engine, library.preferences.tcp))
+                        let result = try await request.download(identity: id, nodes: library.nodes, scheduled: true)
+                        guard !Task.isCancelled, refreshIdentity == id else { return }
+                        library = try await request.save(result, identity: id)
+                        subscriptionRefreshErrors.remove(subscription.id)
+                    } catch {
+                        guard !Task.isCancelled, refreshIdentity == id else { return }
+                        subscriptionRefreshErrors.insert(subscription.id)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, refreshIdentity == id else { return }
+                return
+            }
+            do { try await Task.sleep(for: .seconds(3600)) } catch { return }
+        }
+    }
+
     func selectIdentity(_ id: UUID) {
         guard id != identity.id, let selected = preferences.identities.first(where: { $0.id == id }) else { return }
+        subscriptionRefreshErrors.removeAll()
         if connection.active {
             connection.requestSwitch(to: selected) {
                 self.preferences.activeID = id

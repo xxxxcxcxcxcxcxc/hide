@@ -13,7 +13,8 @@ func dnsUsesSOCKSAndDoesNotFallBackToDirect() throws {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
     process.arguments = ["-B", fixture.path, binary]
     process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
+    // The fixture only uses synthetic values. Keep its failure details visible.
+    process.standardError = FileHandle.standardError
     try process.run()
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)

@@ -26,6 +26,10 @@ On December 19, 2026, the scoped system check completed on the Apple Silicon tes
 ./scripts/system-lab.sh --resume
 ```
 
+## Verify the packaged app authorization path
+
+On a clean test Mac, use the packaged app outside the terminal launcher. Check cancellation of the macOS prompt before installation, installation and replacement of the helper, and recovery after a failed launch. Confirm the worker is root-owned, the reader runs as the signed-in user and the private socket disappears after handoff. Test Unlock Internet after quitting and reopening the app. Record any remaining routes, DNS overrides or PF rules. Repeat with a conflicting default tunnel and verify that the existing VPN stays connected.
+
 ## Run the live cases in the same session
 
 Use saved profiles and test destinations you control. Confirm the expected behavior independently of the UI, recording a pass, fail or unavailable result for each applicable case.
@@ -35,11 +39,13 @@ Use saved profiles and test destinations you control. Confirm the expected behav
 | Import a real VPN subscription and connect with its supported TCP and UDP carrier | The tunnel starts, the independent test endpoint observes the selected VPN path, and ordinary GUI and CLI connections use it. |
 | IPv4, IPv6 and DNS | Each applicable address family reaches the selected path or is blocked. The first unscoped system resolver is 127.0.0.1 port 15553 while connected. The TUN address 198.18.25.2 still responds to intercepted port-53 queries. Both use the profile's encrypted DNS policy. |
 | Destination-specific exit IP | In Servers, use the globe action on a saved gateway. Compare Russian and international witness addresses. While connected, compare the separate Inspector results. A gateway may select different exits, and a failed witness is reported separately. |
+| Scheduled refresh | Enable daily refresh on a test subscription. Verify the protected TCP path, DNS and device preference. Test a failed download, disabling refresh during a request and a changed URL. Confirm no direct retry. |
 | VPN-only UDP | A controlled UDP receiver receives the expected datagram through the VPN. |
-| Tor-only and Tor over VPN | The TCP endpoint sees a Tor exit. General application UDP is blocked. Test saved or automatic bridges as applicable, then request a new circuit. |
+| Tor-only and Tor over VPN | The TCP endpoint sees a Tor exit. General application UDP is blocked. Test saved or automatic bridges as applicable, including WebTunnel with bundled Lyrebird through a VPN, then request a new circuit. |
 | Hybrid | TCP follows Tor and UDP follows the chosen VPN. The two observations are independent. |
 | GeoIP/GeoSite | With a controlled destination matching a local list, the selected alternate VPN or block action applies. An unmatched destination retains its default route. |
 | Switching identities | Select a second configured identity while connected. Verify that the previous flows retire, the firewall holds traffic between sessions, and new connections use the new policy. Use a bridge for a staged direct Tor switch. |
+| Physical link | Compare GUI and CLI TCP, UDP, QUIC and DNS on both address families with the receiver and physical interface during startup, switching and shutdown. Record control traffic and any OS exceptions. |
 | Fallback and failure | Interrupt the selected carrier or stop the current engine on the controlled host. Verify independently that no ordinary traffic reaches the physical link unexpectedly. A verified permitted fallback may replace the failed carrier. |
 | Sleep, wake and network change | Verify the tunnel's observed route or retained block. No route should silently become direct. |
 | Disconnect and unlock | Disconnect retains the firewall block. Unlock Internet explicitly releases it. The original macOS DNS and routes return. |

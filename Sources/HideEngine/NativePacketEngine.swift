@@ -226,7 +226,9 @@ extension NativePacketEngine {
         guard request.staged == (prepare != nil), (profile == nil) == request.staged else {
             throw EngineLease.Failure.invalidRequest
         }
-        let lease = try EngineLease(worker: worker, request: request, system: system)
+        let lease: EngineLease
+        if system { lease = try await EngineLease.openSystem(worker: worker, request: request) }
+        else { lease = try EngineLease(worker: worker, request: request) }
         let bytes: Data
         if let prepare {
             do {

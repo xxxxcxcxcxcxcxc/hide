@@ -1,5 +1,7 @@
 #include "HideDarwin.h"
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/kern_control.h>
 #include <sys/sys_domain.h>
@@ -54,9 +56,8 @@ union control_buffer {
     unsigned char bytes[CMSG_SPACE(sizeof(int))];
 };
 
-int hide_send_packet_fd(int channel, int fd) {
+static int send_descriptor(int channel, int fd, char version) {
     if (!is_socket(channel, AF_UNIX, SOCK_STREAM)) return -1;
-    char version = 1;
     struct iovec payload = {&version, 1};
     union control_buffer control = {0};
     struct msghdr msg = { .msg_iov = &payload, .msg_iovlen = 1,
@@ -69,7 +70,7 @@ int hide_send_packet_fd(int channel, int fd) {
     return sendmsg(channel, &msg, MSG_DONTWAIT) == 1 ? 0 : -1;
 }
 
-int hide_receive_packet_fd(int channel) {
+static int receive_descriptor(int channel, char expected) {
     if (!is_socket(channel, AF_UNIX, SOCK_STREAM)) return -1;
     char version = 0;
     struct iovec payload = {&version, 1};
@@ -79,12 +80,91 @@ int hide_receive_packet_fd(int channel) {
     if (recvmsg(channel, &msg, MSG_DONTWAIT) != 1) return -1;
     struct cmsghdr *header = CMSG_FIRSTHDR(&msg);
     if (!header || header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS ||
-        header->cmsg_len != CMSG_LEN(sizeof(int))) return -1;
-    int fd;
+        header->cmsg_len < CMSG_LEN(sizeof(int))) return -1;
+    int fd = -1;
     memcpy(&fd, CMSG_DATA(header), sizeof(fd));
-    if (version == 1 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) && fd >= 3 &&
+    if (header->cmsg_len != CMSG_LEN(sizeof(int))) {
+        // The receive buffer can hold one descriptor only. Close any
+        // delivered descriptor even if the ancillary message was malformed.
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    if (version == expected && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) && fd >= 3 &&
+        fcntl(fd, F_SETFD, FD_CLOEXEC) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+int hide_send_packet_fd(int channel, int fd) { return send_descriptor(channel, fd, 1); }
+
+int hide_receive_packet_fd(int channel) {
+    int fd = receive_descriptor(channel, 1);
+    if (fd < 0) return -1;
+    if (is_socket(fd, AF_UNIX, SOCK_DGRAM) || hide_utun_index(fd) > 0) return fd;
+    close(fd);
+    return -1;
+}
+
+static int is_read_pipe(int fd) {
+    struct stat info;
+    int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY && fstat(fd, &info) == 0 && S_ISFIFO(info.st_mode);
+}
+
+int hide_send_pipe_fd(int channel, int fd) {
+    return is_read_pipe(fd) ? send_descriptor(channel, fd, 2) : -1;
+}
+
+int hide_receive_pipe_fd(int channel) {
+    int fd = receive_descriptor(channel, 2);
+    if (fd < 0) return -1;
+    if (is_read_pipe(fd)) return fd;
+    close(fd);
+    return -1;
+}
+
+static int unix_socket(const char *path, struct sockaddr_un *address) {
+    if (!path || strlen(path) >= sizeof(address->sun_path)) return -1;
+    memset(address, 0, sizeof(*address));
+    address->sun_family = AF_UNIX;
+    address->sun_len = sizeof(*address);
+    strlcpy(address->sun_path, path, sizeof(address->sun_path));
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int enabled = 1;
+    if (fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+int hide_listen_guard(const char *path) {
+    struct sockaddr_un address;
+    int fd = unix_socket(path, &address);
+    if (fd < 0) return -1;
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) == 0 &&
+        chmod(path, 0600) == 0 && listen(fd, 1) == 0 && fcntl(fd, F_SETFL, O_NONBLOCK) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+int hide_connect_guard(const char *path) {
+    struct sockaddr_un address;
+    int fd = unix_socket(path, &address);
+    if (fd < 0) return -1;
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+int hide_accept_guard(int listener, uid_t expected_uid) {
+    int fd = accept(listener, NULL, NULL);
+    if (fd < 0) return -1;
+    uid_t uid;
+    gid_t gid;
+    int enabled = 1;
+    if (getpeereid(fd, &uid, &gid) == 0 && uid == expected_uid &&
         fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
-        (is_socket(fd, AF_UNIX, SOCK_DGRAM) || hide_utun_index(fd) > 0)) return fd;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0) return fd;
     close(fd);
     return -1;
 }

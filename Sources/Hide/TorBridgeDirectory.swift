@@ -3,7 +3,7 @@ import Foundation
 
 /// Only public obfs4 entries. Never execute plugin instructions from the catalog.
 enum TorBridgeDirectory {
-    static let source = URL(string: "https://gitlab.torproject.org/api/v4/projects/473/repository/files/projects%2Ftor-expert-bundle%2Fpt_config.json/raw?ref=maint-15.0")!
+    static let source = URL(string: "https://gitlab.torproject.org/api/v4/projects/473/repository/files/projects%2Ftor-expert-bundle%2Fpt_config.json/raw?ref=maint-16.0")!
     private static let limit = 64 * 1024
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {

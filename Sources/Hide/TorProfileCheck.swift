@@ -16,7 +16,21 @@ struct TorProfileCheck {
     var directory: [TorBridge] = []
 
     private var plugin: URL? {
-        TorDirectRuntime.preferredObfs4()
+        TorDirectRuntime.preferredObfs4(tor: tor)
+    }
+
+    private var webTunnel: URL? {
+        profile.policy.tcp == .chained ? TorDirectRuntime.preferredWebTunnel(tor: tor) : nil
+    }
+
+    func supports(_ bridge: TorBridge) -> Bool {
+        switch bridge.transport {
+        case .vanilla: true
+        case .obfs4: plugin != nil
+        // A WebTunnel bridge's advertised address may be synthetic; the
+        // real destination is the URL hostname, which uses the VPN carrier.
+        case .webtunnel: webTunnel != nil
+        }
     }
 
     var canDiscoverPublicBridges: Bool { profile.bridges == .automatic && plugin != nil }
@@ -42,7 +56,7 @@ struct TorProfileCheck {
 
     private mutating func includePublicDirectory(fetch: () async throws -> [TorBridge]) async throws {
         guard profile.bridges == .automatic, plugin != nil else { throw TorConfigurationError.transportUnavailable }
-        let saved = bridges.filter { $0.transport == .vanilla || $0.transport == .obfs4 }
+        let saved = bridges.filter(supports)
         try Task.checkCancellation()
         do {
             directory = try await fetch().shuffled()
@@ -54,29 +68,27 @@ struct TorProfileCheck {
     }
 
     func configurations() throws -> [TorClientConfiguration] {
-        let executable = plugin
-        func supported(_ bridge: TorBridge) -> Bool {
-            bridge.transport == .vanilla || (bridge.transport == .obfs4 && executable != nil)
-        }
         func config(_ mode: Bridges, _ saved: [TorBridge]) -> TorClientConfiguration {
-            .init(bridgePolicy: mode, savedBridges: saved, bundledBridges: [], transportExecutable: executable)
+            let executable = saved.contains { $0.transport == .webtunnel } ? webTunnel :
+                saved.contains { $0.transport == .obfs4 } ? plugin : nil
+            return .init(bridgePolicy: mode, savedBridges: saved, bundledBridges: [], transportExecutable: executable)
         }
         switch profile.bridges {
         case .off: return [config(.off, [])]
         case .manual:
             guard !bridges.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
-            guard bridges.allSatisfy(supported) else {
+            guard bridges.allSatisfy(supports) else {
                 throw TorConfigurationError.transportUnavailable
             }
             return [config(.manual, bridges)]
         case .automatic:
             let catalog = automaticDirectory
-            let eligible = bridges.filter(supported)
+            let eligible = bridges.filter(supports)
             if eligible.isEmpty && catalog.isEmpty && !bridges.isEmpty {
                 throw TorConfigurationError.transportUnavailable
             }
             let pool = try TorBridgeCandidates(saved: eligible, bundled: catalog,
-                                                managedTransportsAvailable: executable != nil)
+                                                managedTransportsAvailable: plugin != nil, webTunnelAvailable: webTunnel != nil)
             return pool.bridges.map { config(.manual, [$0]) }
         }
     }
@@ -163,8 +175,9 @@ struct TorProfileCheck {
                     for (i, config) in configs.enumerated() {
                         try Task.checkCancellation()
                         await progress("VPN · " + server.displayName + attempt(i, total: configs.count))
+                        let protected = try resolver.map { try ProtectedDNS(address: $0.address, outbound: VPNSelection.server(server).outbound) }
                         let upstream = try MihomoTorUpstreamRuntime(probeNode: server,
-                            port: LocalListenerPort.reserve(), route: route)
+                            port: LocalListenerPort.reserve(), route: route, probeDNS: protected)
                         let session: TorOverVPNSession
                         do {
                             session = try await TorOverVPNSession.start(mihomoBinary: engine, torBinary: tor,
@@ -172,8 +185,14 @@ struct TorProfileCheck {
                                 networkEnabled: networkEnabled)
                         } catch TorRuntimeError.bootstrapTimedOut { continue }
                         catch TorRuntimeError.processExited { continue }
-                        return try await verify(entry: server.displayName, socket: session.socket,
-                                                running: { await session.isRunning }, stop: { try await session.stop() })
+                        catch MihomoTorUpstreamError.processExited { continue }
+                        catch MihomoTorUpstreamError.listenerUnavailable { continue }
+                        do {
+                            return try await verify(entry: server.displayName, socket: session.socket,
+                                                    running: { await session.isRunning }, stop: { try await session.stop() })
+                        } catch Failure.rejected { continue }
+                        catch Failure.torStopped { continue }
+                        catch VPNReachabilityError.upstreamStopped { continue }
                     }
                     return nil
                 }
@@ -197,8 +216,12 @@ struct TorProfileCheck {
                 try await runtime.waitForBootstrap(timeout: timeout)
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
-            return try await verify(entry: "Current network", socket: runtime.socket,
-                                    running: { await runtime.isRunning }, stop: { try await runtime.stop() })
+            do {
+                return try await verify(entry: "Current network", socket: runtime.socket,
+                                        running: { await runtime.isRunning }, stop: { try await runtime.stop() })
+            } catch Failure.rejected { continue }
+            catch Failure.torStopped { continue }
+            catch VPNReachabilityError.upstreamStopped { continue }
         }
         throw Failure.noRoute
     }

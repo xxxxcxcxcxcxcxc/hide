@@ -10,8 +10,8 @@ fi
 
 print "Hide acceptance — $(git rev-parse --short HEAD)"
 print "macOS $(sw_vers -productVersion) · $(uname -m)"
-./scripts/run-preview.sh --package-only
-bundle="$PWD/.build/packaged/Hide Preview.app"
+./scripts/build-app.sh --package-only
+bundle="$PWD/.build/packaged/Hide.app"
 worker="$bundle/Contents/Helpers/HideTUNWorker"
 if [[ "$mode" == --live ]]; then
     "$worker" --check-system-host
@@ -30,7 +30,9 @@ fi
 if [[ "$mode" == --live ]]; then
     export HIDE_TEST_KEYCHAIN=1
 fi
-swift test
+# The integration fixtures launch independent copies of Mihomo and Tor.
+# Run them sequentially so startup deadlines measure each fixture in isolation.
+swift test --no-parallel
 /usr/bin/codesign --verify --deep --strict "$bundle"
 if [[ "$mode" == --offline ]]; then
     ./scripts/check-tun-worker.sh --offline

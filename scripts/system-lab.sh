@@ -44,18 +44,18 @@ case "$1" in
             print -u2 'Quit the existing Hide app before starting acceptance.'
             exit 1
         fi
-        if [[ "$1" == --launch || "$1" == --retry || "$1" == --acceptance ]]; then ./scripts/run-preview.sh --package-only; fi
-        bundle="$PWD/.build/packaged/Hide Preview.app"
+        if [[ "$1" == --launch || "$1" == --retry || "$1" == --acceptance ]]; then ./scripts/build-app.sh --package-only; fi
+        bundle="$PWD/.build/packaged/Hide.app"
         worker="$bundle/Contents/Helpers/HideTUNWorker"
         /usr/bin/codesign --verify --deep --strict "$bundle"
         if [[ "$1" == --resume ]]; then
             if ! "$worker" --check-system-host; then
-                print 'The preview can open for imports and connection checks. System activation requires a compatible default route.'
+                print 'Hide! can open for imports and connection checks. System activation requires a compatible default route.'
             fi
         else
             "$worker" --check-system-host
         fi
-        print 'Experimental VPN session. Quit other copies of Hide first.'
+        print 'VPN system session. Quit other copies of Hide first.'
         print 'To release a stranded block after the tunnel stops, run ./scripts/system-lab.sh --recover.'
         check_owner /Library/PrivilegedHelperTools
         if [[ "$1" == --resume || ( "$1" == --acceptance && -e "$helper" ) ]]; then

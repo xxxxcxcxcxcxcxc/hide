@@ -1,35 +1,133 @@
 import SwiftUI
 
+/// The same cropped orthographic globe is used before and during a connection.
+/// Locations are approximate observations; only a known Tor circuit has links.
 struct Globe: View {
-    let cities: [String]
+    let routes: [ObservedRoute]
     let accent: Color
-    var live = false
-    var blocked = false
-    private static let pins = ["London": (-0.12,51.5), "Frankfurt": (8.68,50.11),
-                               "Stockholm": (18.07,59.33), "Paris": (2.35,48.86)]
-    // Orthographic projection showing the Atlantic and Europe, using Natural Earth 1:50m land.
-    static func project(_ longitude: Double, _ latitude: Double) -> CGPoint {
-        let d = Double.pi / 180
-        let lat = latitude * d, lon = (longitude - 10) * d, center = 4 * d
-        return CGPoint(x: cos(lat) * sin(lon),
-                       y: sin(center) * cos(lat) * cos(lon) - cos(center) * sin(lat))
+    let emptyMessage: String
+    @State private var manualCamera: Camera?
+    @GestureState private var drag = CGSize.zero
+
+    private struct Camera: Equatable {
+        var longitude: Double = 10
+        var latitude: Double = 4
+
+        func shifted(_ offset: CGSize) -> Self {
+            .init(longitude: (longitude - offset.width * 0.22).truncatingRemainder(dividingBy: 360),
+                  latitude: min(89, max(-135, latitude + offset.height * 0.22)))
+        }
+
+        func project(_ longitude: Double, _ latitude: Double) -> Projection {
+            let degrees = Double.pi / 180
+            let lon = (longitude - self.longitude) * degrees
+            let lat = latitude * degrees, base = self.latitude * degrees
+            return .init(x: cos(lat) * sin(lon),
+                         y: sin(base) * cos(lat) * cos(lon) - cos(base) * sin(lat),
+                         z: sin(base) * sin(lat) + cos(base) * cos(lat) * cos(lon))
+        }
     }
-    static let land: Path = {
+
+    private struct Projection {
+        var x, y, z: Double
+        var point: CGPoint { CGPoint(x: x, y: y) }
+        var visible: Bool { z >= 0 }
+        var angle: Double { atan2(y, x) }
+        func crossing(to other: Self) -> Double {
+            let t = z / (z - other.z)
+            return atan2(y + t * (other.y - y), x + t * (other.x - x))
+        }
+    }
+
+    private static func rings(_ resource: String) -> [[[Double]]] {
         #if SWIFT_PACKAGE
         let bundle = Bundle.module
         #else
         let bundle = Bundle.main
         #endif
-        guard let url = bundle.url(forResource: "coast", withExtension: "json"),
+        guard let url = bundle.url(forResource: resource, withExtension: "json"),
               let data = try? Data(contentsOf: url),
-              let rings = try? JSONDecoder().decode([[[Double]]].self, from: data) else { return Path() }
+              let rings = try? JSONDecoder().decode([[[Double]]].self, from: data) else { return [] }
+        return rings
+    }
+
+    private static let defaultLand: Path = {
         var result = Path()
-        for ring in rings {
-            result.addLines(ring.map { project($0[0], $0[1]) })
+        for ring in rings("coast") {
+            let points = ring.compactMap { coordinates in
+                coordinates.count == 2 ? Camera().project(coordinates[0], coordinates[1]).point : nil
+            }
+            guard !points.isEmpty else { continue }
+            result.addLines(points)
             result.closeSubpath()
         }
         return result
     }()
+    private static let worldLand = rings("world-coast")
+
+    private var automaticCamera: Camera {
+        let places = routes.flatMap(\.places).compactMap { $0 }
+        let original = Camera()
+        // Keep the familiar Atlantic/Europe composition when the observations fit.
+        if places.allSatisfy({ place in
+            let p = original.project(place.longitude, place.latitude)
+            return p.visible && abs(p.x) < 0.8 && p.y < -0.55
+        }) { return original }
+        guard let first = places.first else { return original }
+        let d = Double.pi / 180
+        let sum = places.reduce((x: 0.0, y: 0.0, z: 0.0)) { result, place in
+            let lon = place.longitude * d, lat = place.latitude * d
+            return (result.x + cos(lat) * cos(lon), result.y + cos(lat) * sin(lon), result.z + sin(lat))
+        }
+        let length = hypot(hypot(sum.x, sum.y), sum.z)
+        let longitude = length > 0.01 ? atan2(sum.y, sum.x) / d : first.longitude
+        let latitude = length > 0.01 ? atan2(sum.z, hypot(sum.x, sum.y)) / d : first.latitude
+        return .init(longitude: longitude, latitude: latitude - 45)
+    }
+
+    private var camera: Camera { (manualCamera ?? automaticCamera).shifted(drag) }
+
+    private func land(camera: Camera) -> Path {
+        if camera == Camera() { return Self.defaultLand }
+        var path = Path()
+        for ring in Self.worldLand {
+            let points = ring.compactMap { coordinates in
+                coordinates.count == 2 ? camera.project(coordinates[0], coordinates[1]) : nil
+            }
+            guard points.contains(where: \.visible), let previous = points.last else { continue }
+            func horizonPoint(_ angle: Double) -> CGPoint { CGPoint(x: cos(angle), y: sin(angle)) }
+            func arc(from: Double, to: Double) {
+                let delta = atan2(sin(to - from), cos(to - from))
+                let steps = max(1, Int(ceil(abs(delta) * 24)))
+                for step in 1...steps {
+                    path.addLine(to: horizonPoint(from + delta * Double(step) / Double(steps)))
+                }
+            }
+            path.move(to: previous.visible ? previous.point : horizonPoint(previous.angle))
+            var prior = previous
+            for point in points {
+                if prior.visible && point.visible { path.addLine(to: point.point) }
+                else if prior.visible {
+                    let crossing = prior.crossing(to: point)
+                    path.addLine(to: horizonPoint(crossing))
+                    arc(from: crossing, to: point.angle)
+                } else if point.visible {
+                    let crossing = prior.crossing(to: point)
+                    arc(from: prior.angle, to: crossing)
+                    path.addLine(to: point.point)
+                } else { arc(from: prior.angle, to: point.angle) }
+                prior = point
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    private struct LabelPin {
+        let place: GeoPlace
+        let point: CGPoint
+        let exit: Bool
+    }
 
     var body: some View {
         Canvas { context, size in
@@ -39,63 +137,106 @@ struct Globe: View {
                                                 width: 2 * radius, height: 2 * radius))
             let transform = CGAffineTransform(translationX: center.x, y: center.y)
                 .scaledBy(x: radius, y: radius)
-            let area = Self.land.applying(transform)
+            let camera = camera
+            let area = land(camera: camera).applying(transform)
             var geography = context
             geography.clip(to: sphere)
             geography.fill(sphere, with: .radialGradient(
                 Gradient(colors: [.primary.opacity(0.17), .primary.opacity(0.035), .primary.opacity(0.02)]),
-                center: CGPoint(x: center.x - radius * 0.22, y: 16),
-                startRadius: 0,
-                endRadius: radius * 1.18
-            ))
+                center: CGPoint(x: center.x - radius * 0.22, y: 16), startRadius: 0, endRadius: radius * 1.18))
             geography.fill(area, with: .linearGradient(
                 Gradient(colors: [.primary.opacity(0.18), .primary.opacity(0.07)]),
-                startPoint: CGPoint(x: center.x, y: 24),
-                endPoint: CGPoint(x: center.x, y: size.height)
-            ))
+                startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)))
             geography.stroke(area, with: .color(.primary.opacity(0.32)), lineWidth: 0.65)
             context.stroke(sphere, with: .linearGradient(
                 Gradient(colors: [.primary.opacity(0.57), .primary.opacity(0.19), .clear]),
-                startPoint: CGPoint(x: center.x, y: 24),
-                endPoint: CGPoint(x: center.x, y: size.height)
-            ), lineWidth: 1.15)
-            let tint = accent
-            var previous: CGPoint?
-            for city in cities {
-                guard let (lon, lat) = Self.pins[city] else { continue }
-                let point = Self.project(lon, lat).applying(transform)
-                if let previous {
-                    var path = Path()
-                    path.move(to: previous)
-                    path.addQuadCurve(to: point, control: CGPoint(x: (previous.x + point.x)/2,
-                                                                 y: min(point.y, previous.y) - 36))
-                    context.stroke(path, with: .color(tint.opacity(0.18)), lineWidth: 5)
-                    context.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)), lineWidth: 1.15)
+
+            var pins = [LabelPin]()
+            for route in routes {
+                var previous: CGPoint?
+                for location in route.places {
+                    guard let place = location else { previous = nil; continue }
+                    let projection = camera.project(place.longitude, place.latitude)
+                    guard projection.visible else { previous = nil; continue }
+                    let point = projection.point.applying(transform)
+                    if route.kind == .circuit, let previous, hypot(point.x - previous.x, point.y - previous.y) > 2 {
+                        var path = Path()
+                        path.move(to: previous)
+                        path.addQuadCurve(to: point, control: CGPoint(x: (previous.x + point.x) / 2,
+                                                                     y: min(point.y, previous.y) - 36))
+                        geography.stroke(path, with: .color(accent.opacity(0.18)), lineWidth: 5)
+                        geography.stroke(path, with: .color(accent), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                    }
+                    previous = point
+                    guard point.x >= 6, point.x <= size.width - 6, point.y >= 6, point.y <= size.height - 6 else { continue }
+                    if !pins.contains(where: { hypot($0.point.x - point.x, $0.point.y - point.y) < 5 }) {
+                        pins.append(.init(place: place, point: point, exit: route.kind == .exit))
+                    }
                 }
-                previous = point
-                context.fill(Path(ellipseIn: CGRect(x: point.x-9,y: point.y-9,width: 18,height: 18)),
-                             with: .color(tint.opacity(0.25)))
-                context.fill(Path(ellipseIn: CGRect(x: point.x-5,y: point.y-5,width: 10,height: 10)), with: .color(tint))
-                context.fill(Path(ellipseIn: CGRect(x: point.x-3,y: point.y-3,width: 6,height: 6)), with: .color(.white))
-                let left = city == "London" || city == "Paris"
-                let offset: CGFloat = left ? -17 : 17
-                var leader = Path()
-                leader.move(to: CGPoint(x: point.x + (left ? -5 : 5), y: point.y - 4))
-                leader.addLine(to: CGPoint(x: point.x + offset, y: point.y - 15))
-                context.stroke(leader, with: .color(.primary.opacity(0.7)), lineWidth: 1)
-                context.draw(Text(city).font(.system(size: 12, weight: .medium)), at: CGPoint(x: point.x + offset, y: point.y - 18),
-                             anchor: left ? .trailing : .leading)
+            }
+            var occupied = [CGRect(x: 0, y: 0, width: 126, height: 52)]
+            for pin in pins {
+                let point = pin.point
+                context.fill(Path(ellipseIn: CGRect(x: point.x - 9, y: point.y - 9, width: 18, height: 18)),
+                             with: .color(accent.opacity(0.25)))
+                let marker = Path(ellipseIn: CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10))
+                if pin.exit { context.stroke(marker, with: .color(accent), lineWidth: 2) }
+                else { context.fill(marker, with: .color(accent)) }
+                context.fill(Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)), with: .color(.white))
+                let label = context.resolve(Text(pin.place.title).font(.system(size: 12, weight: .medium)))
+                let labelSize = label.measure(in: CGSize(width: 175, height: 24))
+                let leftFirst = point.x > size.width * 0.55
+                let sides = leftFirst ? [-1.0, 1.0] : [1.0, -1.0]
+                for offsetY in [-18.0, 18.0] {
+                    var found = false
+                    for side in sides {
+                        let anchor = CGPoint(x: point.x + side * 17, y: point.y + offsetY)
+                        let rect = CGRect(x: side < 0 ? anchor.x - labelSize.width : anchor.x,
+                                          y: anchor.y - labelSize.height / 2, width: labelSize.width, height: labelSize.height)
+                        guard CGRect(x: 5, y: 5, width: size.width - 10, height: size.height - 10).contains(rect),
+                              !occupied.contains(where: { $0.intersects(rect) }) else { continue }
+                        var leader = Path()
+                        leader.move(to: CGPoint(x: point.x + side * 5, y: point.y + (offsetY < 0 ? -4 : 4)))
+                        leader.addLine(to: anchor)
+                        context.stroke(leader, with: .color(.primary.opacity(0.7)), lineWidth: 1)
+                        context.draw(label, at: anchor, anchor: side < 0 ? .trailing : .leading)
+                        occupied.append(rect.insetBy(dx: -4, dy: -3))
+                        found = true
+                        break
+                    }
+                    if found { break }
+                }
             }
         }
+        .frame(height: 300)
         .background(.primary.opacity(0.035))
-        .overlay {
-            if cities.isEmpty {
-                Text(live && !blocked ? "Geographic route unavailable" : "Blocked by profile")
-                    .padding().background(.regularMaterial, in: Capsule())
+        .contentShape(Rectangle())
+        .gesture(DragGesture().updating($drag) { value, state, _ in state = value.translation }
+            .onEnded { value in manualCamera = (manualCamera ?? automaticCamera).shifted(value.translation) })
+        .overlay(alignment: .bottomTrailing) {
+            if routes.isEmpty {
+                Text(emptyMessage)
+                    .font(.callout)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if manualCamera != nil {
+                Button { manualCamera = nil } label: {
+                    Image(systemName: "location.viewfinder")
+                        .frame(width: 30, height: 30)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain).padding(12)
+                .help("Recenter globe")
+                .accessibilityLabel("Recenter globe")
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel(live ? (blocked ? "Blocked by profile" : "Geographic route unavailable") :
-            (cities.isEmpty ? "Illustrative route, blocked by profile" : "Illustrative route, " + cities.joined(separator: " to ")))
+        .accessibilityLabel(routes.isEmpty ? emptyMessage : routes.map { $0.title + " " + $0.summary }.joined(separator: ". "))
     }
 }

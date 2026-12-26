@@ -16,6 +16,8 @@ struct TorProfileCheckView: View {
     @State private var request: UUID?
     @State private var message = ""
     @State private var publicBridges = true
+    @State private var advanced = false
+    private var systemMode: Bool { connection != nil }
     private var canDiscover: Bool {
         connection?.phase != .blocked && connection?.phase != .failed &&
         identity.profile.bridges == .automatic && TorDirectRuntime.preferredObfs4() != nil
@@ -33,7 +35,7 @@ struct TorProfileCheckView: View {
                     .frame(width: 42, height: 42)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(udp ? "Check both routes" : "Check Tor route").font(.title2.bold())
+                    Text(systemMode ? "Connect to Tor" : (udp ? "Check both routes" : "Check Tor route")).font(.title2.bold())
                     Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -43,14 +45,14 @@ struct TorProfileCheckView: View {
                 }.fixedSize()
             }
             Text(chained
-                 ? "Tor connects through a saved VPN server. Auto checks saved VPN carriers before attempting Tor. The selected Tor endpoint is requested through Tor."
-                 : "Tor connects over your current network. Your provider may see Tor traffic.")
+                 ? "Tor connects through a verified VPN server. Automatic selection checks available servers before connecting."
+                 : "Tor connects over your current network. Your provider may see Tor entry traffic.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LabeledContent("Bridges", value: identity.profile.bridges.rawValue)
             if identity.profile.bridges != .off {
                 Text(identity.profile.bridges == .automatic
                      ? "Automatic tries saved bridges first, then discovered or bundled public obfs4 bridges."
-                     : "Manual uses the saved vanilla and obfs4 bridges for this identity.")
+                     : chained ? "Manual uses saved vanilla, obfs4 and WebTunnel bridges." : "Manual uses saved numeric vanilla and obfs4 bridges.")
                     .font(.callout).foregroundStyle(.secondary)
                 if canDiscover {
                     Toggle("Automatically discover public obfs4 bridges", isOn: $publicBridges)
@@ -68,13 +70,21 @@ struct TorProfileCheckView: View {
                 }
             }
             Divider()
-            ProfileCheckFields(inputs: $inputs, udp: udp, needsVPN: needsEngine)
-                .disabled(request != nil || systemEngine != nil)
-                .onChange(of: inputs) { report = nil; message = "" }
-            Text(udp
-                 ? "HTTPS uses Tor. UDP uses a separate VPN path. The two services may see different IPs. System routes stay unchanged."
-                 : "This checks one HTTPS request through Tor. UDP and system routes stay unchanged. The session closes after the check.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if systemMode {
+                Text(udp ? "TCP and DNS use Tor. UDP uses the selected VPN." : "TCP and DNS use Tor. UDP is blocked.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                DisclosureGroup("Advanced connection checks", isExpanded: $advanced) {
+                    ProfileCheckFields(inputs: $inputs, udp: udp, needsVPN: needsEngine)
+                        .padding(.top, 6)
+                }
+                .disabled(systemEngine != nil)
+            } else {
+                ProfileCheckFields(inputs: $inputs, udp: udp, needsVPN: needsEngine)
+                    .disabled(request != nil)
+                    .onChange(of: inputs) { report = nil; message = "" }
+                Text(udp ? "HTTPS uses Tor and UDP uses a separate VPN. System routes stay unchanged." : "The HTTPS check uses Tor and closes the temporary session when finished.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let report {
                 Divider()
                 LabeledContent("HTTPS 204 · Tor entry", value: report.entry).lineLimit(2)
@@ -82,33 +92,35 @@ struct TorProfileCheckView: View {
                     LabeledContent("UDP reply · VPN", value: server).lineLimit(2)
                 }
             }
-            if let connection, SystemConnection.enabled {
-                Button("Connect system tunnel…") { confirmingSystem = true }
-                    .disabled(connection.busy || request != nil || systemEngine != nil || !inputs.ready(udp: udp))
-                Text(chained ? "The system lab uses the Tor entry VPN and the selected UDP VPN if enabled. DNS goes through Tor." : "Direct system Tor uses a numeric bridge or observed public entry relays. DNS goes through Tor. Hybrid uses the selected VPN for UDP.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if !message.isEmpty {
                 Text(message).font(.callout.weight(.medium)).lineLimit(4).truncationMode(.middle)
             }
             HStack {
-                if request != nil {
+                if request != nil || systemEngine != nil {
                     ProgressView().controlSize(.small)
-                    Text("Checking routes…").foregroundStyle(.secondary)
+                    Text(systemMode ? "Preparing connection…" : "Checking routes…").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { request = nil; message = "Cancelled" }
+                    Button("Cancel") { request = nil; systemEngine = nil; message = "Cancelled" }
                 } else {
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(needsEngine && PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check Tor route") {
-                        message = ""
-                        report = nil
-                        connectRequested = false
-                        if needsEngine {
-                            if let bundled = PinnedMihomo.bundled { engine = bundled; request = UUID() } else { choosing = true }
-                        } else { request = UUID() }
+                    if let connection {
+                        Button(connection.phase == .blocked || connection.phase == .failed ? "Reconnect" : "Connect") {
+                            confirmingSystem = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(connection.busy || !inputs.ready(udp: udp))
+                    } else {
+                        Button(needsEngine && PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check Tor route") {
+                            message = ""
+                            report = nil
+                            connectRequested = false
+                            if needsEngine {
+                                if let bundled = PinnedMihomo.bundled { engine = bundled; request = UUID() } else { choosing = true }
+                            } else { request = UUID() }
+                        }
+                        .buttonStyle(.borderedProminent).disabled(!inputs.ready(udp: udp))
                     }
-                    .buttonStyle(.borderedProminent).disabled(systemEngine != nil || !inputs.ready(udp: udp))
                 }
             }
         }
@@ -119,7 +131,7 @@ struct TorProfileCheckView: View {
                 else { connectRequested = true; choosing = true }
             }
         } message: {
-            Text("The experimental system tunnel requires the installed helper, gVisor, numeric HTTPS DNS and a physical uplink. The connection verifies required routes before applying the system guard. Existing network connections will be interrupted while firewall state is cleared.")
+            Text("Hide! will verify the routes and may ask for administrator approval. Existing connections will be interrupted while the firewall applies the system tunnel.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { selection in
             guard case .success(let url) = selection else { return }
@@ -172,7 +184,7 @@ struct TorProfileCheckView: View {
                 case TorRuntimeError.invalidBinary: "Bundled Tor is unavailable. Install Tor with Homebrew for development."
                 case TorConfigurationError.bridgesUnavailable: "No usable bridges. Add one in Tor Bridges or change the policy."
                 case TorConfigurationError.transportUnavailable:
-                    "Use vanilla or obfs4 with the bundled transport or Homebrew obfs4proxy."
+                    "Use vanilla or obfs4 for direct Tor. WebTunnel requires Tor over VPN with bundled Lyrebird."
                 case TorProfileCheck.Failure.directoryUnavailable: "Cannot load the public list. Add a saved bridge or retry."
                 case TorProfileCheck.Failure.missingVPN: "Import a VPN server in Servers first."
                 case TorProfileCheck.Failure.noUDP: "No eligible VPN server returned the UDP probe."
@@ -202,6 +214,7 @@ struct TorProfileCheckView: View {
                 message = "Tor and gVisor are required for this system session."
                 return
             }
+            try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
             message = "Reading saved credentials from Keychain…"
             let (resolver, candidates, bridges) = try await IdentityVault.perform { [identity] in
                 let resolver = try CustomDNS.effective(identity: identity.id)
@@ -215,7 +228,7 @@ struct TorProfileCheckView: View {
             if chained && !(publicBridges && canDiscover) {
                 _ = try check.configurations()
             } else if !chained && identity.profile.bridges != .off {
-                let plugin = TorDirectRuntime.preferredObfs4()
+                let plugin = TorDirectRuntime.preferredObfs4(tor: tor)
                 let saved = bridges.contains { $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil) }
                 let automatic = identity.profile.bridges == .automatic && plugin != nil && (!TorBridgeDirectory.bundled().isEmpty || (publicBridges && canDiscover))
                 guard identity.profile.bridges != .off, saved || automatic else {
@@ -226,6 +239,8 @@ struct TorProfileCheckView: View {
             connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
                                   resolver: resolver, echo: inputs.echo, allowBootstrap: inputs.allowBootstrap, includePublicBridges: publicBridges && canDiscover)
             dismiss()
+        } catch let error as SystemHelper.Failure {
+            if !Task.isCancelled { message = error.message }
         } catch {
             if !Task.isCancelled { message = "Cannot prepare Tor. Review Keychain access, saved servers, DNS and bridges." }
         }

@@ -17,32 +17,35 @@ extension TorProfileCheck {
         try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
         var plan = self
         if includePublicBridges && plan.canDiscoverPublicBridges { try await plan.addPublicBridges() }
-        let plugin = TorDirectRuntime.preferredObfs4()
+        let plugin = TorDirectRuntime.preferredObfs4(tor: tor)
         let bundled = plan.automaticDirectory
         let entries: [TorBridge?]
         if profile.bridges == .off {
             entries = [nil]
         } else {
-            entries = try TorBridgeCandidates(saved: bridges.filter {
-                $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil)
-            }, bundled: bundled, managedTransportsAvailable: plugin != nil).bridges.map(Optional.some)
+            let eligible = bridges.filter(plan.supports)
+            if profile.bridges == .manual, eligible.count != bridges.count {
+                throw TorConfigurationError.transportUnavailable
+            }
+            if profile.bridges == .manual {
+                guard !eligible.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
+                entries = eligible.map(Optional.some)
+            } else {
+                entries = try TorBridgeCandidates(saved: eligible, bundled: bundled,
+                    managedTransportsAvailable: plugin != nil).bridges.map(Optional.some)
+            }
         }
         var udpNode: ImportedNode?
         var udpRoute: TransportRoute?
         if profile.policy.udp {
             guard let echo else { throw Failure.missingEcho }
             try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
-            let result = try await candidates.firstSuccess(for: .udp, selected: nil, limit: candidates.nodes.count) { node -> (ImportedNode, TransportRoute)? in
-                try await candidates.withServerRoute(node: node, selected: candidates.preferences.udp,
-                                                     resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) { pinned, route in
-                    guard let route, route.interface.hasPrefix("en"), await starting() else { return nil }
-                    guard try await UDPReachability.verifyPacket(node: pinned, engine: engine, target: echo,
-                                                                   route: route, tunnel: tunnel) else { return nil }
-                    return (pinned, route)
-                }
-            }
-            guard let result else { throw Failure.noUDP }
-            (udpNode, udpRoute) = result.value
+            let checks = try await VPNServerHealth.scan(candidates: candidates, policy: profile.policy,
+                engine: engine, resolver: resolver, endpoint: endpoint, target: echo, tunnel: tunnel,
+                allowBootstrap: allowBootstrap, isRunning: { await starting() })
+            guard let result = VPNServerHealth.rankedUDP(checks).first(where: { $0.route?.interface.hasPrefix("en") == true }),
+                  let route = result.route else { throw Failure.noUDP }
+            (udpNode, udpRoute) = (result.node, route)
         }
         let dns = try ProtectedDNS(address: resolver.address, outbound: Route.tor.rawValue)
         for bridge in entries {
@@ -50,7 +53,8 @@ extension TorProfileCheck {
             let fixed = try bridge?.directEndpoint()
             let route: TransportRoute
             if let fixed {
-                route = try await TransportRoute.lookup(fixed.address)
+                do { route = try await TransportRoute.lookup(fixed.address) }
+                catch is TransportRoute.Failure { continue }
             } else if let udpRoute {
                 route = udpRoute
             } else {
@@ -76,10 +80,23 @@ extension TorProfileCheck {
                     torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port)
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
+            catch MihomoTorUpstreamError.processExited { continue }
+            catch MihomoTorUpstreamError.listenerUnavailable { continue }
             do {
                 guard let socket = await session.socket,
                       try await VPNReachability.throughTor(self.endpoint, socket: socket,
-                                                           isRunning: { await session.isRunning }) else { throw Failure.rejected }
+                                                           isRunning: { await session.isRunning }) else {
+                    try await session.stop()
+                    continue
+                }
+            } catch VPNReachabilityError.upstreamStopped {
+                try await session.stop()
+                continue
+            } catch {
+                try await session.stop()
+                throw error
+            }
+            do {
                 guard await starting() else { throw CancellationError() }
                 let endpoints: Set<PacketFilterPolicy.Endpoint>
                 if let fixed {

@@ -38,7 +38,9 @@ struct TorBridgeSettings: View {
                            TorDirectRuntime.preferredTor() == nil ? "Unavailable" : "Local Tor runtime")
             if mode.wrappedValue == .automatic {
                 LabeledContent("Public bridge catalog", value: "\(TorBridgeDirectory.bundled().count) bundled entries")
-                Text("Live bridge discovery runs automatically when checking or connecting a Tor profile.")
+            }
+            if saved.contains(where: { $0.transport == .webtunnel }) {
+                Text("WebTunnel is available through Tor over VPN with bundled Lyrebird. Direct Tor uses numeric vanilla or obfs4 bridges.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Divider()
@@ -107,7 +109,7 @@ struct TorBridgeSettings: View {
 
     private var policyDescription: String {
         switch mode.wrappedValue {
-        case .off: "This profile would connect to Tor without bridges."
+        case .off: "Connect to Tor without bridges."
         case .automatic: "Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority."
         case .manual: "Use the bridges saved for this identity when Tor is available."
         }

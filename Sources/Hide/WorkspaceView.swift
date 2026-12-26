@@ -78,6 +78,9 @@ struct WorkspaceView: View {
         .tint(model.preferences.appearance.accent)
         .frame(minWidth: 720, maxWidth: .infinity, minHeight: 535, maxHeight: .infinity)
         .disabled(model.removingIdentity)
+        .task(id: model.refreshIdentity) {
+            if let id = model.refreshIdentity { await model.refreshSubscriptions(identity: id) }
+        }
         .sheet(item: $model.sheet) { sheet in
             if sheet == .importProfile {
                 ImportProfile(model: model, identity: model.identity)
@@ -238,7 +241,7 @@ struct WorkspaceView: View {
         case .servers:
             ImportedServers(identity: model.identity,
                 prefilledAddress: model.subscriptionDraft?.identity == model.identity.id ? model.subscriptionDraft?.address : nil,
-                onPrefillUsed: { model.subscriptionDraft = nil })
+                onPrefillUsed: { model.subscriptionDraft = nil }, failedRefreshes: model.subscriptionRefreshErrors)
                 .id("\(model.identity.id)-\(model.serverRevision)")
                 .padding(18).hidePanel()
             Button("Import manual server…") { model.sheet = .importProfile }
@@ -621,13 +624,18 @@ private struct Overview: View {
     @Bindable var model: Workspace
     @State private var compactRoute = false
     @State private var checkingProfile = false
-    private var checkTitle: String {
-        guard profile.policy.tcp.usesTor else { return SystemConnection.enabled ? "Connect VPN…" : "Check VPN profile…" }
-        return profile.policy.udp ? "Check both routes…" : "Check Tor route…"
-    }
     private var profile: ConnectionProfile { model.identity.profile }
     private var cities: [String] { model.connection.active ? [] : profile.policy.cities(forUDP: model.forUDP, server: profile.server) }
     private var blocked: Bool { model.forUDP && !profile.policy.udp }
+    private var illustrativeRoutes: [ObservedRoute] {
+        let pins = [
+            "London": GeoPlace(city: "London", country: "UK", latitude: 51.5, longitude: -0.12),
+            "Paris": GeoPlace(city: "Paris", country: "France", latitude: 48.86, longitude: 2.35),
+            "Frankfurt": GeoPlace(city: "Frankfurt", country: "Germany", latitude: 50.11, longitude: 8.68),
+            "Stockholm": GeoPlace(city: "Stockholm", country: "Sweden", latitude: 59.33, longitude: 18.07)
+        ]
+        return cities.isEmpty ? [] : [.init(title: "Illustrative route", places: cities.map { pins[$0] })]
+    }
     private var observedRoutes: [String] {
         (model.connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }
             .map { model.connection.routeName($0.outbound) }
@@ -645,7 +653,7 @@ private struct Overview: View {
         }
         return (model.connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }.compactMap { route in
             guard let location = model.connection.vpnLocations[route.outbound] else { return nil }
-            return ObservedRoute(title: model.connection.routeName(route.outbound) + " · endpoint estimate", places: [location])
+            return ObservedRoute(title: model.connection.routeName(route.outbound) + " · endpoint estimate", places: [location], kind: .carrier)
         }
     }
 
@@ -676,8 +684,8 @@ private struct Overview: View {
             } else if model.connection.active && !geographicRoutes.isEmpty {
                 ObservedGlobe(routes: geographicRoutes, accent: model.preferences.appearance.accent)
             } else {
-                Globe(cities: cities, accent: model.preferences.appearance.accent, live: model.connection.active, blocked: blocked)
-                    .frame(height: 300)
+                Globe(routes: illustrativeRoutes, accent: model.preferences.appearance.accent,
+                      emptyMessage: blocked ? "Blocked by profile" : "No observed locations")
             }
         }
             .overlay(alignment: .topLeading) {
@@ -692,7 +700,7 @@ private struct Overview: View {
                 .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
-                if geographicRoutes.isEmpty || compactRoute {
+                if compactRoute || !illustrativeRoutes.isEmpty {
                     Text(model.connection.active ? (geographicRoutes.isEmpty ? "Live flows · no city data" : "Observed location estimates") : "Illustrative route")
                         .font(.callout)
                         .padding(.horizontal, 10)
@@ -717,7 +725,7 @@ private struct Overview: View {
         }
         .disabled(model.connection.busy)
         HStack {
-            Button(checkTitle) {
+            Button("Connect \(profile.policy.title)…") {
                 checkingProfile = true
             }
             .disabled(model.connection.busy)

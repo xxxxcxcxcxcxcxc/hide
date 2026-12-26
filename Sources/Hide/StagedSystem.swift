@@ -57,6 +57,9 @@ struct StagedSystemSelection: Sendable {
             let catalog = identity.profile.bridges == .automatic && plugin != nil
                 ? Array((publicCatalog.shuffled() + TorBridgeDirectory.bundled().shuffled()).prefix(32)) : []
             let eligible = bridges.filter { $0.transport == .vanilla || ($0.transport == .obfs4 && plugin != nil) }
+            if identity.profile.bridges == .manual, eligible.count != bridges.count {
+                throw TorConfigurationError.transportUnavailable
+            }
             guard let pool = try? TorBridgeCandidates(saved: eligible, bundled: catalog,
                                                            managedTransportsAvailable: plugin != nil).bridges,
                   let selected = pool.first else { throw Failure.requiresBridge }
@@ -198,15 +201,16 @@ extension StagedSystemSelection {
                     if policy.tcp == .chained {
                         guard case .server(let node) = vpn.candidates.route(for: .tcp, verified: vpn.verified),
                               let observed = baseline[node.server] else { throw VPNProfileCheck.Failure.noTCP }
-                        upstream = try MihomoTorUpstreamRuntime(probeNode: node, port: entryPort, route: observed)
+                        let carrierDNS = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+                        upstream = try MihomoTorUpstreamRuntime(probeNode: node, port: entryPort, route: observed,
+                                                               probeDNS: carrierDNS)
                         let saved = identity.profile.bridges == .off ? [] :
                             try await IdentityVault.perform { [id = identity.id] in
                                 try IdentityVault.load([TorBridge].self, secret: .bridges, identity: id) ?? []
                             }
                         var plan = TorProfileCheck(profile: identity.profile, bridges: saved, tor: tor, endpoint: endpoint)
                         if plan.canDiscoverPublicBridges {
-                            let protected = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
-                            try await plan.addPublicBridgesThroughVPN(node: node, engine: engine, route: observed, resolver: protected)
+                            try await plan.addPublicBridgesThroughVPN(node: node, engine: engine, route: observed, resolver: carrierDNS)
                         }
                         configs = try plan.configurations()
                         torRoute = .torOverVPN
@@ -229,10 +233,20 @@ extension StagedSystemSelection {
                                 mihomo: upstream, torConfiguration: config, bootstrapTimeout: .seconds(30), packetPort: packetPort)
                         } catch TorRuntimeError.bootstrapTimedOut { continue }
                         catch TorRuntimeError.processExited { continue }
+                        catch MihomoTorUpstreamError.processExited { continue }
+                        catch MihomoTorUpstreamError.listenerUnavailable { continue }
                         await holder.set(session)
-                        guard let socket = await session.socket,
-                              try await VPNReachability.throughTor(endpoint, socket: socket,
-                                isRunning: { await session.isRunning }) else { throw TorProfileCheck.Failure.rejected }
+                        do {
+                            guard let socket = await session.socket,
+                                  try await VPNReachability.throughTor(endpoint, socket: socket,
+                                    isRunning: { await session.isRunning }) else {
+                                try await holder.stop()
+                                continue
+                            }
+                        } catch VPNReachabilityError.upstreamStopped {
+                            try await holder.stop()
+                            continue
+                        }
                         guard await starting() else { throw CancellationError() }
                         for (address, observed) in baseline {
                             guard try await TransportRoute.lookup(address) == observed else { throw TransportRoute.Failure.changed }

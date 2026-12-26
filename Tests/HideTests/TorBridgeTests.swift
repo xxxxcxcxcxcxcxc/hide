@@ -55,11 +55,14 @@ private let fingerprint = String(repeating: "A", count: 40)
 
     let web = try TorBridge.parseList("webtunnel 192.0.2.20:443 \(fingerprint) url=https://bridge.example/")
     let bridged = TorClientConfiguration(
-        bridgePolicy: .manual, savedBridges: web, bundledBridges: [], transportExecutable: nil
+        bridgePolicy: .manual, savedBridges: web, bundledBridges: [], transportExecutable: URL(fileURLWithPath: "/tmp/lyrebird")
     )
     #expect(throws: TorConfigurationError.upstreamRequiresNativeTor) {
-        try bridged.render(dataDirectory: directory, socksPort: 19052, upstream: upstream)
+        try bridged.render(dataDirectory: directory, socksPort: 19052)
     }
+    let throughVPN = try bridged.render(dataDirectory: directory, socksPort: 19052, upstream: upstream)
+    #expect(throughVPN.contains("ClientTransportPlugin webtunnel exec /tmp/lyrebird"))
+    #expect(throughVPN.contains("Socks5Proxy 127.0.0.1:19051"))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil,
@@ -113,7 +116,8 @@ func torAcceptsTheNormalizedBridgeConfiguration() throws {
         bridgePolicy: .manual, savedBridges: web, bundledBridges: [], transportExecutable: nil
     )
     #expect(throws: TorConfigurationError.transportUnavailable) {
-        try missingTransport.render(dataDirectory: directory, socksPort: 9050)
+        let upstream = try TorSOCKSUpstream(port: 19051, username: "test", password: "example")
+        _ = try missingTransport.render(dataDirectory: directory, socksPort: 9050, upstream: upstream)
     }
 }
 
@@ -344,7 +348,7 @@ import SwiftUI
 @Test(.enabled(if: TorDirectRuntime.preferredObfs4() != nil && ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
 func managedObfs4UsesAuthenticatedSOCKSUpstream() async throws {
     let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
-    let plugin = try #require(TorDirectRuntime.preferredObfs4())
+    let plugin = try #require(TorDirectRuntime.preferredObfs4(tor: binary))
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/tor_managed_proxy_witness.py")
     let witness = Process()

@@ -4,14 +4,17 @@ struct TorBridgeCandidates {
     static let maximumAttemptsPerSource = 4
     let bridges: [TorBridge]
 
-    init(saved: [TorBridge], bundled: [TorBridge], managedTransportsAvailable: Bool) throws {
+    init(saved: [TorBridge], bundled: [TorBridge], managedTransportsAvailable: Bool,
+         webTunnelAvailable: Bool = false) throws {
         let saved = try TorBridge.parseList(saved.map(\.line).joined(separator: "\n"))
         let bundled = try TorBridge.parseList(bundled.map(\.line).joined(separator: "\n"))
         guard !saved.isEmpty || !bundled.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
         var seen = Set<String>()
         func select(_ entries: [TorBridge]) -> [TorBridge] {
             var result = [TorBridge]()
-            for bridge in entries where bridge.transport == .vanilla || (managedTransportsAvailable && bridge.transport == .obfs4) {
+            for bridge in entries where bridge.transport == .vanilla ||
+                (managedTransportsAvailable && bridge.transport == .obfs4) ||
+                (webTunnelAvailable && bridge.transport == .webtunnel) {
                 if seen.insert(bridge.line).inserted { result.append(bridge) }
                 if result.count == Self.maximumAttemptsPerSource { break }
             }

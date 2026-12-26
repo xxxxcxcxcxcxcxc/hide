@@ -120,10 +120,14 @@ def wait_for_port(process, port):
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline and process.poll() is None:
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                return
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5) as control:
+                # The port opens before the mixed listener can serve SOCKS.
+                control.sendall(b"\x05\x01\x00")
+                if control.recv(2) == b"\x05\x00":
+                    return
         except OSError:
-            time.sleep(0.05)
+            pass
+        time.sleep(0.05)
     raise RuntimeError("Mihomo did not open its local listener")
 
 

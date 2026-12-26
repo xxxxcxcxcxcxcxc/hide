@@ -470,7 +470,7 @@ enum MihomoImportError: LocalizedError {
         case .unsupportedStructure: "Duplicate keys, aliases, anchors and deeply nested configurations are unsupported."
         case .missingProxies: "The file must contain between 1 and 128 entries in a proxies list."
         case .noSupportedNodes, .unsupportedNode:
-            "No supported proxies were found. Check the Preview import formats in the README."
+            "No supported proxies were found. Check the supported import formats in the README."
         }
     }
 }

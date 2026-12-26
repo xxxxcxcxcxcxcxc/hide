@@ -88,16 +88,18 @@ struct SubscriptionImport: Identifiable {
     let subscription: VPNSubscription
     let path: Path
 
-    func download(identity: UUID, nodes: [ImportedNode]) async throws -> SubscriptionDownload.Result {
+    func download(identity: UUID, nodes: [ImportedNode], scheduled: Bool = false) async throws -> SubscriptionDownload.Result {
         let device = try await subscription.deviceBinding ? SubscriptionDevice.current() : nil
         switch path {
         case .currentNetwork:
+            guard !scheduled else { throw SubscriptionDownloadError.upstreamUnavailable }
             return try await SubscriptionDownload.initialImport(address: subscription.address, device: device)
         case .vpn(let engine, let selected):
             let accessed = engine.startAccessingSecurityScopedResource()
             defer { if accessed { engine.stopAccessingSecurityScopedResource() } }
-            let resolver = try await IdentityVault.perform {
-                try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity)
+            let resolver: CustomDNS? = try await IdentityVault.perform {
+                if scheduled { return try CustomDNS.effective(identity: identity) }
+                return try IdentityVault.load(CustomDNS.self, secret: .dns, identity: identity)
             }
             try Task.checkCancellation()
             let candidates = VPNCandidates(nodes: nodes)
@@ -108,6 +110,15 @@ struct SubscriptionImport: Identifiable {
                 }
             }) else { throw SubscriptionDownloadError.upstreamUnavailable }
             return result.value
+        }
+    }
+
+    func save(_ imported: SubscriptionDownload.Result, identity: UUID) async throws -> ServerLibrary {
+        try await IdentityVault.perform { [subscription] in
+            try ServerLibrary.update(identity) {
+                try $0.refresh(subscription, incoming: imported.configuration.nodes, usage: imported.usage,
+                               providerRouting: imported.configuration.providerRouting)
+            }
         }
     }
 

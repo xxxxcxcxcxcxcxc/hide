@@ -140,7 +140,13 @@ def main(binary):
                                    pass_fds=inherited, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             response = None
-            for _ in range(20):
+            # A queued packet survives core startup. Avoid racing duplicate
+            # requests against the one-shot SOCKS witness under parallel load.
+            if packet and not local_listener:
+                probe.settimeout(8)
+                send_query(b'first.example')
+                response = probe.recv(512)
+            for _ in range(20 if response is None else 0):
                 assert process.poll() is None
                 send_query(b'first.example')
                 try:

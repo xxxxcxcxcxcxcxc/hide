@@ -5,13 +5,13 @@ import UniformTypeIdentifiers
 struct VPNProfileCheckView: View {
     let identity: Identity
     let connection: SystemConnection
-    @State private var prepared: (plan: VPNProfileCheck, binary: URL, expires: ContinuousClock.Instant)?
-    @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
     @State private var inputs = ProfileCheckInputs.standard
     @State private var choosing = false
     @State private var engine: URL?
-    @State private var report: VPNProfileCheck.Report?
+    @State private var checked = 0
+    @State private var total = 0
+    @State private var advanced = false
     @State private var message = ""
 
     var body: some View {
@@ -22,7 +22,7 @@ struct VPNProfileCheckView: View {
                     .frame(width: 42, height: 42)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Check VPN profile").font(.title2.bold())
+                    Text("Connect VPN").font(.title2.bold())
                     Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -32,43 +32,29 @@ struct VPNProfileCheckView: View {
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }.fixedSize()
             }
-            Text("Use saved TCP and UDP choices. Auto checks saved servers in order until one works. Automatic DNS uses Cloudflare unless a custom resolver is saved. Checks leave system routing unchanged.")
+            Text("Auto compares eligible VPN servers, including HTTPS checks at two regional sites. Manual choices stay fixed. Hide! checks the selected routes before requesting administrator approval.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
-                .disabled(engine != nil)
-                .onChange(of: inputs) { report = nil; prepared = nil; message = "" }
-            Divider()
-            if let report {
-                Group {
-                    LabeledContent("HTTPS 204", value: report.tcp)
-                    LabeledContent(report.udp == nil ? "UDP policy" : "UDP reply",
-                                   value: report.udp ?? "Block · no probe sent")
-                    if let standby = report.standby {
-                        LabeledContent("Automatic fallback", value: standby)
-                    }
-                    if let split = report.splitRoute {
-                        LabeledContent("GeoIP & GeoSite", value: split)
-                    }
-                    if report.resolvedCount > 0 {
-                        LabeledContent("Names resolved via VPN", value: String(report.resolvedCount))
-                    }
-                    LabeledContent("Saved DNS", value: report.verifiedPreparedDNS ? "Packet reply verified" : report.includesDNS ? "Syntax checked" : "None")
-                }.lineLimit(2)
-                Text((report.startedProfile ? "Core started and stopped on a local packet socket. " : "Mihomo accepted the configuration. ") + report.filter.description)
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            if connection.phase == .blocked || connection.phase == .failed {
+                Label("The retained firewall block stays active. Reconnect uses only permitted carriers.", systemImage: "lock.shield")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Label("Existing network connections may be interrupted when the system tunnel starts.", systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
             }
-            if SystemConnection.enabled, let report {
-                if report.startedProfile && report.verifiedPreparedDNS {
-                    Button("Connect system tunnel…") { confirming = true }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(prepared == nil || connection.busy)
-                } else {
-                    Text("System lab requires gVisor, numeric VPN endpoints and numeric HTTPS DNS.")
-                        .font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup("Advanced connection checks", isExpanded: $advanced) {
+                ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
+                    .padding(.top, 8)
+            }.disabled(engine != nil)
+            Divider()
+            if engine != nil && total > 0 {
+                ProgressView(value: Double(checked), total: Double(total)) {
+                    Text("Checking servers")
+                } currentValueLabel: {
+                    Text("\(checked) of \(total)").monospacedDigit()
                 }
             }
             if !message.isEmpty {
-                Text(message).font(.callout).lineLimit(3).truncationMode(.middle)
+                Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 if engine != nil {
@@ -76,32 +62,18 @@ struct VPNProfileCheckView: View {
                     Spacer()
                     Button("Cancel") { engine = nil; message = "Cancelled" }
                 } else {
-                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
                     Button(connection.phase == .blocked || connection.phase == .failed ? "Connect while blocked" :
-                           (PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check connection")) {
+                           (PinnedMihomo.bundled == nil ? "Choose Mihomo and connect…" : "Connect")) {
                         if let bundled = PinnedMihomo.bundled { chooseEngine(bundled) } else { choosing = true }
                     }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!inputs.ready(udp: identity.profile.policy.udp))
+                        .disabled(!inputs.ready(udp: identity.profile.policy.udp) || connection.busy)
                 }
             }
         }
         .padding(24).frame(width: 460)
-        .confirmationDialog("Route this Mac through the VPN?", isPresented: $confirming) {
-            Button("Connect") {
-                guard let prepared, ContinuousClock.now < prepared.expires else {
-                    message = "Results expired. Check the profile again."
-                    self.prepared = nil
-                    return
-                }
-                connection.connect(plan: prepared.plan, engine: prepared.binary, identity: identity,
-                                   endpoint: URL(string: inputs.endpoint) ?? VPNReachability.carrierHealthEndpoint)
-                dismiss()
-            }
-        } message: {
-            Text("Experimental. Changes IPv4, IPv6 and firewall rules. Existing network connections will be interrupted while firewall state is cleared. A failure can block internet access until administrator recovery.")
-        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) {
             if case .success(let url) = $0 { chooseEngine(url) }
         }
@@ -114,44 +86,38 @@ struct VPNProfileCheckView: View {
             }
             do {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
+                guard identity.tunnelSettings.stack == .gvisor else {
+                    message = "Choose the gVisor stack in Settings to use system routing."
+                    return
+                }
+                try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
                 message = "Reading saved credentials from Keychain…"
                 let (candidates, dns, geo) = try await IdentityVault.perform { [id = identity.id] in
                     (try VPNCandidates.load(id), try CustomDNS.effective(identity: id), try GeoRouteStore.load(id))
                 }
                 try Task.checkCancellation()
                 guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
-                let target = inputs.echo
-                let plan = try await VPNProfileCheck.prepare(policy: identity.profile.policy,
-                    candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url, allowBootstrap: inputs.allowBootstrap, lookup: TransportRoute.lookup,
-                    resolve: { name, resolver in
-                        message = "Resolving the server through a saved VPN…"
-                        return try await ServerDNS.resolveForConnection(host: name, resolver: resolver,
-                            candidates: candidates, engine: engine, allowBootstrap: inputs.allowBootstrap)
-                    }) { transport, node, route in
-                    try Task.checkCancellation()
-                    switch transport {
-                    case .tcp:
-                        message = "Checking HTTPS through " + node.displayName
-                        return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                            port: LocalListenerPort.reserve(), endpoint: url, route: route, resolver: dns)
-                    case .udp:
-                        message = "Checking a UDP packet through " + node.displayName
-                        guard let target else { throw VPNProfileCheck.Failure.noUDP }
-                        return try await UDPReachability.verifyPacket(node: node, engine: engine,
-                            target: target, route: route, tunnel: identity.tunnelSettings)
-                    }
-                }
-                message = "Checking the packet engine and firewall rules…"
-                let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings, verifyPreparedDNS: SystemConnection.enabled)
+                total = VPNServerHealth.requests(candidates: candidates, policy: identity.profile.policy, splitIDs: geo?.serverIDs ?? []).count
+                checked = 0
+                message = "Comparing HTTPS reachability, regional replies and eligible UDP routes…"
+                let plan = try await VPNProfileCheck.prepareRanked(policy: identity.profile.policy,
+                    candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url,
+                    allowBootstrap: inputs.allowBootstrap, engine: engine, endpoint: url,
+                    target: inputs.echo, tunnel: identity.tunnelSettings,
+                    progress: { done, count in await MainActor.run { checked = done; total = count } })
+                message = "Verifying the selected packet routes and protected DNS…"
+                let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings, verifyPreparedDNS: true)
                 try Task.checkCancellation()
-                if SystemConnection.enabled && result.startedProfile && result.verifiedPreparedDNS {
-                    prepared = (plan, engine, ContinuousClock.now.advanced(by: .seconds(60)))
+                guard result.startedProfile && result.verifiedPreparedDNS else {
+                    throw VPNProfileCheck.Failure.preparedDNSUnavailable
                 }
-                report = result
-                message = ""
+                guard connection.phase == .idle else { return }
+                connection.connect(plan: plan, engine: engine, identity: identity, endpoint: url)
+                dismiss()
             } catch {
                 guard !Task.isCancelled else { return }
                 message = switch error {
+                case let error as SystemHelper.Failure: error.message
                 case let error as VPNCandidates.Unavailable: error.localizedDescription
                 case let error as GeoRoutes.Failure: error.localizedDescription
                 case let route as TransportRoute.Failure: route.localizedDescription
@@ -164,7 +130,7 @@ struct VPNProfileCheckView: View {
                 case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
                 case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."
                 case is VaultError: "Unable to read this identity from Keychain."
-                default: "The profile check failed. System routing is unchanged."
+                default: "Unable to verify an eligible route. System routing is unchanged."
                 }
             }
         }
@@ -174,8 +140,8 @@ struct VPNProfileCheckView: View {
             connection.connectHeld(identity: identity, engine: url, inputs: inputs)
             dismiss()
         } else {
-            report = nil
-            prepared = nil
+            checked = 0
+            total = 0
             engine = url
         }
     }

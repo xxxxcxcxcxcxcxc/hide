@@ -5,6 +5,7 @@ struct ImportedServers: View {
     let identity: Identity
     var prefilledAddress: String? = nil
     var onPrefillUsed: () -> Void = {}
+    var failedRefreshes: Set<UUID> = []
 
     private enum Group: Hashable { case manual, subscription(UUID) }
     private struct Edit: Identifiable {
@@ -24,15 +25,18 @@ struct ImportedServers: View {
     @State private var removingSubscription: VPNSubscription?
     @State private var removingNode: ImportedNode?
     @State private var checkingEgress: ImportedNode?
+    @State private var checkingServers = false
     @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
     @State private var saving = false
 
-    init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {}) {
+    init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {},
+         failedRefreshes: Set<UUID> = []) {
         self.identity = identity
         self.prefilledAddress = prefilledAddress
         self.onPrefillUsed = onPrefillUsed
+        self.failedRefreshes = failedRefreshes
     }
 
     #if DEBUG
@@ -86,6 +90,12 @@ struct ImportedServers: View {
         .sheet(item: $checkingEgress) { node in
             ServerEgressView(node: node, identity: identity)
         }
+        .sheet(isPresented: $checkingServers) {
+            if let library {
+                let name = library.subscriptions.first { Group.subscription($0.id) == group }?.name ?? "Manual"
+                ServerHealthView(identity: identity, listName: name, nodes: visibleNodes(library))
+            }
+        }
         .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
             if let subscription = protectedTarget, case .success(let engine) = result {
                 startImport(subscription, path: .vpn(engine, refreshServer))
@@ -101,12 +111,7 @@ struct ImportedServers: View {
                 guard request?.id == current.id else { return }
                 saving = true
                 defer { saving = false }
-                self.library = try await IdentityVault.perform { [id = identity.id, subscription = current.subscription] in
-                    try ServerLibrary.update(id) {
-                        try $0.refresh(subscription, incoming: imported.configuration.nodes, usage: imported.usage,
-                                       providerRouting: imported.configuration.providerRouting)
-                    }
-                }
+                self.library = try await current.save(imported, identity: identity.id)
                 status = "\(imported.configuration.nodes.count) supported servers saved · \(imported.configuration.rejected) skipped."
                 error = nil
             } catch {
@@ -148,9 +153,9 @@ struct ImportedServers: View {
     private func routeChoices(_ library: ServerLibrary) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
-            ServerChoice(title: "TCP · VPN entry", nodes: library.nodes, selection: choice(.tcp))
-            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp))
-            Text("Auto follows the saved order shown in the route menus. Manual route choices stay fixed.")
+            ServerChoice(title: "TCP · VPN entry", nodes: library.nodes, selection: choice(.tcp), autoLabel: "Auto · compare servers")
+            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp), autoLabel: "Auto · compare servers")
+            Text("Auto compares eligible servers when connecting. Reconnects under a firewall block use the saved order. Manual choices stay fixed.")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
             .disabled(request != nil || saving)
@@ -245,6 +250,20 @@ struct ImportedServers: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if !library.nodes.isEmpty {
+                if failedRefreshes.contains(subscription.id), subscription.isDue(at: .now) {
+                    Label("Daily VPN refresh failed. Saved servers were kept.", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Toggle("Refresh daily through VPN", isOn: Binding(get: { subscription.dailyRefresh == true }, set: { enabled in
+                    Task { await persist { library in
+                        guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }),
+                              library.subscriptions[index].address == subscription.address else { return }
+                        library.subscriptions[index].dailyRefresh = enabled
+                    } }
+                })).disabled(PinnedMihomo.bundled == nil)
+                Text(PinnedMihomo.bundled == nil ? "Daily refresh requires the packaged app." :
+                     "While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session.")
+                    .font(.caption).foregroundStyle(.secondary)
                 ServerChoice(title: "Refresh through", nodes: library.nodes, selection: $refreshServer)
                 Text("Auto tries up to three saved servers in order. A protected refresh never retries over the current network.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -268,7 +287,12 @@ struct ImportedServers: View {
         let nodes = visibleNodes(library)
         let locations = GeoLocation.lookup(nodes.map(\.server))
         return VStack(alignment: .leading, spacing: 10) {
-            Text("\(nodes.count) servers · \(nodes.filter(\.supportsUDP).count) with UDP configured").font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Text("\(nodes.count) servers · \(nodes.filter(\.supportsUDP).count) with UDP configured")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Check servers…") { checkingServers = true }.disabled(nodes.isEmpty)
+            }
             if nodes.isEmpty {
                 Text("No servers in this list yet.").foregroundStyle(.secondary)
             }
@@ -376,6 +400,7 @@ struct ImportedServers: View {
             if let index = library.subscriptions.firstIndex(where: { $0.id == id }) {
                 library.subscriptions[index].name = title
                 if library.subscriptions[index].address != address {
+                    library.subscriptions[index].dailyRefresh = nil
                     library.subscriptions[index].legacyCandidates = []
                     library.subscriptions[index].lastUpdated = nil
                     library.subscriptions[index].usage = nil
@@ -462,6 +487,7 @@ struct ServerChoice: View {
     let title: String
     let nodes: [ImportedNode]
     @Binding var selection: UUID?
+    var autoLabel = "Auto · server order"
 
     private var missing: Bool {
         selection != nil && !nodes.contains { $0.id == selection }
@@ -473,7 +499,7 @@ struct ServerChoice: View {
             Text(title).font(.callout.weight(.medium)).fixedSize()
             Spacer(minLength: 0)
             Picker(title, selection: $selection) {
-                Text("Auto · server order").tag(nil as UUID?)
+                Text(autoLabel).tag(nil as UUID?)
                 if missing { Text("Unavailable · choose again").tag(selection) }
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     Text("\(index + 1) · \(node.presentation(in: locations).summary) · \(node.protocolName)").tag(Optional(node.id))
@@ -482,7 +508,7 @@ struct ServerChoice: View {
             .labelsHidden().lineLimit(1).truncationMode(.middle)
             .frame(minWidth: 100, maxWidth: 300)
             .accessibilityLabel(title)
-            .help(nodes.first { $0.id == selection }?.presentation(in: locations).summary ?? "Auto · server order")
+            .help(nodes.first { $0.id == selection }?.presentation(in: locations).summary ?? autoLabel)
         }
         if missing {
             Text("This route needs a new selection. No other server will be tried.")

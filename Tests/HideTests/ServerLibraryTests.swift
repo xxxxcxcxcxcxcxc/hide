@@ -7,6 +7,29 @@ private func libraryNode(_ name: String, _ address: String) -> ImportedNode {
     ImportedNode(name: name, kind: .vless, server: address, port: 443, options: ["udp": .flag(true)])
 }
 
+@Test func dailyRefreshRequiresOptInAndRejectsLateResultsAfterCancellation() throws {
+    let date = Date(timeIntervalSince1970: 100000)
+    var subscription = VPNSubscription(name: "Example", address: "https://provider.example/sub", lastUpdated: date)
+    let old = try JSONDecoder().decode(VPNSubscription.self, from: JSONEncoder().encode(subscription))
+    #expect(!old.isDue(at: date.addingTimeInterval(86400)))
+    subscription.dailyRefresh = true
+    #expect(!subscription.isDue(at: date.addingTimeInterval(86399)))
+    #expect(subscription.isDue(at: date.addingTimeInterval(86400)))
+    var library = ServerLibrary(subscriptions: [subscription])
+    library.subscriptions[0].dailyRefresh = false
+    #expect(throws: ServerLibrary.Failure.changedSubscription) {
+        try library.refresh(subscription, incoming: [])
+    }
+}
+
+@Test func scheduledRefreshRejectsCurrentNetworkBeforeDownloading() async {
+    let subscription = VPNSubscription(name: "Example", address: "https://provider.example/sub", deviceBinding: false)
+    let request = SubscriptionImport(subscription: subscription, path: .currentNetwork)
+    await #expect(throws: SubscriptionDownloadError.upstreamUnavailable) {
+        try await request.download(identity: UUID(), nodes: [], scheduled: true)
+    }
+}
+
 @Test func subscriptionsRefreshTheirOwnServersAndPreserveRoutes() throws {
     let manual = libraryNode("Manual", "192.0.2.1")
     var first = libraryNode("internal-tag", "192.0.2.2")

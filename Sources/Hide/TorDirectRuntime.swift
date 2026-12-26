@@ -119,7 +119,9 @@ actor TorDirectRuntime {
             var runtimeConfig = configuration
             var pluginPath: URL?
             if let plugin = configuration.transportExecutable {
-                guard plugin == Self.preferredObfs4() else { throw TorRuntimeError.managedTransportRequiresSupervisor }
+                guard plugin == Self.preferredObfs4(tor: binary) || plugin == Self.preferredWebTunnel(tor: binary) else {
+                    throw TorRuntimeError.managedTransportRequiresSupervisor
+                }
                 let link = directory.appendingPathComponent("transport")
                 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: plugin)
                 pluginPath = link
@@ -128,10 +130,15 @@ actor TorDirectRuntime {
             }
             let config = try runtimeConfig.render(dataDirectory: directory.appendingPathComponent("data"),
                                                   socksPort: 0, upstream: upstream, socket: socket)
-            let managed = config.split(separator: "\n").contains { $0.hasPrefix("ClientTransportPlugin ") }
+            let plugins = config.split(separator: "\n").filter { $0.hasPrefix("ClientTransportPlugin ") }
+            let managed = !plugins.isEmpty
             if managed {
-                guard let pluginPath,
-                      config.split(separator: "\n").contains(Substring("ClientTransportPlugin obfs4 exec " + pluginPath.path))
+                guard let pluginPath, plugins.count == 1,
+                      let names = plugins.first?.split(separator: " "), names.count == 4,
+                      names[2] == "exec", names[3] == pluginPath.path,
+                      Set(names[1].split(separator: ",")).isSubset(of: ["obfs4", "webtunnel"]),
+                      !names[1].split(separator: ",").contains("webtunnel") ||
+                        configuration.transportExecutable == Self.preferredWebTunnel(tor: binary)
                 else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
             let packetListener = packetPort.map { "SocksPort 127.0.0.1:\($0)\n" } ?? ""
@@ -260,8 +267,18 @@ extension TorDirectRuntime {
         bundled("tor/tor") ?? homebrew("tor")
     }
 
-    static func preferredObfs4() -> URL? {
-        bundled("tor/pluggable_transports/lyrebird") ?? homebrew("obfs4proxy")
+    static func preferredObfs4(tor: URL? = nil) -> URL? {
+        preferredWebTunnel(tor: tor) ?? homebrew("obfs4proxy")
+    }
+
+    static func preferredWebTunnel(tor: URL? = nil) -> URL? {
+        if let bundled = bundled("tor/pluggable_transports/lyrebird") { return bundled }
+        // A trusted Tor Expert Bundle can also be exercised as a unit by tests.
+        if let tor, tor.lastPathComponent == "tor", tor.deletingLastPathComponent().lastPathComponent == "tor" {
+            let plugin = tor.deletingLastPathComponent().appendingPathComponent("pluggable_transports/lyrebird")
+            if FileManager.default.isExecutableFile(atPath: plugin.path) { return plugin }
+        }
+        return nil
     }
 
     private static func bundled(_ relativePath: String) -> URL? {

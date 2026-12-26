@@ -170,6 +170,13 @@ do {
             exit(1)
         }
     case ["--system-profile-guard"]: try SystemAuthorization.run(.profile)
+    case let args where args.count == 3 && args[0] == "--gui-profile-guard":
+        guard let uid = uid_t(args[1]) else { throw SystemHelper.Failure.unauthorized }
+        try SystemAuthorizationChannel.attachAsRoot(path: args[2], uid: uid)
+        try SystemAuthorization.run(.profile, invokingUID: uid)
+    case let args where args.count == 2 && args[0] == "--gui-recover-system":
+        guard let uid = uid_t(args[1]) else { throw SystemHelper.Failure.unauthorized }
+        try SystemAuthorization.run(.recover, invokingUID: uid)
     case ["--recover-system"]: try SystemAuthorization.run(.recover)
     case ["--diagnose-system"]: try SystemAuthorization.run(.diagnose)
     case ["--offline-profile-guard"]: try SystemAnchor.serveProfile(uid: geteuid(), offline: true)
@@ -189,7 +196,7 @@ do {
     FileHandle.standardError.write(Data("Worker: \(failure.message)\n".utf8))
     exit(failure.rawValue)
 } catch is SystemGuard.Failure {
-    if CommandLine.arguments.dropFirst().first == "--system-profile-guard" {
+    if ["--system-profile-guard", "--gui-profile-guard"].contains(CommandLine.arguments.dropFirst().first ?? "") {
         let failure = SystemHelper.Failure.firewallRuleVerificationFailed
         FileHandle.standardError.write(Data("Worker: \(failure.message)\n".utf8))
         exit(failure.rawValue)

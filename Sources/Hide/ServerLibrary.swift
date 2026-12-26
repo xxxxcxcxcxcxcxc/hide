@@ -11,6 +11,12 @@ struct VPNSubscription: Codable, Identifiable, Equatable, Sendable {
     var providerRouting: ProviderRoutingPolicy?
     // A flat legacy list has no ownership information. Adopt only matching nodes on refresh.
     var legacyCandidates: [UUID] = []
+    // Missing in older libraries. Existing subscriptions stay manual.
+    var dailyRefresh: Bool?
+
+    func isDue(at date: Date) -> Bool {
+        dailyRefresh == true && (lastUpdated.map { date.timeIntervalSince($0) >= 86400 } ?? true)
+    }
 
     static func defaultName(for address: String) -> String {
         (try? SubscriptionDownload.validatedURL(address).host).flatMap { ImportedNode.normalizedName($0) } ?? "Subscription"
@@ -88,6 +94,7 @@ struct ServerLibrary: Codable, Equatable, Sendable {
         guard let index = subscriptions.firstIndex(where: { $0.id == snapshot.id }),
               subscriptions[index].address == snapshot.address,
               subscriptions[index].deviceBinding == snapshot.deviceBinding,
+              subscriptions[index].dailyRefresh == snapshot.dailyRefresh,
               subscriptions[index].lastUpdated == snapshot.lastUpdated else {
             throw Failure.changedSubscription
         }

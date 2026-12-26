@@ -12,6 +12,33 @@ private func server(_ number: Int) -> ImportedNode {
                  port: 443, options: ["password": .text("example")])
 }
 
+@Test func rankedPlanHonorsManualRoutesAndRequiresVerifiedStandby() throws {
+    let nodes = [server(1), server(2), server(3)]
+    let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
+    let checks = requests.enumerated().map { index, request in
+        VPNServerHealth.Check(request: request, node: request.node, route: TransportRoute(interface: "en0", index: 4),
+                              tcp: .init(milliseconds: 10 + index, regionalReplies: index == 0 ? 1 : 2),
+                              udpMilliseconds: index == 2 ? nil : 20)
+    }
+    let resolver = try CustomDNS("https://192.0.2.53/dns-query")
+    let endpoint = URL(string: "https://example.test/204")!
+    let auto = try VPNProfileCheck.rankedPlan(policy: Preset.vpn.policy, candidates: .init(nodes: nodes),
+        resolver: resolver, geoRoutes: nil, failoverEndpoint: endpoint, checks: checks)
+    #expect(auto.vpn.candidates.preferences.tcp == nodes[1].id)
+    #expect(auto.vpn.candidates.preferences.udp == nodes[1].id)
+    #expect(auto.vpn.fallback?.serverID == nodes[0].id)
+    #expect(try auto.vpn.filterEndpoints().count == 2)
+    let manual = VPNCandidates(nodes: nodes, preferences: .init(tcp: nodes[0].id, udp: nodes[1].id))
+    let selected = try VPNProfileCheck.rankedPlan(policy: Preset.vpn.policy, candidates: manual,
+        resolver: resolver, geoRoutes: nil, failoverEndpoint: endpoint, checks: checks)
+    #expect(selected.vpn.candidates.preferences == manual.preferences)
+    #expect(selected.vpn.fallback == nil)
+    #expect(throws: VPNProfileCheck.Failure.noTCP) {
+        try VPNProfileCheck.rankedPlan(policy: Preset.vpn.policy, candidates: manual, resolver: resolver,
+            geoRoutes: nil, failoverEndpoint: endpoint, checks: Array(checks.dropFirst()))
+    }
+}
+
 @Test func auditCompatibilityPreservesSavedSettingsAndProtectedDNS() async throws {
     let old = try JSONDecoder().decode(TunnelSettings.self, from: Data(#"{"stack":"Mixed","mtu":1500}"#.utf8))
     #expect(!old.auditEnabled)

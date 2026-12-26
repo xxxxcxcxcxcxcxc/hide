@@ -14,6 +14,8 @@ final class SystemConnection {
     private(set) var systemObservation: SystemPathObservation?
     private(set) var internetCheck: SystemInternetCheck?
     private(set) var checkingInternet = false
+    @ObservationIgnored private var sessionTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionID: UUID?
     private(set) var egressObservations: [EgressObservation] = []
     private(set) var egressPlaces: [String: GeoPlace] = [:]
     @ObservationIgnored private var internetCheckTask: Task<Void, Never>?
@@ -136,8 +138,6 @@ final class SystemConnection {
         }
     }
 
-    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--system-lab") }
-
     func checkInternet() {
         guard case .active(let index) = phase, index > 0, let resolver = checkResolver, !checkingInternet else { return }
         let endpoint = checkEndpoint
@@ -210,6 +210,7 @@ final class SystemConnection {
     func disconnect() {
         if active || phase == .starting {
             internetCheckTask?.cancel()
+            if phase == .starting { sessionTask?.cancel() }
             phase = .stopping
         }
     }
@@ -262,7 +263,7 @@ final class SystemConnection {
     }
 
     func connectHeld(identity: Identity, engine: URL, inputs: ProfileCheckInputs) {
-        guard (phase == .idle || phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
+        guard (phase == .idle || phase == .blocked || phase == .failed), !switchingIdentity else { return }
         switchingIdentity = true
         Task {
             do {
@@ -305,34 +306,23 @@ final class SystemConnection {
     private func setTorEntry(_ entry: String?) { torVPNEntry = entry }
 
     func unlock() {
-        guard (phase == .blocked || phase == .failed), Self.enabled, !switchingIdentity else { return }
+        guard (phase == .blocked || phase == .failed), !switchingIdentity else { return }
         phase = .stopping
         detail = "Restoring normal network access"
         Task {
-            let released = await Task.detached { () -> Bool in
-                guard SystemHelper.installed() else { return false }
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-                process.arguments = ["-n", SystemHelper.path, "--recover-system"]
-                process.standardInput = FileHandle.nullDevice
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-                do {
-                    try process.run()
-                    let deadline = ContinuousClock.now.advanced(by: .seconds(6))
-                    while process.isRunning && ContinuousClock.now < deadline { usleep(20_000) }
-                    if process.isRunning { process.terminate(); return false }
-                    return process.terminationStatus == 0
-                } catch { return false }
-            }.value
-            phase = released ? .idle : .failed
-            detail = released ? "" : "Unable to unlock. Run the system lab recovery command in your authorized terminal."
+            do {
+                try await SystemHelper.recover(worker: MihomoNativeTUNPreflight.workerURL)
+                phase = .idle
+                detail = ""
+            } catch {
+                phase = .failed
+                detail = (error as? SystemHelper.Failure)?.message ?? "Network recovery needs administrator authorization. Try Unlock Internet again."
+            }
         }
     }
 
     func connect(plan: VPNProfileCheck, engine: URL, identity: Identity, endpoint: URL) {
-        guard !busy, Self.enabled else { return }
+        guard !busy else { return }
         setRouteNames(plan.vpn.candidates.nodes)
         start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked"),
               resolver: plan.dns?.address, endpoint: endpoint) { keepRunning in
@@ -344,7 +334,7 @@ final class SystemConnection {
 
     func connectTor(check: TorProfileCheck, engine: URL, identity: Identity, candidates: VPNCandidates,
                     resolver: CustomDNS, echo: UDPEchoTarget?, allowBootstrap: Bool, includePublicBridges: Bool = true) {
-        guard !busy, Self.enabled, identity.profile.policy.tcp.usesTor else { return }
+        guard !busy, identity.profile.policy.tcp.usesTor else { return }
         setRouteNames(candidates.nodes)
         start(engine: engine, detail: identity.name + " · " + identity.profile.policy.tcp.rawValue,
               resolver: resolver.address, endpoint: check.endpoint) { keepRunning in
@@ -356,25 +346,16 @@ final class SystemConnection {
                     onVPN: { await self.setVPNLocations($0) }, keepRunning: keepRunning)
                 return
             }
-            let plan = try await VPNProfileCheck.prepare(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
-                candidates: candidates, resolver: resolver, allowBootstrap: allowBootstrap, lookup: TransportRoute.lookup,
-                resolve: { name, dns in
-                    try await ServerDNS.resolveForConnection(host: name, resolver: dns, candidates: candidates, engine: engine, allowBootstrap: allowBootstrap)
-                }) { transport, node, route in
-                    guard self.phase == .starting else { throw CancellationError() }
-                    switch transport {
-                    case .tcp:
-                        return try await VPNReachability.verifyTCP(node: node, engine: engine,
-                            port: LocalListenerPort.reserve(), endpoint: VPNReachability.carrierHealthEndpoint, route: route, resolver: resolver)
-                    case .udp:
-                        guard let echo else { throw VPNProfileCheck.Failure.noUDP }
-                        return try await UDPReachability.verifyPacket(node: node, engine: engine,
-                            target: echo, route: route, tunnel: identity.tunnelSettings)
-                    }
-                }
+            let plan = try await VPNProfileCheck.prepareRanked(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
+                candidates: candidates, resolver: resolver, allowBootstrap: allowBootstrap, engine: engine,
+                endpoint: VPNReachability.carrierHealthEndpoint, target: echo, tunnel: identity.tunnelSettings,
+                isRunning: { await self.phase == .starting }, progress: { completed, total in
+                    await self.updateServerCheckProgress(completed: completed, total: total)
+                })
             guard self.phase == .starting else { throw CancellationError() }
             await self.setVPNLocations(plan.vpn.candidates.nodes)
             self.torVPNEntry = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
+            self.detail = identity.name + " · Tor over VPN · " + plan.tcp + (plan.udp.map { " · UDP " + $0 } ?? "")
             try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings, includePublicBridges: includePublicBridges,
                                         starting: { self.phase == .starting }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
         }
@@ -382,6 +363,8 @@ final class SystemConnection {
 
     private func start(engine: URL, detail connectionDetail: String, fromBlock: Bool = false, resolver: String?, endpoint: URL,
                        run: @escaping (@escaping @MainActor @Sendable (Int32) -> Bool) async throws -> Void) {
+        let id = UUID()
+        sessionID = id
         phase = .starting
         currentEngine = engine
         traffic = nil
@@ -399,23 +382,28 @@ final class SystemConnection {
         nextSystemObservation = .now
         vpnLocations = [:]
         torVPNEntry = nil
+        setTorControl(nil)
         self.detail = connectionDetail
-        Task {
+        sessionTask = Task {
             let access = engine.startAccessingSecurityScopedResource()
             defer {
                 if access { engine.stopAccessingSecurityScopedResource() }
-                traffic = nil
-                internetCheckTask?.cancel()
-                internetCheckTask = nil
-                checkingInternet = false
-                egressObservations = []
-                egressPlaces = [:]
-                systemObservationTask?.cancel()
-                systemObservationTask = nil
-                systemObservation = nil
-                vpnLocations = [:]
-                torVPNEntry = nil
-                setTorControl(nil)
+                if sessionID == id {
+                    sessionTask = nil
+                    sessionID = nil
+                    traffic = nil
+                    internetCheckTask?.cancel()
+                    internetCheckTask = nil
+                    checkingInternet = false
+                    egressObservations = []
+                    egressPlaces = [:]
+                    systemObservationTask?.cancel()
+                    systemObservationTask = nil
+                    systemObservation = nil
+                    vpnLocations = [:]
+                    torVPNEntry = nil
+                    setTorControl(nil)
+                }
             }
             do {
                 try await run { index in
@@ -430,8 +418,13 @@ final class SystemConnection {
             } catch is CancellationError {
                 pendingSwitch = nil
                 switchingIdentity = false
-                phase = fromBlock ? .failed : .idle
-                detail = fromBlock ? "Switch cancelled. Use guarded retry or administrator recovery." : ""
+                phase = .failed
+                detail = "Connection cancelled. Use Unlock Internet to restore normal access or retry."
+            } catch SystemHelper.Failure.authorizationCancelled where !fromBlock {
+                pendingSwitch = nil
+                switchingIdentity = false
+                phase = .idle
+                detail = ""
             } catch {
                 pendingSwitch = nil
                 switchingIdentity = false
@@ -467,6 +460,10 @@ final class SystemConnection {
                 saveSessionObservation(failure: detail)
             }
         }
+    }
+
+    private func updateServerCheckProgress(completed: Int, total: Int) {
+        if phase == .starting { detail = "Checking VPN servers · \(completed) of \(total)" }
     }
 }
 
@@ -511,7 +508,7 @@ extension VPNProfileCheck {
                       observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                       onControl: (@Sendable (TorControl?) async -> Void)? = nil,
                       keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
-        guard check.profile.policy.tcp == .chained, dns != nil, tunnel.stack == .gvisor,
+        guard check.profile.policy.tcp == .chained, let dns, tunnel.stack == .gvisor,
               case .server(let entry) = vpn.candidates.route(for: .tcp, verified: vpn.verified),
               let route = observed[entry.server], route.interface.hasPrefix("en"),
               try await TransportRoute.lookup(entry.server) == route else {
@@ -523,9 +520,11 @@ extension VPNProfileCheck {
             guard await starting() else { throw CancellationError() }
             try await plan.addPublicBridgesThroughVPN(node: entry, engine: engine, route: route, resolver: dns)
         }
+        let carrierDNS = try ProtectedDNS(address: dns.address, outbound: VPNSelection.server(entry).outbound)
         for config in try plan.configurations() {
             guard await starting() else { throw CancellationError() }
-            let upstream = try MihomoTorUpstreamRuntime(probeNode: entry, port: LocalListenerPort.reserve(), route: route)
+            let upstream = try MihomoTorUpstreamRuntime(probeNode: entry, port: LocalListenerPort.reserve(),
+                                                       route: route, probeDNS: carrierDNS)
             let port = try LocalListenerPort.reserve()
             let session: TorOverVPNSession
             do {
@@ -533,12 +532,23 @@ extension VPNProfileCheck {
                     mihomo: upstream, torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port)
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
+            catch MihomoTorUpstreamError.processExited { continue }
+            catch MihomoTorUpstreamError.listenerUnavailable { continue }
             do {
                 guard let socket = await session.socket,
                       try await VPNReachability.throughTor(check.endpoint, socket: socket,
                                                            isRunning: { await session.isRunning }) else {
-                    throw TorProfileCheck.Failure.rejected
+                    try await session.stop()
+                    continue
                 }
+            } catch VPNReachabilityError.upstreamStopped {
+                try await session.stop()
+                continue
+            } catch {
+                try await session.stop()
+                throw error
+            }
+            do {
                 guard await starting() else { throw CancellationError() }
                 await onControl?(session.control)
                 try await runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session, observe: observe, keepRunning: keepRunning)

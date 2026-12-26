@@ -46,7 +46,11 @@ struct TorClientConfiguration {
 
         let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {
-            guard upstream == nil || transports == [.obfs4] else { throw TorConfigurationError.upstreamRequiresNativeTor }
+            // WebTunnel may advertise a dummy bridge address. Only the VPN
+            // entry can carry its actual HTTPS destination without an extra allowance.
+            guard !transports.contains(.webtunnel) || upstream != nil else {
+                throw TorConfigurationError.upstreamRequiresNativeTor
+            }
             guard let executable = usableTransportExecutable else {
                 throw TorConfigurationError.transportUnavailable
             }

@@ -5,23 +5,35 @@ import Foundation
 /// exceptions. The guard never receives a profile, a PID or an engine path.
 package final class EngineLease {
     package enum Failure: Error { case invalidRequest, lostClient, interfaceUnavailable, activationFailed }
-    package let lifetime = Pipe()
+    package let lifetime: Pipe
     private let system: Bool
     private let channel: FileHandle
-    private let guardProcess = Process()
+    private let guardProcess: Process
+    private let administrator: AdministratorCommand?
 
-    package init(worker: URL, request: TunnelRequest? = nil, system: Bool = false) throws {
+    private init(system: Bool, channel: FileHandle, lifetime: Pipe, guardProcess: Process,
+                 administrator: AdministratorCommand? = nil) {
         self.system = system
+        self.channel = channel
+        self.lifetime = lifetime
+        self.guardProcess = guardProcess
+        self.administrator = administrator
+    }
+
+    package convenience init(worker: URL, request: TunnelRequest? = nil, system: Bool = false) throws {
         if system {
             guard let request, request.uplink.hasPrefix("en") else { throw Failure.invalidRequest }
             try SystemHelper.check(worker: worker)
+            guard SystemHelper.matches(worker: worker) else { throw SystemHelper.Failure.unavailable }
             try SystemHelper.checkAuthorization()
         }
+        let lifetime = Pipe()
+        let guardProcess = Process()
         var pair: [Int32] = [-1, -1]
         guard geteuid() != 0, socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
             throw Failure.invalidRequest
         }
-        channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+        let channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
         let peer = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
         defer { try? peer.close() }
         if system {
@@ -37,6 +49,32 @@ package final class EngineLease {
         guardProcess.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         try guardProcess.run()
         try lifetime.fileHandleForReading.close()
+        self.init(system: system, channel: channel, lifetime: lifetime, guardProcess: guardProcess)
+        try prepare(request)
+    }
+
+    package static func openSystem(worker: URL, request: TunnelRequest) async throws -> EngineLease {
+        guard request.uplink.hasPrefix("en") else { throw Failure.invalidRequest }
+        try SystemHelper.check(worker: worker)
+        if SystemHelper.usesTerminalAuthorization, SystemHelper.matches(worker: worker), (try? SystemHelper.checkAuthorization()) != nil {
+            return try EngineLease(worker: worker, request: request, system: true)
+        }
+        let rendezvous = try SystemAuthorizationChannel()
+        let lifetime = Pipe()
+        let authorization = try SystemHelper.administratorCommand(worker: worker, action: "--gui-profile-guard", socket: rendezvous.path)
+        do {
+            let channel = try await rendezvous.accept(command: authorization, lifetime: lifetime)
+            let lease = EngineLease(system: true, channel: channel, lifetime: lifetime,
+                                    guardProcess: authorization.process, administrator: authorization)
+            try lease.prepare(request)
+            return lease
+        } catch {
+            if authorization.process.isRunning { authorization.process.terminate() }
+            throw error
+        }
+    }
+
+    private func prepare(_ request: TunnelRequest?) throws {
         var enabled: Int32 = 1
         guard setsockopt(channel.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, 4) == 0 else {
             throw Failure.invalidRequest
@@ -113,9 +151,14 @@ package final class EngineLease {
     private func startupFailure(_ fallback: Failure) -> any Error {
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
-        if !guardProcess.isRunning, guardProcess.terminationReason == .exit,
-           let failure = SystemHelper.Failure(rawValue: guardProcess.terminationStatus) { return failure }
+        if let status = exitStatus(), let failure = SystemHelper.Failure(rawValue: status) { return failure }
         return fallback
+    }
+
+    private func exitStatus() -> Int32? {
+        if let administrator { return administrator.status() }
+        guard !guardProcess.isRunning, guardProcess.terminationReason == .exit else { return nil }
+        return guardProcess.terminationStatus
     }
 
     package func check() throws {
@@ -142,7 +185,7 @@ package final class EngineLease {
     private func waitForExit() throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
-        guard !guardProcess.isRunning, guardProcess.terminationReason == .exit, guardProcess.terminationStatus == 0 else {
+        guard exitStatus() == 0 else {
             throw Failure.lostClient
         }
     }

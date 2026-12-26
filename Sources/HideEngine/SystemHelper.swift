@@ -1,8 +1,9 @@
 import Darwin
+import CryptoKit
 import Foundation
 
-/// The installed binary is never setuid. Authorization belongs to the
-/// administrator's terminal session and cannot be requested over the app IPC.
+/// A root-owned, non-setuid worker is launched by a native administrator
+/// authorization or an already authorized diagnostic terminal.
 package enum SystemHelper {
     package static let directory = "/Library/PrivilegedHelperTools/org.hideclient.system"
     package static let path = directory + "/HideTUNWorker"
@@ -15,12 +16,14 @@ package enum SystemHelper {
         case carrierRouteFailed
         case carrierRouteLookupFailed, carrierRouteConflict, carrierRouteInstallFailed, carrierRouteReadbackFailed
         case carrierNextHopFailed, carrierEffectiveRouteFailed
+        case authorizationCancelled
 
         package var message: String {
             switch self {
-            case .unavailable: "Install the matching helper with the system lab launcher."
+            case .unavailable: "The bundled system helper is unavailable or could not be installed. Reopen an up-to-date Hide! application."
             case .conflict: "Another VPN or conflicting route is active. Hide! preserved the existing routes."
-            case .unauthorized: "Administrator authorization is unavailable. Restart Hide! with the system lab launcher."
+            case .unauthorized: "Administrator authorization is required to start or restore system networking. Try again and approve the macOS prompt."
+            case .authorizationCancelled: "Administrator authorization was cancelled."
             case .busy: "Another Hide! system session is running. Close it before reconnecting."
             case .recoveryRequired: "A previous firewall, DNS or carrier route session needs recovery. Use Unlock Internet before retrying."
             case .firewallDisabled: "The macOS packet firewall (PF) is disabled. Enable it before starting system protection."
@@ -57,11 +60,91 @@ package enum SystemHelper {
     }
 
     package static func check(worker: URL) throws {
-        guard geteuid() != 0, installed(),
-              FileManager.default.contentsEqual(atPath: path, andPath: worker.path) else {
+        var info = stat()
+        guard geteuid() != 0, worker.isFileURL, lstat(worker.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG, (1...67_108_864).contains(info.st_size) else {
             throw Failure.unavailable
         }
         guard try SystemRoutes.read().warning == nil else { throw Failure.conflict }
+    }
+
+    package static func matches(worker: URL) -> Bool {
+        installed() && FileManager.default.contentsEqual(atPath: path, andPath: worker.path)
+    }
+
+    static var usesTerminalAuthorization: Bool {
+        ProcessInfo.processInfo.arguments.contains("--system-lab")
+    }
+
+    private static func quote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Only fixed root actions and a checksum-verified bundled helper are
+    /// passed to the administrator shell. User profile content stays outside.
+    static func administratorCommand(worker: URL, action: String, socket: String? = nil) throws -> AdministratorCommand {
+        try AdministratorCommand(administratorShell(worker: worker, action: action, socket: socket))
+    }
+
+    package static func administratorShell(worker: URL, action: String, socket: String? = nil) throws -> String {
+        guard ["--gui-profile-guard", "--gui-recover-system"].contains(action),
+              (action == "--gui-profile-guard") == (socket != nil), geteuid() != 0 else { throw Failure.unauthorized }
+        var command = "set -eu\n"
+        if !matches(worker: worker) {
+            var info = stat()
+            guard worker.isFileURL, lstat(worker.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  (1...67_108_864).contains(info.st_size) else { throw Failure.unavailable }
+            let bytes = try Data(contentsOf: worker)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            command += """
+            umask 022
+            root=/Library/PrivilegedHelperTools
+            dir=\(quote(directory))
+            helper=\(quote(path))
+            safe_owner() {
+                [ ! -L "$1" ] && [ "$(/usr/bin/stat -f %u "$1")" = 0 ] || exit 80
+                mode=$(/usr/bin/stat -f %Lp "$1")
+                [ "$((0$mode & 06022))" -eq 0 ] || exit 80
+            }
+            if [ ! -e "$root" ] && [ ! -L "$root" ]; then /bin/mkdir -m 755 "$root"; fi
+            safe_owner "$root"; [ -d "$root" ] || exit 80
+            if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then /bin/mkdir -m 755 "$dir"; fi
+            safe_owner "$dir"; [ -d "$dir" ] || exit 80
+            if [ -e "$helper" ] || [ -L "$helper" ]; then
+                safe_owner "$helper"; [ -f "$helper" ] || exit 80
+            fi
+            staged=$(/usr/bin/mktemp "$dir/HideTUNWorker.update.XXXXXX")
+            trap '/bin/rm -f "$staged"' EXIT
+            /usr/bin/install -o root -g wheel -m 755 \(quote(worker.path)) "$staged"
+            [ "$(/usr/bin/shasum -a 256 "$staged" | /usr/bin/awk '{print $1}')" = \(quote(digest)) ] || exit 80
+            /usr/bin/codesign --verify --strict "$staged" || exit 80
+            /bin/mv -f "$staged" "$helper"
+            trap - EXIT
+
+            """
+        }
+        command += "exec " + quote(path) + " " + action + " " + String(geteuid())
+        if let socket { command += " " + quote(socket) }
+        return command
+    }
+
+    package static func recover(worker: URL) async throws {
+        if usesTerminalAuthorization, matches(worker: worker), (try? checkAuthorization()) != nil {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+            process.arguments = ["-n", path, "--recover-system"]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            defer { if process.isRunning { process.terminate() } }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+            while process.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+            guard !process.isRunning else { throw Failure.recoveryRequired }
+            guard process.terminationStatus == 0 else { throw Failure(rawValue: process.terminationStatus) ?? .recoveryRequired }
+        } else {
+            try await administratorCommand(worker: worker, action: "--gui-recover-system").wait()
+        }
     }
 
     package static func checkAuthorization() throws {
