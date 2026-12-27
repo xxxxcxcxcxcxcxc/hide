@@ -36,16 +36,19 @@ struct MihomoNativeTUNPreflight {
                   var proxies = rendered["proxies"] as? [[String: Any]] else {
                 throw MihomoPreflightError.configurationRejected
             }
+            let splitTor = vpn.geoRoutes?.usesTor == true
             if let torPort {
-                guard torPort >= 1024, vpn.geoRoutes == nil, [.tor, .torOverVPN].contains(torRoute),
+                guard torPort >= 1024, (vpn.geoRoutes == nil || (splitTor && torRoute == .torOverVPN)),
+                      [.tor, .torOverVPN].contains(torRoute),
                       protectedDNS?.outbound == torRoute.rawValue else {
                     throw MihomoPreflightError.configurationRejected
                 }
                 let tor = torRoute.rawValue
                 proxies.append(["name": tor, "type": "socks5", "server": "127.0.0.1",
                                 "port": Int(torPort), "udp": false])
-                result["rules"] = rules.map { $0.hasPrefix("NETWORK,tcp,") ? "NETWORK,tcp," + tor : $0 }
+                result["rules"] = splitTor ? rules : rules.map { $0.hasPrefix("NETWORK,tcp,") ? "NETWORK,tcp," + tor : $0 }
             } else {
+                guard !splitTor else { throw MihomoPreflightError.configurationRejected }
                 result["rules"] = rules
             }
             result["proxies"] = proxies

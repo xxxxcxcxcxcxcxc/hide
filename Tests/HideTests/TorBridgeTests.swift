@@ -5,6 +5,40 @@ import Testing
 
 private let fingerprint = String(repeating: "A", count: 40)
 
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_TOR"] != nil))
+func packagedManagedTransportsUseOnlyTheirApprovedEntryPaths() throws {
+    let tor = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    let catalog = tor.deletingLastPathComponent().appendingPathComponent("pluggable_transports/pt_config.json")
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let upstream = try TorSOCKSUpstream(port: 19051, username: "test", password: "example")
+    for transport in [TorBridgeDirectory.BundledTransport.meek, .snowflake] {
+        let lines = try TorBridgeDirectory.managedLines(transport, catalog: catalog)
+        #expect(!lines.isEmpty)
+        let config = TorClientConfiguration(bridgePolicy: .off, savedBridges: [], bundledBridges: [],
+                                            transportExecutable: TorDirectRuntime.preferredWebTunnel(tor: tor),
+                                            bundledTransport: transport)
+        #expect(throws: TorConfigurationError.transportUnavailable) {
+            try config.render(dataDirectory: directory, socksPort: 19052, upstream: transport == .meek ? nil : upstream)
+        }
+        let rendered = try config.render(dataDirectory: directory, socksPort: 0,
+            upstream: transport == .meek ? upstream : nil, socket: URL(fileURLWithPath: "/tmp/hide-test/socks"),
+            catalog: catalog)
+        #expect(rendered.contains("ClientTransportPlugin " + transport.rawValue + " exec "))
+        let torrc = directory.appendingPathComponent("torrc")
+        try (rendered + "DisableNetwork 1\n").write(to: torrc, atomically: true, encoding: .utf8)
+        let process = Process()
+        process.executableURL = tor
+        process.arguments = ["--defaults-torrc", "/dev/null", "-f", torrc.path, "--verify-config"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+}
+
 @Test func importsBridgeTransportsWithoutRetainingDuplicateLines() throws {
     let certificate = Data(repeating: 3, count: 52).base64EncodedString().replacingOccurrences(of: "=", with: "")
     let obfs = "obfs4 192.0.2.10:443 \(fingerprint) cert=\(certificate) iat-mode=0"
@@ -203,7 +237,7 @@ func startsAndStopsTorWithNetworkingDisabled() async throws {
     }
     #expect(throws: TorConfigurationError.bridgesUnavailable) { try plan([]).configurations() }
     let configs = try plan(bridges).configurations()
-    #expect(configs.map(\.savedBridges) == bridges.map { [$0] })
+    #expect(configs.map(\.savedBridges) == [bridges])
     #expect(configs.allSatisfy { $0.bridgePolicy == .manual })
     profile.bridges = .manual
     #expect(try plan(bridges).configurations().map(\.savedBridges) == [bridges])
@@ -309,17 +343,25 @@ func publicBridgeCatalogFromTorProject() async throws {
                "Opt in to a live public obfs4 bridge and Tor HTTPS check."))
 func publicBridgeLiveConnectivity() async throws {
     let binary = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_TOR"]))
+    let measure = ProcessInfo.processInfo.environment["HIDE_TEST_TOR_SPEED"] == "1"
     var profile = ConnectionProfile()
     profile.policy = Preset.tor.policy
     profile.bridges = .automatic
     let plan = TorProfileCheck(profile: profile, bridges: [], tor: binary,
-                               endpoint: VPNReachability.carrierHealthEndpoint)
+                               endpoint: VPNReachability.carrierHealthEndpoint, measureSpeed: measure)
     let report = try await plan.run(engine: nil, candidates: .init(nodes: []), resolver: nil,
                                     timeout: .seconds(45), includePublicBridges: true) { stage in
         print(stage)
     }
     #expect(report.entry == "Current network")
     #expect(report.udp == nil)
+    if measure {
+        let sample = try #require(report.download, "Tor download failed. \(report.downloadIssue ?? "No sample")")
+        #expect((1...100_000_000).contains(sample.bytes))
+        #expect(sample.seconds > 0 && sample.seconds < 12)
+        #expect(sample.mbps.isFinite && sample.mbps > 0)
+        print("Tor route measured \(sample.bytes) bytes in \(sample.seconds) seconds.")
+    }
 }
 
 #if os(macOS)
@@ -448,4 +490,33 @@ func torControlAuthenticatesToLocalNetworkDisabledTor() async throws {
     }
     #expect(selected == [actual])
     #expect(try TorProfileCheck.selectGuardEndpoints(circuits: [circuit], actual: observed, limit: 1) { _ in [unobserved] }.isEmpty)
+}
+
+@Test func torProgressUsesOnlyBoundedBootstrapNotices() {
+    #expect(TorDirectRuntime.bootstrapPercent("[notice] Bootstrapped 5% (conn): Connecting\n[notice] Bootstrapped 90% (ap_handshake): Handshake") == 90)
+    #expect(TorDirectRuntime.bootstrapPercent("[notice] Bootstrapped 101%") == nil)
+    #expect(TorDirectRuntime.bootstrapPercent("[warn] Bootstrapped 100%") == nil)
+}
+
+@Test func bridgeDownloadAcceptsOnlyValidHTTPSDataAndExpectedTimeout() throws {
+    let full = try VPNReachability.parseDownload(status: 0, output: "200 10000000 0.8 application/octet-stream", limit: 10)
+    #expect(full.mbps == 100)
+    let partial = try VPNReachability.parseDownload(status: 28, output: "206 125000 1.0", limit: 1)
+    #expect(partial.mbps == 1)
+    for result in ["200 0 10", "200 100 0", "302 100 10", "200 100 1", "200 42 nan", "000 0 10", "200 100 10 text/html"] {
+        #expect(throws: VPNReachability.DownloadFailure.self) {
+            try VPNReachability.parseDownload(status: 28, output: result, limit: 10)
+        }
+    }
+    #expect(throws: VPNReachability.DownloadFailure.self) {
+        try VPNReachability.parseDownload(status: 60, output: "200 100 10", limit: 10)
+    }
+}
+
+@Test func torDisplayUsesBuiltCircuitWhenNoStreamsAreActive() {
+    let idle = TorControl.Circuit(id: "1", relays: ["A", "B", "C"])
+    let active = TorControl.Circuit(id: "2", relays: ["D", "E", "F"])
+    #expect(TorControl.displayedCircuit([idle, active], activeIDs: ["2"]) == active)
+    #expect(TorControl.displayedCircuit([idle], activeIDs: []) == idle)
+    #expect(TorControl.displayedCircuit([], activeIDs: []) == nil)
 }

@@ -5,6 +5,30 @@ import SwiftUI
 import Testing
 @testable import Hide
 
+@Test @MainActor func expandedConnectionChecksCanScrollToTheLastField() throws {
+    let content = ConnectionCheckContent {
+        Text("Advanced connection checks")
+        ForEach(0..<8, id: \.self) { _ in Text("VPN server check") }
+        ProfileCheckFields(inputs: .constant(.standard), udp: true)
+    }
+    let host = NSHostingView(rootView: content.frame(width: 412))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 412, height: 290),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = host
+    defer { window.contentView = nil }
+    host.layoutSubtreeIfNeeded()
+    func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { findScrollView(in: $0) }.first
+    }
+    let scroll = try #require(findScrollView(in: host))
+    let document = try #require(scroll.documentView)
+    let bottom = document.frame.height - scroll.contentSize.height
+    #expect(bottom > 0)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+    #expect(scroll.contentView.bounds.origin.y > 0)
+}
+
 @MainActor private func saveWorkspaceImage<V: View>(_ content: V, size: CGSize, directory: URL, name: String) throws {
     let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
     host.sizingOptions = []
@@ -44,6 +68,18 @@ import Testing
         preferences.identities[0].profile.policy.udp = true
         let model = Workspace(preferences: preferences, connection: connection)
         await model.unlockKeychain { _ in }
+        let idle = Workspace(preferences: preferences)
+        await idle.unlockKeychain { _ in }
+        let overview = WorkspaceView(model: idle).environment(\.colorScheme, appearance.scheme ?? .dark)
+        try saveWorkspaceImage(overview, size: CGSize(width: 1050, height: 690), directory: directory,
+                               name: "overview-" + appearance.rawValue.lowercased())
+        try saveWorkspaceImage(overview, size: CGSize(width: 720, height: 535), directory: directory,
+                               name: "narrow-" + appearance.rawValue.lowercased())
+        let editor = ProfileEditor(model: model, creatingIdentity: false, identityID: model.identity.id,
+                                   draft: model.identity.profile)
+            .background(appearance.surface).environment(\.colorScheme, appearance.scheme ?? .dark)
+        try saveWorkspaceImage(editor, size: CGSize(width: 500, height: 410), directory: directory,
+                               name: "profile-" + appearance.rawValue.lowercased())
         model.destination = .inspector
         let content = WorkspaceView(model: model).environment(\.colorScheme, appearance.scheme ?? .dark)
         try saveWorkspaceImage(content, size: CGSize(width: 720, height: 535), directory: directory, name: "126-status-\(appearance.rawValue.lowercased())")

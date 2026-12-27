@@ -5,14 +5,14 @@ import Testing
 @Test func hybridRoutesOnlyUDPThroughItsSelectedServer() {
     let policy = Preset.hybrid.policy
     #expect(policy.tcp == .tor)
-    #expect(policy.cities(forUDP: false, server: .paris) == ["Frankfurt", "Stockholm"])
-    #expect(policy.cities(forUDP: true, server: .paris) == ["Paris"])
+    #expect(RoutePlan(policy: policy).tcp == .tor)
+    #expect(RoutePlan(policy: policy).udp == .vpn)
 }
 
 @Test func torOverVPNDoesNotOfferUDP() {
     let policy = Preset.chained.policy
-    #expect(policy.cities(forUDP: false, server: .london) == ["London", "Frankfurt", "Stockholm"])
-    #expect(policy.cities(forUDP: true, server: .london).isEmpty)
+    #expect(RoutePlan(policy: policy).tcp == .torOverVPN)
+    #expect(RoutePlan(policy: policy).udp == .block)
 }
 
 @Test func profileImportRejectsPolicyOverridesAndOversizedData() throws {
@@ -22,13 +22,28 @@ import Testing
     #expect(throws: ProfileImportError.unsupportedFields) { try ConnectionProfile.decodeImport(input) }
     #expect(throws: ProfileImportError.tooLarge) { try ConnectionProfile.decodeImport(Data(count: 16_385)) }
 
-    let profile = ConnectionProfile(policy: Preset.hybrid.policy, server: .paris, bridges: .automatic)
+    let profile = ConnectionProfile(policy: Preset.hybrid.policy, bridges: .automatic)
+    let legacy = Data(#"{"policy":{"tcp":"Tor","udp":true},"server":"Paris","bridges":"Automatic"}"#.utf8)
+    #expect(try ConnectionProfile.decodeImport(legacy) == profile)
     #expect(try ConnectionProfile.decodeImport(JSONEncoder().encode(profile)) == profile)
 }
 
 @Test func identitySelectionHandlesAStaleSavedID() {
     let prefs = Preferences(identities: [Identity(name: "Travel")], activeID: UUID())
     #expect(prefs.activeIndex.flatMap { prefs.identities[$0].name } == "Travel")
+}
+
+@Test func serverScanSettingsRoundTripPerIdentityAndSupportOlderProfiles() throws {
+    let original = Identity(name: "Travel")
+    let old = try JSONDecoder().decode(Identity.self, from: JSONEncoder().encode(original))
+    #expect(old.scanSettings.concurrency == .max)
+    #expect(old.scanSettings.timeout == .seconds(60))
+    let single = Identity(name: "Home", scan: .init(mode: .sequential, timeLimit: .seconds15))
+    let data = try JSONEncoder().encode(Preferences(identities: [old, single]))
+    let restored = try JSONDecoder().decode(Preferences.self, from: data)
+    #expect(restored.identities == [old, single])
+    #expect(restored.identities[1].scanSettings.concurrency == 1)
+    #expect(restored.identities[1].scanSettings.timeout == nil)
 }
 
 @Test func customDNSRejectsMalformedOrUnsafeEndpointsAndRoundTrips() throws {

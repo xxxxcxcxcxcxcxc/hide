@@ -62,11 +62,11 @@ enum LabInterface {
     }
 
     // Only the authorized guard can supply this session.
-    static func lendSystem(mtu: Int, session: SystemGuard, configureCarrierRoutes: () throws -> Void) throws -> UInt32 {
+    static func lendSystem(mtu: Int, session: SystemGuard, control: Int32, configureCarrierRoutes: () throws -> Void) throws -> UInt32 {
         guard [1280, 1380, 1400, 1500].contains(mtu) else { throw WorkerFailure.invalidRequest }
         do {
             try session.requireStarting()
-            return try lendConfigured(mtu: mtu, targets: [], requireGuard: session.requireStarting,
+            return try lendConfigured(mtu: mtu, targets: [], requireGuard: session.requireStarting, control: control,
                                       configureCarrierRoutes: configureCarrierRoutes)
         } catch {
             try session.block()
@@ -76,12 +76,13 @@ enum LabInterface {
 
     @discardableResult
     private static func lendConfigured(mtu: Int, targets: [String],
-                                       requireGuard: (() throws -> Void)?, configureCarrierRoutes: () throws -> Void = {}) throws -> UInt32 {
+                                       requireGuard: (() throws -> Void)?, control: Int32 = STDIN_FILENO,
+                                       configureCarrierRoutes: () throws -> Void = {}) throws -> UInt32 {
         var leasedIndex: UInt32 = 0
         var phase = "utun descriptor creation"
         var systemFailure = SystemHelper.Failure.descriptorTransferFailed
         do {
-            try PacketHandoff.sendNewTunnel(channel: requireGuard == nil ? STDIN_FILENO : STDOUT_FILENO) { index in
+            try PacketHandoff.sendNewTunnel(channel: control) { index in
                 phase = "utun interface name"
                 var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
                 guard index > 0, if_indextoname(UInt32(index), &buffer) != nil else {

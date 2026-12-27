@@ -107,9 +107,9 @@ struct ServerDNS {
 
 extension ServerDNS {
     static func resolveForConnection(host: String, resolver: CustomDNS, candidates: VPNCandidates,
-                                     engine: URL, allowBootstrap: Bool) async throws -> String {
+                                     engine: URL, allowBootstrap: Bool, bootstrap: Bootstrap? = nil) async throws -> String {
         do {
-            return try await resolve(host: host, resolver: resolver, candidates: candidates, engine: engine)
+            return try await resolve(host: host, resolver: resolver, candidates: candidates, engine: engine, bootstrap: bootstrap)
         } catch Failure.missingBootstrap where allowBootstrap {
             // Only initial carrier hostname resolution may use the current network.
             // A failed TLS request or failed VPN resolver never triggers this path.
@@ -160,42 +160,78 @@ extension ServerDNS {
         throw Failure.noAnswer
     }
 
-    static func resolve(host: String, resolver: CustomDNS, candidates: VPNCandidates,
-                        engine: URL) async throws -> String {
-        let pool = VPNCandidates(nodes: candidates.nodes.filter {
+    /// Share the numeric DNS carriers across all hostname lookups in a scan.
+    struct Bootstrap: Sendable {
+        let runtime: MihomoTorUpstreamRuntime
+        let probes: [UUID: VPNServerHealth.Probe]
+    }
+
+    private static func numericPool(_ candidates: VPNCandidates) -> VPNCandidates {
+        VPNCandidates(nodes: candidates.nodes.filter {
             TransportRoute.isNumeric($0.server) && (candidates.preferences.tcp == nil || candidates.preferences.tcp == $0.id)
         })
-        guard !pool.nodes.isEmpty else { throw Failure.missingBootstrap }
-        let result = try await pool.firstSuccess(for: .tcp, selected: nil) { node -> String? in
-            let dns = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+    }
+
+    static func startBootstrap(candidates: VPNCandidates, engine: URL) async throws -> Bootstrap? {
+        var probes = [VPNServerHealth.Probe]()
+        for node in numericPool(candidates).nodes {
             let route: TransportRoute
             do { route = try await TransportRoute.lookup(node.server) }
-            catch TransportRoute.Failure.unavailable { return nil }
-            guard PacketFilterPolicy.supportsUplink(route.interface) else { return nil }
-            let runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: LocalListenerPort.reserve(), route: route)
-            try await runtime.launch(binary: engine)
+            catch TransportRoute.Failure.unavailable { continue }
+            guard PacketFilterPolicy.supportsUplink(route.interface) else { continue }
+            let request = VPNServerHealth.Request(node: node, tcp: true, udp: false)
+            probes.append(.init(request: request, node: node, route: route, port: try LocalListenerPort.reserve()))
+        }
+        guard !probes.isEmpty else { return nil }
+        let runtime = try MihomoTorUpstreamRuntime(scan: probes, target: nil)
+        try await runtime.launch(binary: engine)
+        return Bootstrap(runtime: runtime, probes: Dictionary(uniqueKeysWithValues: probes.map { ($0.node.id, $0) }))
+    }
+
+    static func resolve(host: String, resolver: CustomDNS, candidates: VPNCandidates,
+                        engine: URL, bootstrap: Bootstrap? = nil) async throws -> String {
+        let pool = numericPool(candidates)
+        guard !pool.nodes.isEmpty else { throw Failure.missingBootstrap }
+        let result = try await pool.firstSuccess(for: .tcp, selected: nil, limit: pool.nodes.count) { node -> String? in
+            let dns = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
+            let route: TransportRoute
+            let runtime: MihomoTorUpstreamRuntime
+            let port: UInt16
+            if let bootstrap {
+                guard let probe = bootstrap.probes[node.id] else { return nil }
+                route = probe.route
+                runtime = bootstrap.runtime
+                port = probe.port
+            } else {
+                do { route = try await TransportRoute.lookup(node.server) }
+                catch TransportRoute.Failure.unavailable { return nil }
+                guard PacketFilterPolicy.supportsUplink(route.interface) else { return nil }
+                port = try LocalListenerPort.reserve()
+                runtime = try MihomoTorUpstreamRuntime(probeNode: node, port: port, route: route)
+                try await runtime.launch(binary: engine)
+            }
             do {
                 for type in [Record.a, .aaaa] {
                     let query = try ServerDNS(host: host, type: type, resolver: dns)
                     let data = try await SubscriptionDownload.request(
-                        url: query.url, port: runtime.port, username: runtime.username, password: runtime.password,
+                        url: query.url, port: port, username: runtime.username, password: runtime.password,
                         dnsMessage: true, isRunning: { await runtime.isRunning })
                     for address in try query.addresses(data).prefix(8) {
                         do {
                             let path = try await TransportRoute.lookup(address)
                             guard PacketFilterPolicy.supportsUplink(path.interface) else { continue }
                         } catch TransportRoute.Failure.unavailable { continue }
-                        try await runtime.stop()
+                        if bootstrap == nil { try await runtime.stop() }
                         guard try await TransportRoute.lookup(node.server) == route else {
                             throw TransportRoute.Failure.changed
                         }
                         return address
                     }
                 }
-                try await runtime.stop()
+                if bootstrap == nil { try await runtime.stop() }
                 return nil
             } catch {
-                try await runtime.stop()
+                if bootstrap == nil { try await runtime.stop() }
                 throw error
             }
         }

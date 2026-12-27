@@ -3,6 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ServerEgressView: View {
+    var originalIP: String?
+    var onResult: ([EgressObservation]) -> Void = { _ in }
     let node: ImportedNode
     let identity: Identity
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +14,10 @@ struct ServerEgressView: View {
     @State private var observations: [EgressObservation]?
     @State private var message = ""
 
-    init(node: ImportedNode, identity: Identity) {
+    init(node: ImportedNode, identity: Identity, originalIP: String? = nil,
+         onResult: @escaping ([EgressObservation]) -> Void = { _ in }) {
+        self.originalIP = originalIP
+        self.onResult = onResult
         self.node = node
         self.identity = identity
     }
@@ -65,9 +70,9 @@ struct ServerEgressView: View {
             }
             if let observations {
                 let replies = observations.compactMap(\.address)
-                let unique = Set(replies).count
-                Text(unique > 1 ? "Different exit IPs observed" : replies.count > 1 ? "Same exit IP observed" : "Insufficient replies to compare")
-                    .font(.headline)
+                let evidence = EgressProbe.Comparison.assess(observations, original: originalIP)
+                Text(evidence?.rawValue ?? "Insufficient replies to compare")
+                    .font(.headline).foregroundStyle(evidence?.warning == true ? Color.orange : Color.primary)
                 Text("\(replies.count) of \(EgressTarget.all.count) sites returned an address. Results apply to these requests only.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -107,6 +112,7 @@ struct ServerEgressView: View {
                                                         allowBootstrap: allowBootstrap)
                 try Task.checkCancellation()
                 observations = result
+                onResult(result)
             } catch ServerDNS.Failure.missingBootstrap {
                 if !Task.isCancelled { message = "A named gateway needs protected DNS bootstrap. Enable bootstrap or choose a numeric server." }
             } catch {

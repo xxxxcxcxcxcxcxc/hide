@@ -126,7 +126,8 @@ actor TorDirectRuntime {
                 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: plugin)
                 pluginPath = link
                 runtimeConfig = .init(bridgePolicy: configuration.bridgePolicy, savedBridges: configuration.savedBridges,
-                                      bundledBridges: configuration.bundledBridges, transportExecutable: link)
+                                      bundledBridges: configuration.bundledBridges, transportExecutable: link,
+                                      bundledTransport: configuration.bundledTransport)
             }
             let config = try runtimeConfig.render(dataDirectory: directory.appendingPathComponent("data"),
                                                   socksPort: 0, upstream: upstream, socket: socket)
@@ -136,8 +137,8 @@ actor TorDirectRuntime {
                 guard let pluginPath, plugins.count == 1,
                       let names = plugins.first?.split(separator: " "), names.count == 4,
                       names[2] == "exec", names[3] == pluginPath.path,
-                      Set(names[1].split(separator: ",")).isSubset(of: ["obfs4", "webtunnel"]),
-                      !names[1].split(separator: ",").contains("webtunnel") ||
+                      Set(names[1].split(separator: ",")).isSubset(of: ["obfs4", "webtunnel", "meek_lite", "snowflake"]),
+                      names[1] == "obfs4" ||
                         configuration.transportExecutable == Self.preferredWebTunnel(tor: binary)
                 else { throw TorRuntimeError.managedTransportRequiresSupervisor }
             }
@@ -178,36 +179,58 @@ actor TorDirectRuntime {
     }
 
     /// Bootstrap is a circuit readiness signal. The tunnel owner still has to verify actual egress.
-    func waitForBootstrap(timeout: Duration) async throws {
+    func waitForBootstrap(timeout: Duration, progress: (@Sendable (Int) async -> Void)? = nil) async throws {
         guard let session, session.socket != nil else { throw TorRuntimeError.bootstrapUnavailable }
         do {
             try await waitForNotice("[notice] Bootstrapped 100% (done): Done", timeout: timeout,
-                                    timeoutError: .bootstrapTimedOut)
+                                    timeoutError: .bootstrapTimedOut, progress: progress)
         } catch {
             if self.session?.process === session.process { try stop() }
             throw error
         }
     }
 
-    private func waitForNotice(_ notice: String, timeout: Duration, timeoutError: TorRuntimeError) async throws {
+    nonisolated static func bootstrapPercent(_ text: String) -> Int? {
+        for line in text.split(separator: "\n").reversed() {
+            guard let marker = line.range(of: "[notice] Bootstrapped "),
+                  let end = line[marker.upperBound...].firstIndex(of: "%"),
+                  let percent = Int(line[marker.upperBound..<end]), (0...100).contains(percent) else { continue }
+            return percent
+        }
+        return nil
+    }
+
+    private func waitForNotice(_ notice: String, timeout: Duration, timeoutError: TorRuntimeError,
+                               progress: (@Sendable (Int) async -> Void)? = nil) async throws {
         guard let session else { throw TorRuntimeError.processExited }
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
+        var deadline = clock.now.advanced(by: timeout)
+        let latest = deadline.advanced(by: .seconds(30))
+        let output = try FileHandle(forReadingFrom: session.log)
+        defer { try? output.close() }
+        var offset: UInt64 = 0
+        var lastPercent = -1
         while clock.now < deadline {
             try Task.checkCancellation()
             guard self.session?.process === session.process, session.process.isRunning else {
                 throw TorRuntimeError.processExited
             }
-            let output = try FileHandle(forReadingFrom: session.log)
-            let tail: Data
-            do {
-                defer { try? output.close() }
-                let end = try output.seekToEnd()
-                try output.seek(toOffset: end > 65_536 ? end - 65_536 : 0)
-                tail = try output.read(upToCount: 65_536) ?? Data()
-            }
-            if String(decoding: tail, as: UTF8.self).contains(notice) {
-                return
+            let end = try output.seekToEnd()
+            if end > offset {
+                // Keep enough overlap for a notice split between two writes.
+                let overlap = UInt64(notice.utf8.count)
+                try output.seek(toOffset: offset > overlap ? offset - overlap : 0)
+                let tail = try output.read(upToCount: 65_536) ?? Data()
+                let text = String(decoding: tail, as: UTF8.self)
+                if timeoutError == .bootstrapTimedOut, let percent = Self.bootstrapPercent(text), percent > lastPercent {
+                    lastPercent = percent
+                    if percent >= 50, timeout >= .seconds(30) {
+                        deadline = min(latest, max(deadline, clock.now.advanced(by: .seconds(20))))
+                    }
+                    await progress?(percent)
+                }
+                if text.contains(notice) { return }
+                offset = try output.offset()
             }
             try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(100))))
         }

@@ -58,18 +58,108 @@ enum VPNReachability {
     static func throughTor(_ endpoint: URL, socket: URL, certificateAuthority: URL? = nil,
                            isRunning: @Sendable () async -> Bool) async throws -> Bool {
         try validate(endpoint)
+        let settings = try await torProxy(socket, isRunning: isRunning)
+        return try await https(endpoint, settings: settings, certificateAuthority: certificateAuthority,
+                               tor: true, isRunning: isRunning)
+    }
+
+    private static func torProxy(_ socket: URL, isRunning: @Sendable () async -> Bool) async throws -> String {
         var info = stat()
         guard socket.isFileURL, socket.path.hasPrefix("/private/tmp/Hide-Tor-"),
               socket.path.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                   (97...122).contains($0) || $0 == 45 || $0 == 47 }),
               lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(),
               await isRunning() else { throw VPNReachabilityError.upstreamStopped }
-        return try await https(endpoint, settings: "proxy = \"socks5h://localhost\(socket.path)\"",
-                               certificateAuthority: certificateAuthority, isRunning: isRunning)
+        return "proxy = \"socks5h://localhost\(socket.path)\""
     }
 
-    private static func https(_ endpoint: URL, settings: String, certificateAuthority: URL?,
+    struct Download: Sendable {
+        let bytes: Int
+        let seconds: Double
+        var host: String?
+        var mbps: Double { Double(bytes) * 8 / seconds / 1_000_000 }
+    }
+
+    enum DownloadFailure: LocalizedError {
+        case http(Int), timeout, tls, interrupted, unexpected
+        var errorDescription: String? {
+            switch self {
+            case .http(let code): "The speed service returned HTTP \(code). Try a new Tor circuit."
+            case .timeout: "No download data arrived within 10 seconds. Try another bridge."
+            case .tls: "Could not verify the speed service’s TLS connection."
+            case .interrupted: "The download stopped before a measurement was available."
+            case .unexpected: "The speed service did not return a test file."
+            }
+        }
+    }
+
+    static func torDownload(socket: URL, endpoints: [URL] = [
+                                URL(string: "https://speed.cloudflare.com/__down?bytes=10000000")!,
+                                URL(string: "https://proof.ovh.net/files/10Mb.dat")!
+                            ],
+                            certificateAuthority: URL? = nil, isRunning: @Sendable () async -> Bool) async throws -> Download {
+        guard !endpoints.isEmpty else { throw VPNReachabilityError.invalidEndpoint }
+        try endpoints.forEach(validate)
+        let proxy = try await torProxy(socket, isRunning: isRunning)
+        var service = 0
+        let start = ContinuousClock.now
+        let deadline = start.advanced(by: .seconds(10))
+        var bytes = 0
+        // Bounded transfers share a single wall-clock budget. Keep completed
+        // chunks if the last request runs out of time during the handshake.
+        while bytes < 100_000_000 {
+            let endpoint = endpoints[service]
+            let time = ContinuousClock.now.duration(to: deadline).components
+            let remaining = Double(time.seconds) + Double(time.attoseconds) / 1e18
+            guard remaining > 0.1 else { break }
+            let size = min(10_000_000, 100_000_000 - bytes)
+            let settings = proxy + "\nrange = \"0-\(size - 1)\""
+            let result = try await transfer(endpoint, settings: settings, certificateAuthority: certificateAuthority,
+                                            tor: true, benchmark: true, remaining: remaining, isRunning: isRunning)
+            do {
+                let sample = try parseDownload(status: result.0, output: result.1, limit: remaining)
+                guard sample.bytes <= size else { throw DownloadFailure.unexpected }
+                bytes += sample.bytes
+                if result.0 == 28 || sample.bytes < size { break }
+            } catch DownloadFailure.http(let code) where bytes == 0 && service + 1 < endpoints.count &&
+                      ([403, 429].contains(code) || (500...599).contains(code)) {
+                // Some services reject Tor exits. Keep the same Tor socket and deadline.
+                service += 1
+            } catch DownloadFailure.timeout where bytes > 0 { break }
+        }
+        let elapsed = start.duration(to: .now).components
+        guard bytes > 0 else { throw DownloadFailure.timeout }
+        return Download(bytes: bytes, seconds: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18,
+                        host: endpoints[service].host)
+    }
+
+    static func parseDownload(status: Int32, output: String, limit: Double) throws -> Download {
+        let fields = output.split(separator: " ")
+        if let code = fields.first.flatMap({ Int($0) }), code >= 300 { throw DownloadFailure.http(code) }
+        if [35, 51, 60].contains(status) { throw DownloadFailure.tls }
+        guard status == 0 || status == 28 else { throw DownloadFailure.interrupted }
+        guard fields.count >= 3, fields[0] == "200" || fields[0] == "206",
+              let bytes = Int(fields[1]), (1...10_000_000).contains(bytes),
+              let seconds = Double(fields[2]), seconds.isFinite, seconds > 0,
+              status == 0 || seconds >= limit - 0.1 else {
+            if status == 28 { throw DownloadFailure.timeout }
+            throw DownloadFailure.unexpected
+        }
+        if fields.count > 3 && !fields[3].lowercased().hasPrefix("application/octet-stream") {
+            throw DownloadFailure.unexpected
+        }
+        return Download(bytes: bytes, seconds: seconds)
+    }
+
+    private static func https(_ endpoint: URL, settings: String, certificateAuthority: URL?, tor: Bool = false,
                               isRunning: @Sendable () async -> Bool) async throws -> Bool {
+        let result = try await transfer(endpoint, settings: settings, certificateAuthority: certificateAuthority,
+                                        tor: tor, benchmark: false, isRunning: isRunning)
+        return result.0 == 0 && result.1 == "204"
+    }
+
+    private static func transfer(_ endpoint: URL, settings: String, certificateAuthority: URL?, tor: Bool,
+                                 benchmark: Bool, remaining: Double = 10, isRunning: @Sendable () async -> Bool) async throws -> (Int32, String) {
         let process = Process()
         let pipe = Pipe()
         let output = Pipe()
@@ -88,11 +178,11 @@ enum VPNReachability {
         \(settings)
         noproxy = ""
         globoff
-        max-time = "10"
-        connect-timeout = "5"
-        max-filesize = "65536"
+        max-time = "\(benchmark ? remaining : tor ? 30 : 10)"
+        connect-timeout = "\(benchmark ? remaining : tor ? 20 : 5)"
+        max-filesize = "\(benchmark ? 10000000 : 65536)"
         output = "/dev/null"
-        write-out = "%{http_code}"
+        write-out = "%{http_code}\(benchmark ? " %{size_download} %{time_total} %{content_type}" : "")"
         silent
         fail
         """
@@ -101,25 +191,30 @@ enum VPNReachability {
         }
         try Task.checkCancellation()
         try process.run()
-        try output.fileHandleForWriting.close()
         defer {
             try? pipe.fileHandleForWriting.close()
             if process.isRunning {
                 _ = kill(process.processIdentifier, SIGKILL)
-                process.waitUntilExit()
             }
         }
+        try output.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(tor && !benchmark ? 32 : 12))
         try pipe.fileHandleForWriting.write(contentsOf: Data(config.utf8))
         try pipe.fileHandleForWriting.close()
         while process.isRunning {
             try Task.checkCancellation()
-            guard await isRunning() else { throw VPNReachabilityError.upstreamStopped }
+            guard ContinuousClock.now < deadline, await isRunning() else { throw VPNReachabilityError.upstreamStopped }
             try await Task.sleep(for: .milliseconds(50))
         }
         try Task.checkCancellation()
         guard await isRunning() else { throw VPNReachabilityError.upstreamStopped }
-        let status = output.fileHandleForReading.readDataToEndOfFile()
-        return process.terminationStatus == 0 && status == Data("204".utf8)
+        // curl writes only a short status line. Never wait for pipe EOF
+        // after termination when concurrent children still hold descriptors.
+        let fd = output.fileHandleForReading.fileDescriptor
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { throw VPNReachabilityError.upstreamStopped }
+        var status = [UInt8](repeating: 0, count: 128)
+        let count = read(fd, &status, status.count)
+        return (process.terminationStatus, String(decoding: status.prefix(max(0, count)), as: UTF8.self))
     }
 }
 

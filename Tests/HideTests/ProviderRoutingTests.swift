@@ -88,6 +88,7 @@ private func fixtureProviderRouting() throws -> MihomoImport {
     try policy.validate()
     #expect(policy.targets == ["DIRECT", "Alternate", "Primary"])
     #expect(policy.ruleCount == 5)
+    #expect(policy.geoTags == ["GEOSITE:example"])
     #expect(policy.omittedRules == 3)
     #expect(policy.rules.map(\.target) == ["DIRECT", "Alternate", "Primary", "Alternate"])
     let primary = imported.nodes[0], alternate = imported.nodes[1]
@@ -129,6 +130,7 @@ private func fixtureProviderRouting() throws -> MihomoImport {
     ]]]
     let result = try #require(ProviderRoutingPolicy.xray([config, config]))
     #expect(result.ruleCount == 4)
+    #expect(result.geoTags == ["GEOSITE:private"])
     #expect(result.omittedRules == 2)
     #expect(result.rules[0].entries == ["server.example.test", "+.example.test"])
     #expect(result.rules[1].entries == ["192.0.2.22/32", "2001:db8::/32"])
@@ -165,6 +167,7 @@ func providerRoutingPassesPinnedNativeMihomoSyntaxCheck() async throws {
     let policy = try #require(ProviderRoutingPolicy.happ(link))
     #expect(policy.targets == ["BLOCK", "DIRECT", "PROXY"])
     #expect(policy.ruleCount == 3)
+    #expect(policy.geoTags == ["GEOSITE:ads", "GEOIP:private"])
     #expect(policy.omittedRules == 2)
     #expect(policy.rules[0].entries == ["+.blocked.example.test"])
     #expect(policy.rules[1].entries == ["192.0.2.0/24"])
@@ -177,4 +180,46 @@ func providerRoutingPassesPinnedNativeMihomoSyntaxCheck() async throws {
     }
     #expect(ProviderRoutingPolicy.happ("happ://routing/off")?.rules.isEmpty == true)
     #expect(ProviderRoutingPolicy.happ("happ://routing/onadd/?") == nil)
+}
+
+@Test func splitTorRoutesBlockUDPAndRequireAVerifiedTorListener() async throws {
+    let imported = try fixtureProviderRouting()
+    let primary = imported.nodes[0]
+    let policy = try #require(imported.providerRouting)
+    let selection = GeoRoutes.ProviderSelection(name: "Example", policy: policy,
+        assignments: ["Primary": primary.id], torTargets: ["Alternate"])
+    let routes = try GeoRoutes(provider: selection)
+    let vpn = MihomoVPNConfiguration(policy: Preset.vpn.policy,
+        candidates: .init(nodes: [primary]), verified: .init(tcp: [primary.id], udp: [primary.id]), geoRoutes: routes)
+    let dns = try ProtectedDNS(address: "https://192.0.2.53/dns-query", outbound: Route.torOverVPN.rawValue)
+    #expect(throws: (any Error).self) { try MihomoNativeTUNPreflight.configuration(vpn: vpn) }
+    let data = try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns, torPort: 19052)
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let rules = try #require(object["rules"] as? [String])
+    #expect(rules.contains("AND,((NETWORK,tcp),(RULE-SET,HideProvider1Sites)),Hide-Tor-Over-VPN"))
+    #expect(rules.contains("AND,((NETWORK,udp),(RULE-SET,HideProvider1Sites)),REJECT"))
+    #expect(rules.contains("NETWORK,tcp," + VPNSelection.server(primary).outbound))
+    #expect(!rules.contains { $0.contains("DIRECT") })
+    #expect(try vpn.filterEndpoints().count == 1)
+    let local = try GeoRoutes(data: GeoRoutes.destinationList("192.0.2.3\n2001:db8::1\nexample.test"),
+                              serverID: nil, tor: true)
+    #expect(local.networks == ["192.0.2.3/32", "2001:db8::1/128"])
+    #expect(local.domains == ["example.test"])
+    #expect(local.usesTor)
+    if let path = ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] {
+        try await MihomoNativeTUNPreflight.validate(binary: URL(fileURLWithPath: path),
+                                                    vpn: vpn, protectedDNS: dns, torPort: 19052)
+    }
+}
+
+@Test func compareProviderExitsByAddressFamilyAndOriginalIP() {
+    func compare(_ addresses: [String?]) -> EgressProbe.Comparison? {
+        let observations = zip(EgressTarget.all, addresses).map { EgressObservation(target: $0, address: $1) }
+        return EgressProbe.Comparison.assess(observations, original: "192.0.2.1")
+    }
+    #expect(compare(["192.0.2.1", nil]) == .original)
+    #expect(compare(["192.0.2.2", "192.0.2.3"]) == .different)
+    #expect(compare(["192.0.2.2", "2001:db8::1"]) == .mixed)
+    #expect(compare(["192.0.2.2", "192.0.2.2"]) == .same)
+    #expect(compare(["192.0.2.2", nil]) == nil)
 }

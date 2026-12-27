@@ -2,8 +2,7 @@ import Darwin
 import CryptoKit
 import Foundation
 
-/// A root-owned, non-setuid worker is launched by a native administrator
-/// authorization or an already authorized diagnostic terminal.
+/// The GUI keeps an authenticated channel to one root-owned worker per app launch.
 package enum SystemHelper {
     package static let directory = "/Library/PrivilegedHelperTools/org.hideclient.system"
     package static let path = directory + "/HideTUNWorker"
@@ -87,8 +86,7 @@ package enum SystemHelper {
     }
 
     package static func administratorShell(worker: URL, action: String, socket: String? = nil) throws -> String {
-        guard ["--gui-profile-guard", "--gui-recover-system"].contains(action),
-              (action == "--gui-profile-guard") == (socket != nil), geteuid() != 0 else { throw Failure.unauthorized }
+        guard action == "--gui-session", let socket, geteuid() != 0 else { throw Failure.unauthorized }
         var command = "set -eu\n"
         if !matches(worker: worker) {
             var info = stat()
@@ -124,8 +122,60 @@ package enum SystemHelper {
             """
         }
         command += "exec " + quote(path) + " " + action + " " + String(geteuid())
-        if let socket { command += " " + quote(socket) }
+        command += " " + quote(socket)
         return command
+    }
+
+    static let session = AdministratorSession()
+
+    actor AdministratorSession {
+        private var current: (command: AdministratorCommand, channel: FileHandle, lifetime: Pipe)?
+        private var authorizing = false
+
+        func authorize(worker: URL) async throws {
+            guard !authorizing else { throw Failure.busy }
+            authorizing = true
+            defer { authorizing = false }
+            if current?.command.process.isRunning != true {
+                let rendezvous = try SystemAuthorizationChannel()
+                let lifetime = Pipe()
+                let command = try administratorCommand(worker: worker, action: "--gui-session", socket: rendezvous.path)
+                let channel = try await rendezvous.accept(command: command, lifetime: lifetime)
+                current = (command, channel, lifetime)
+            }
+            try await perform(.diagnose, worker: worker)
+        }
+
+        func request(_ action: SystemAuthorizationChannel.Action, worker: URL, lifetime: Pipe? = nil) throws -> (FileHandle, Process) {
+            guard let current, current.command.process.isRunning else { throw Failure.unauthorized }
+            guard matches(worker: worker) else { throw Failure.unavailable }
+            let channel = try SystemAuthorizationChannel.request(action, on: current.channel.fileDescriptor, lifetime: lifetime)
+            return (channel, current.command.process)
+        }
+
+        func perform(_ action: SystemAuthorizationChannel.Action, worker: URL) async throws {
+            let (channel, _) = try request(action, worker: worker)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+            while ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                var event = pollfd(fd: channel.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                if poll(&event, 1, 0) == 1 {
+                    let status = try EngineLease.receiveByte(on: channel.fileDescriptor)
+                    guard status == 0 else { throw Failure(rawValue: Int32(status)) ?? .unauthorized }
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw Failure.unauthorized
+        }
+    }
+
+    package static func authorizeStartup(worker: URL) async throws {
+        if usesTerminalAuthorization, matches(worker: worker), (try? checkAuthorization()) != nil {
+            try check(worker: worker)
+            return
+        }
+        try await session.authorize(worker: worker)
     }
 
     package static func recover(worker: URL) async throws {
@@ -143,7 +193,7 @@ package enum SystemHelper {
             guard !process.isRunning else { throw Failure.recoveryRequired }
             guard process.terminationStatus == 0 else { throw Failure(rawValue: process.terminationStatus) ?? .recoveryRequired }
         } else {
-            try await administratorCommand(worker: worker, action: "--gui-recover-system").wait()
+            try await session.perform(.recover, worker: worker)
         }
     }
 

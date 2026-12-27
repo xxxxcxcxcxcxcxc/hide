@@ -68,7 +68,7 @@ struct StagedSystemSelection: Sendable {
         } else { bridge = nil }
         if policy.tcp == .vpn, nodes.count == 1, candidates.preferences.tcp == nil,
            !policy.udp || candidates.preferences.udp == nil,
-           geoRoutes?.serverIDs.isEmpty != false,
+           geoRoutes?.usesTor != true, geoRoutes?.serverIDs.isEmpty != false,
            let standby = candidates.attempts(for: .tcp, selected: nil).first(where: {
                $0.id != tcp?.id && (!policy.udp || $0.supportsUDP) && TransportRoute.isNumeric($0.server)
            }) {
@@ -189,7 +189,7 @@ extension StagedSystemSelection {
                         guard try await TransportRoute.lookup(address) == observed else { throw TransportRoute.Failure.changed }
                     }
                     await onVPN(vpn.candidates.nodes)
-                    if policy.tcp == .vpn {
+                    if policy.tcp == .vpn && geoRoutes?.usesTor != true {
                         return try MihomoNativeTUNPreflight.configuration(vpn: vpn, protectedDNS: dns,
                             tunnel: identity.tunnelSettings)
                     }
@@ -198,7 +198,7 @@ extension StagedSystemSelection {
                     let upstream: MihomoTorUpstreamRuntime
                     let configs: [TorClientConfiguration]
                     let torRoute: Route
-                    if policy.tcp == .chained {
+                    if policy.tcp == .chained || geoRoutes?.usesTor == true {
                         guard case .server(let node) = vpn.candidates.route(for: .tcp, verified: vpn.verified),
                               let observed = baseline[node.server] else { throw VPNProfileCheck.Failure.noTCP }
                         let carrierDNS = try ProtectedDNS(address: resolver.address, outbound: VPNSelection.server(node).outbound)
@@ -208,7 +208,9 @@ extension StagedSystemSelection {
                             try await IdentityVault.perform { [id = identity.id] in
                                 try IdentityVault.load([TorBridge].self, secret: .bridges, identity: id) ?? []
                             }
-                        var plan = TorProfileCheck(profile: identity.profile, bridges: saved, tor: tor, endpoint: endpoint)
+                        var profile = identity.profile
+                        profile.policy.tcp = .chained
+                        var plan = TorProfileCheck(profile: profile, bridges: saved, tor: tor, endpoint: endpoint)
                         if plan.canDiscoverPublicBridges {
                             try await plan.addPublicBridgesThroughVPN(node: node, engine: engine, route: observed, resolver: carrierDNS)
                         }

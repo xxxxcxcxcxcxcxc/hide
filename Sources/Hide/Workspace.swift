@@ -1,4 +1,5 @@
 import SwiftUI
+import HideEngine
 
 enum Destination: String, Identifiable, CaseIterable {
     case overview = "Overview", identities = "Identities", profiles = "Profiles"
@@ -45,6 +46,11 @@ final class Workspace {
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
+    // Observations are session-only and never enter preferences.
+    var exitComparisons: [UUID: EgressProbe.Comparison] {
+        get { connection.exitComparisons }
+        set { connection.exitComparisons = newValue }
+    }
     private(set) var subscriptionRefreshErrors = Set<UUID>()
     @ObservationIgnored private var lastRefreshAttempt: [UUID: Date] = [:]
     let connection: SystemConnection
@@ -86,8 +92,83 @@ final class Workspace {
         }
     }
 
+    var scanSettings: ServerScanSettings {
+        get { identity.scanSettings }
+        set {
+            guard let index = preferences.activeIndex else { return }
+            preferences.identities[index].scan = newValue
+        }
+    }
+
     var identityBinding: Binding<UUID> {
         Binding(get: { self.identity.id }, set: { self.selectIdentity($0) })
+    }
+
+    struct PreparationKey: Equatable {
+        let identity: Identity
+        let revision: Int
+    }
+
+    enum Preparation: Equatable {
+        case idle, loading, checking(Int, Int), complete(Int, Int), tor, empty, failed(String)
+
+        var running: Bool {
+            switch self {
+            case .loading, .checking: true
+            default: false
+            }
+        }
+
+        static func assess(_ checks: [VPNServerHealth.Check], policy: Policy,
+                           preferences: VPNPreferences, splitIDs: Set<UUID>) -> Self {
+            let passed = checks.filter(\.reachable).count
+            let count = "\(passed) of \(checks.count)"
+            if policy.tcp != .tor && !checks.contains(where: {
+                $0.tcp != nil && (preferences.tcp == nil || $0.id == preferences.tcp)
+            }) { return .failed(count + " · No TCP route responded") }
+            if policy.udp && !checks.contains(where: {
+                $0.udpMilliseconds != nil && (preferences.udp == nil || $0.id == preferences.udp)
+            }) { return .failed(count + " · No UDP route responded") }
+            if !splitIDs.allSatisfy({ id in
+                checks.contains { $0.id == id && $0.tcp != nil && (!policy.udp || $0.udpMilliseconds != nil) }
+            }) { return .failed(count + " · Review destination routes") }
+            return .complete(passed, checks.count)
+        }
+
+        var canStartQueued: Bool {
+            switch self {
+            case .tor: true
+            case .complete(let passed, _): passed > 0
+            default: false
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .idle: "Waiting for startup checks"
+            case .loading: "Checking saved routes and subscriptions…"
+            case let .checking(done, total): "Checking servers · \(done) of \(total)"
+            case let .complete(passed, total): "\(passed) of \(total) servers responded"
+            case .tor: "Tor available · circuit checked on connect"
+            case .empty: "Add a VPN server or choose Tor only"
+            case .failed(let reason): reason
+            }
+        }
+    }
+
+    private(set) var preparation = Preparation.idle
+    private var preparationRun: UUID?
+    enum ConnectionSheet: Identifiable {
+        case connect, options
+        var id: Self { self }
+    }
+    var connectionSheet: ConnectionSheet?
+
+    var preparationKey: PreparationKey? {
+        guard keychainAccess == .ready, connection.startupAttempted, !connection.startingAuthorization,
+              !connection.checkingOriginalIP, connection.startupMessage == nil,
+              connectionSheet == nil, refreshIdentity != nil else { return nil }
+        return PreparationKey(identity: identity, revision: serverRevision)
     }
 
     var refreshIdentity: UUID? {
@@ -95,37 +176,128 @@ final class Workspace {
         return identity.id
     }
 
-    func refreshSubscriptions(identity id: UUID) async {
-        guard let engine = PinnedMihomo.bundled else { return }
-        while !Task.isCancelled {
+    func prepare(_ key: PreparationKey) async {
+        guard preparationKey == key else { return }
+        let token = UUID()
+        preparationRun = token
+        let id = key.identity.id
+        defer {
+            if preparationRun == token {
+                preparationRun = nil
+                if preparation.running { preparation = .idle }
+            }
+        }
+        guard let engine = PinnedMihomo.bundled else {
+            preparation = .failed("Choose Mihomo when connecting")
+            return
+        }
+        var needsScan = true
+        while !Task.isCancelled && preparationKey == key {
+            if needsScan { preparation = .loading }
             do {
                 var library = try await IdentityVault.perform { try ServerLibrary.load(id) }
                 for subscription in library.subscriptions where subscription.isDue(at: .now) {
-                    guard !Task.isCancelled, refreshIdentity == id else { return }
+                    guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
                     if let last = lastRefreshAttempt[subscription.id], Date.now.timeIntervalSince(last) < 3600 { continue }
                     lastRefreshAttempt[subscription.id] = .now
+                    preparation = .loading
+                    needsScan = true
                     do {
                         let request = SubscriptionImport(subscription: subscription, path: .vpn(engine, library.preferences.tcp))
                         let result = try await request.download(identity: id, nodes: library.nodes, scheduled: true)
-                        guard !Task.isCancelled, refreshIdentity == id else { return }
+                        guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
                         library = try await request.save(result, identity: id)
+                        connection.clearServerEvidence()
                         subscriptionRefreshErrors.remove(subscription.id)
                     } catch {
-                        guard !Task.isCancelled, refreshIdentity == id else { return }
+                        guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
                         subscriptionRefreshErrors.insert(subscription.id)
                     }
                 }
+                try Task.checkCancellation()
+                guard preparationKey == key, preparationRun == token else { return }
+                if needsScan {
+                    try await checkServers(library, key: key, engine: engine, token: token)
+                    needsScan = false
+                }
             } catch {
-                guard !Task.isCancelled, refreshIdentity == id else { return }
-                return
+                guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
+                preparation = .failed("Checks unavailable · retry or review Servers")
             }
             do { try await Task.sleep(for: .seconds(3600)) } catch { return }
         }
     }
 
+    private func checkServers(_ library: ServerLibrary, key: PreparationKey, engine: URL, token: UUID) async throws {
+        let profile = key.identity.profile
+        let policy = profile.policy
+        let id = key.identity.id
+        let (resolver, splitIDs, bridges) = try await IdentityVault.perform {
+            let routes = policy.tcp == .vpn ? try GeoRouteStore.load(id) : nil
+            let bridges = profile.bridges == .manual && policy.tcp.usesTor
+                ? try IdentityVault.load([TorBridge].self, secret: .bridges, identity: id) ?? [] : []
+            return (try CustomDNS.effective(identity: id), routes?.serverIDs ?? [], bridges)
+        }
+        try Task.checkCancellation()
+        guard preparationRun == token, preparationKey == key else { return }
+        if policy.tcp.usesTor {
+            guard let tor = TorDirectRuntime.preferredTor() else {
+                preparation = .failed("Tor runtime unavailable")
+                return
+            }
+            if profile.bridges == .manual {
+                let plan = TorProfileCheck(profile: profile, bridges: bridges, tor: tor,
+                                           endpoint: VPNReachability.carrierHealthEndpoint)
+                guard !bridges.isEmpty, bridges.allSatisfy(plan.supports) else {
+                    preparation = .failed("Review manual bridges in Tor Bridges")
+                    return
+                }
+            }
+            if policy.tcp == .tor && !policy.udp {
+                preparation = .tor
+                return
+            }
+        }
+        guard !library.nodes.isEmpty else { preparation = .empty; return }
+        let pool = VPNCandidates(nodes: library.nodes, preferences: library.preferences)
+        let settings = key.identity.scanSettings
+        let inputs = ProfileCheckInputs.standard
+        let count = VPNServerHealth.requests(candidates: pool, policy: policy, splitIDs: splitIDs).count
+        if count > 0 { preparation = .checking(0, count) }
+        let previous = connection.recentScan
+        let checks = try await VPNServerHealth.scan(candidates: pool, policy: policy, engine: engine,
+            resolver: resolver, endpoint: VPNReachability.carrierHealthEndpoint, target: inputs.echo,
+            settings: settings, allowBootstrap: inputs.allowBootstrap, splitIDs: splitIDs,
+            recent: previous, isRunning: { await self.isCurrent(key, token) },
+            progress: { check, done, count in
+                await MainActor.run {
+                    guard self.isCurrent(key, token) else { return }
+                    self.connection.recordExits(check)
+                    self.preparation = .checking(done, count)
+                }
+            })
+        try Task.checkCancellation()
+        guard isCurrent(key, token) else { return }
+        if checks.isEmpty {
+            preparation = .failed("No eligible servers · review profile routes")
+            return
+        }
+        // A partial refresh cannot renew the lifetime of reused checks.
+        let compatible = previous?.settings == settings && previous?.resolver == resolver && previous?.engine == engine
+        let stamp = compatible ? previous?.completed : nil
+        connection.recentScan = .init(checks: checks, engine: engine, resolver: resolver,
+                                      settings: settings, completed: stamp ?? .now)
+        preparation = .assess(checks, policy: policy, preferences: pool.preferences, splitIDs: splitIDs)
+    }
+
+    private func isCurrent(_ key: PreparationKey, _ token: UUID) -> Bool {
+        !Task.isCancelled && preparationRun == token && preparationKey == key
+    }
+
     func selectIdentity(_ id: UUID) {
         guard id != identity.id, let selected = preferences.identities.first(where: { $0.id == id }) else { return }
         subscriptionRefreshErrors.removeAll()
+        connection.clearServerEvidence()
         if connection.active {
             connection.requestSwitch(to: selected) {
                 self.preferences.activeID = id
@@ -166,7 +338,10 @@ final class Workspace {
             }
         }
         preferences.identities.removeAll { $0.id == id }
-        if preferences.activeID == id { preferences.activeID = preferences.identities.first?.id }
+        if preferences.activeID == id {
+            connection.clearServerEvidence()
+            preferences.activeID = preferences.identities.first?.id
+        }
         forUDP = false
     }
 

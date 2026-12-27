@@ -5,9 +5,10 @@ struct TorClientConfiguration {
     let savedBridges: [TorBridge]
     let bundledBridges: [TorBridge]
     let transportExecutable: URL?
+    var bundledTransport: TorBridgeDirectory.BundledTransport? = nil
 
     func render(dataDirectory: URL, socksPort: UInt16, upstream: TorSOCKSUpstream? = nil,
-                socket: URL? = nil) throws -> String {
+                socket: URL? = nil, catalog: URL? = nil) throws -> String {
         guard dataDirectory.isFileURL, dataDirectory.path.hasPrefix("/") else {
             throw TorConfigurationError.invalidPath
         }
@@ -36,29 +37,38 @@ struct TorClientConfiguration {
         } else {
             listener = socksPort == 0 ? "0" : "127.0.0.1:\(socksPort)"
         }
+        var bridgeLines = bridges.map(\.line)
+        var transports = Set(bridges.map(\.transport).filter { $0 != .vanilla }.map(\.rawValue))
+        if let bundledTransport {
+            guard bridges.isEmpty, bridgePolicy == .off,
+                  bundledTransport == .meek ? upstream != nil : upstream == nil && socket != nil else {
+                throw TorConfigurationError.transportUnavailable
+            }
+            bridgeLines = try TorBridgeDirectory.managedLines(bundledTransport, catalog: catalog)
+            transports.insert(bundledTransport.rawValue)
+        }
         var lines = [
             "ClientOnly 1",
             "DataDirectory \(try quoted(dataDirectory.path))",
             "SocksPort " + listener,
-            "UseBridges \(bridges.isEmpty ? 0 : 1)"
+            "UseBridges \(bridgeLines.isEmpty ? 0 : 1)"
         ]
         if socksPort == 0 && socket == nil { lines.append("DisableNetwork 1") }
 
-        let transports = Set(bridges.map(\.transport)).subtracting([.vanilla])
         if !transports.isEmpty {
             // WebTunnel may advertise a dummy bridge address. Only the VPN
             // entry can carry its actual HTTPS destination without an extra allowance.
-            guard !transports.contains(.webtunnel) || upstream != nil else {
+            guard !transports.contains("webtunnel") || upstream != nil else {
                 throw TorConfigurationError.upstreamRequiresNativeTor
             }
             guard let executable = usableTransportExecutable else {
                 throw TorConfigurationError.transportUnavailable
             }
-            let names = transports.map(\.rawValue).sorted().joined(separator: ",")
+            let names = transports.sorted().joined(separator: ",")
             lines.append("ClientTransportPlugin \(names) exec \(executable.path)")
         }
         if let upstream { lines.append(contentsOf: upstream.directives) }
-        lines.append(contentsOf: bridges.map { "Bridge \($0.line)" })
+        lines.append(contentsOf: bridgeLines.map { "Bridge \($0)" })
         return lines.joined(separator: "\n") + "\n"
     }
 

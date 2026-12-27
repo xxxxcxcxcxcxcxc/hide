@@ -7,6 +7,7 @@ import socketserver
 import ssl
 import sys
 import threading
+import time
 
 class HTTPS(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -69,6 +70,23 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/RedirectLoop")
             self.end_headers()
+            return
+        if self.path == "/speed-denied":
+            self.send_error(403)
+            return
+        if self.path == "/speed":
+            if self.headers.get("Range") != "bytes=0-9999999":
+                self.send_error(400)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.end_headers()
+            for _ in range(120):
+                try:
+                    self.wfile.write(b"x" * 4096)
+                except OSError:
+                    break
+                time.sleep(0.1)
             return
         status = 204 if self.path == "/ok" else 200 if self.path in ("/subscription", "/large") else 302
         self.send_response(status)

@@ -3,6 +3,29 @@ import Foundation
 
 /// Only public obfs4 entries. Never execute plugin instructions from the catalog.
 enum TorBridgeDirectory {
+    enum BundledTransport: String {
+        case meek = "meek_lite", snowflake
+    }
+
+    /// Only the packaged catalog may supply these managed transport parameters.
+    /// Downloaded catalogs and pasted bridges use the strict obfs4/WebTunnel parser.
+    static func managedLines(_ transport: BundledTransport, catalog: URL? = nil) throws -> [String] {
+        guard let url = catalog ?? Bundle.main.resourceURL?.appendingPathComponent("Engines/Tor/tor/pluggable_transports/pt_config.json") else {
+            throw TorConfigurationError.transportUnavailable
+        }
+        let data = try Data(contentsOf: url)
+        guard data.count <= limit,
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let bridges = root["bridges"] as? [String: [String]],
+              let lines = bridges[transport == .meek ? "meek" : "snowflake"],
+              (1...4).contains(lines.count),
+              lines.allSatisfy({ line in
+                  line.hasPrefix(transport.rawValue + " ") && line.utf8.count <= 4096 &&
+                  line.utf8.allSatisfy { (32...126).contains($0) && ![34, 35, 92].contains($0) }
+              }) else { throw TorConfigurationError.bridgesUnavailable }
+        return lines
+    }
+
     static let source = URL(string: "https://gitlab.torproject.org/api/v4/projects/473/repository/files/projects%2Ftor-expert-bundle%2Fpt_config.json/raw?ref=maint-16.0")!
     private static let limit = 64 * 1024
 

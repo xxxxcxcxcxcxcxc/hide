@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HideEngine
 import Yams
 
 /// Local literal lists and explicitly assigned subscription rules. The identity
@@ -11,11 +12,13 @@ struct GeoRoutes: Sendable {
     let domains: [String]
     let serverID: UUID?
     let provider: ProviderSelection?
+    let usesTor: Bool
 
     struct ProviderSelection: Codable, Sendable {
         let name: String
         let policy: ProviderRoutingPolicy
         let assignments: [String: UUID]
+        var torTargets: Set<String>? = nil
     }
 
     var serverIDs: Set<UUID> {
@@ -70,7 +73,18 @@ struct GeoRoutes: Sendable {
         return normalized
     }
 
-    init(data: Data, serverID: UUID?) throws {
+    static func destinationList(_ text: String) throws -> Data {
+        guard text.utf8.count <= limit else { throw Failure.tooLarge }
+        let entries = text.split(whereSeparator: \.isNewline).map { line in
+            let value = line.trimmingCharacters(in: .whitespaces)
+            guard TransportRoute.isNumeric(value) else { return value }
+            return value + (value.contains(":") ? "/128" : "/32")
+        }
+        return Data(entries.joined(separator: "\n").utf8)
+    }
+
+    init(data: Data, serverID: UUID?, tor: Bool = false) throws {
+        guard !tor || serverID == nil else { throw Failure.unavailable }
         guard data.count <= Self.limit else { throw Failure.tooLarge }
         guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidLine(1) }
         var ip = [String](), names = [String]()
@@ -111,12 +125,15 @@ struct GeoRoutes: Sendable {
         domains = names
         self.serverID = serverID
         provider = nil
+        usesTor = tor
     }
 
     init(provider selection: ProviderSelection) throws {
         try selection.policy.validate()
         guard !selection.policy.rules.isEmpty else { throw Failure.empty }
-        guard Set(selection.assignments.keys).isSubset(of: Set(selection.policy.targets)),
+        let tor = selection.torTargets ?? []
+        guard tor.isSubset(of: Set(selection.policy.targets)), tor.isDisjoint(with: selection.assignments.keys),
+              Set(selection.assignments.keys).isSubset(of: Set(selection.policy.targets)),
               ImportedNode.normalizedName(selection.name) == selection.name else { throw Failure.unavailable }
         let entries = selection.policy.rules.flatMap(\.entries)
         let parsed = try GeoRoutes(data: Data(entries.joined(separator: "\n").utf8), serverID: nil)
@@ -124,6 +141,7 @@ struct GeoRoutes: Sendable {
         domains = parsed.domains
         serverID = nil
         provider = selection
+        usesTor = !tor.isEmpty
     }
 
     func node(in candidates: VPNCandidates, udp: Bool) throws -> ImportedNode? {
@@ -144,23 +162,25 @@ struct GeoRoutes: Sendable {
     func apply(to config: inout [String: Any], udp: Bool) {
         var providers = [String: Any]()
         var rules = [String]()
-        func append(prefix: String, domains: [String], networks: [String], server: UUID?) {
-            let outbound = server.map { "Hide-node-" + $0.uuidString } ?? Route.block.rawValue
+        func append(prefix: String, domains: [String], networks: [String], server: UUID?, tor: Bool) {
+            let outbound = tor ? Route.torOverVPN.rawValue : server.map { "Hide-node-" + $0.uuidString } ?? Route.block.rawValue
             for (tag, behavior, entries) in [(prefix + "Sites", "domain", domains), (prefix + "IPs", "ipcidr", networks)] where !entries.isEmpty {
                 providers[tag] = ["type": "inline", "behavior": behavior, "payload": entries] as [String: Any]
                 let match = "RULE-SET," + tag + (behavior == "ipcidr" ? ",no-resolve" : "")
                 for transport in (udp ? ["tcp", "udp"] : ["tcp"]) {
-                    rules.append("AND,((NETWORK,\(transport)),(\(match))),\(outbound)")
+                    let destination = tor && transport == "udp" ? Route.block.rawValue : outbound
+                    rules.append("AND,((NETWORK,\(transport)),(\(match))),\(destination)")
                 }
             }
         }
         if let provider {
             for (index, group) in provider.policy.rules.enumerated() {
                 append(prefix: "HideProvider\(index)", domains: group.entries.filter { !$0.contains("/") },
-                       networks: group.entries.filter { $0.contains("/") }, server: provider.assignments[group.target])
+                       networks: group.entries.filter { $0.contains("/") }, server: provider.assignments[group.target],
+                       tor: provider.torTargets?.contains(group.target) == true)
             }
         } else {
-            append(prefix: "Hide", domains: domains, networks: networks, server: serverID)
+            append(prefix: "Hide", domains: domains, networks: networks, server: serverID, tor: usesTor)
         }
         config["rule-providers"] = providers
         config["rules"] = rules + (config["rules"] as? [String] ?? ["MATCH,REJECT"])
@@ -175,6 +195,7 @@ enum GeoRouteStore {
         let digest: Data
         let server: UUID?
         var provider: Bool? = nil
+        var tor: Bool? = nil
     }
 
     private static func path(_ file: UUID) throws -> URL {
@@ -194,7 +215,7 @@ enum GeoRouteStore {
         if ref.provider == true {
             return try GeoRoutes(provider: JSONDecoder().decode(GeoRoutes.ProviderSelection.self, from: data))
         }
-        return try GeoRoutes(data: data, serverID: ref.server)
+        return try GeoRoutes(data: data, serverID: ref.server, tor: ref.tor == true)
     }
 
     static func read(_ url: URL) throws -> Data {
@@ -206,9 +227,9 @@ enum GeoRouteStore {
         return try handle.read(upToCount: GeoRoutes.limit + 1) ?? Data()
     }
 
-    static func save(_ data: Data?, server: UUID?, identity: UUID) throws {
-        if let data { _ = try GeoRoutes(data: data, serverID: server) }
-        try publish(data, server: server, provider: nil, identity: identity)
+    static func save(_ data: Data?, server: UUID?, tor: Bool = false, identity: UUID) throws {
+        if let data { _ = try GeoRoutes(data: data, serverID: server, tor: tor) }
+        try publish(data, server: server, provider: nil, tor: tor, identity: identity)
     }
 
     static func saveProvider(_ selection: GeoRoutes.ProviderSelection, identity: UUID) throws {
@@ -216,11 +237,11 @@ enum GeoRouteStore {
         try publish(JSONEncoder().encode(selection), server: nil, provider: true, identity: identity)
     }
 
-    private static func publish(_ data: Data?, server: UUID?, provider: Bool?, identity: UUID) throws {
+    private static func publish(_ data: Data?, server: UUID?, provider: Bool?, tor: Bool = false, identity: UUID) throws {
         let previous = try IdentityVault.load(Reference.self, secret: .geoRoutes, identity: identity)
         if let data {
             guard data.count <= GeoRoutes.limit else { throw GeoRoutes.Failure.tooLarge }
-            let ref = Reference(file: UUID(), digest: Data(SHA256.hash(data: data)), server: server, provider: provider)
+            let ref = Reference(file: UUID(), digest: Data(SHA256.hash(data: data)), server: server, provider: provider, tor: tor)
             let url = try path(ref.file)
             try data.write(to: url, options: .withoutOverwriting)
             do {

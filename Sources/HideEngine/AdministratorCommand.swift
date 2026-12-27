@@ -36,15 +36,4 @@ final class AdministratorCommand {
         return code
     }
 
-    func wait() async throws {
-        defer { if process.isRunning { process.terminate() } }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
-        while process.isRunning && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try Task.checkCancellation()
-        guard let status = status() else { throw SystemHelper.Failure.unauthorized }
-        if status == -128 { throw SystemHelper.Failure.authorizationCancelled }
-        guard status == 0 else { throw SystemHelper.Failure(rawValue: status) ?? .unauthorized }
-    }
 }

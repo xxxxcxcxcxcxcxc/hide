@@ -42,9 +42,16 @@ import Testing
     let worker = directory.appendingPathComponent("worker's \u{24}(sample)")
     try Data("fixture".utf8).write(to: worker)
     let socket = "/private/tmp/Hide-guard-" + UUID().uuidString + "/control.sock"
-    let command = try SystemHelper.administratorShell(worker: worker, action: "--gui-profile-guard", socket: socket)
+    let command = try SystemHelper.administratorShell(worker: worker, action: "--gui-session", socket: socket)
     #expect(command.contains("/usr/bin/codesign --verify --strict"))
     #expect(command.contains("worker'\\''s"))
+    #expect(command.contains("--gui-session"))
+    #expect(throws: SystemHelper.Failure.unauthorized) {
+        try SystemHelper.administratorShell(worker: worker, action: "--gui-session")
+    }
+    #expect(throws: SystemHelper.Failure.unauthorized) {
+        try SystemHelper.administratorShell(worker: worker, action: "--gui-diagnose-system", socket: socket)
+    }
     #expect(throws: SystemHelper.Failure.unauthorized) {
         try SystemHelper.administratorShell(worker: worker, action: "--arbitrary-command")
     }
@@ -59,4 +66,26 @@ import Testing
     try input.fileHandleForWriting.close()
     shell.waitUntilExit()
     #expect(shell.terminationStatus == 0)
+}
+
+
+@Test func oneAuthorizationChannelSupportsIndependentGuardAndRecoveryRequests() throws {
+    var pair: [Int32] = [-1, -1]
+    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    defer { close(pair[0]); close(pair[1]) }
+    for action in [SystemAuthorizationChannel.Action.diagnose, .profile, .recover, .profile] {
+        let pipe = action == .profile ? Pipe() : nil
+        let client = try SystemAuthorizationChannel.request(action, on: pair[0], lifetime: pipe)
+        let (received, channel, lease) = try SystemAuthorizationChannel.receive(on: pair[1], uid: geteuid())
+        #expect(received == action)
+        #expect((lease != nil) == (pipe != nil))
+        try EngineLease.notify(0, on: channel.fileDescriptor)
+        try EngineLease.expect(0, on: client.fileDescriptor)
+        try pipe?.fileHandleForWriting.close()
+        if let lease { #expect(try lease.readToEnd() == nil) }
+    }
+    try EngineLease.notify(255, on: pair[0])
+    #expect(throws: SystemHelper.Failure.unauthorized) {
+        try SystemAuthorizationChannel.receive(on: pair[1], uid: geteuid())
+    }
 }

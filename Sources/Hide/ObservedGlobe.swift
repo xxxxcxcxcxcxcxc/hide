@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ObservedRoute: Equatable {
-    enum Kind { case carrier, circuit, exit }
+    enum Kind { case origin, carrier, circuit, exit }
     let title: String
     let places: [GeoPlace?]
     var kind: Kind = .circuit
@@ -24,13 +24,13 @@ struct ObservedGlobe: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: route.kind == .exit ? "circle" : route.kind == .circuit ? "point.3.connected.trianglepath.dotted" : "circle.fill")
+                            Image(systemName: route.kind == .origin ? "location.fill" : route.kind == .exit ? "circle" : route.kind == .circuit ? "point.3.connected.trianglepath.dotted" : "circle.fill")
                                 .font(.caption2.weight(.semibold)).foregroundStyle(accent)
                                 .accessibilityHidden(true)
                             Text(route.title).font(.caption.weight(.medium)).lineLimit(1).help(route.title)
                             Spacer(minLength: 4)
                             Text(route.summary).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(2).multilineTextAlignment(.trailing).help(route.summary)
+                                .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.trailing).help(route.summary)
                         }
                     }
                     GeolocationAttribution().frame(maxWidth: .infinity, alignment: .trailing)

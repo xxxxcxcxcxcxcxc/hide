@@ -2,7 +2,7 @@ import HideEngine
 import Darwin
 import Foundation
 
-struct UDPEchoTarget {
+struct UDPEchoTarget: Equatable, Sendable {
     enum Mode: String, CaseIterable { case dns = "DNS reply", echo = "Echo server" }
     let mode: Mode
     let host: String
@@ -71,18 +71,18 @@ enum UDPReachability {
     }
 
     static func probe(
-        proxy: UInt16, username: String, password: String, target: UDPEchoTarget
+        proxy: UInt16, username: String, password: String, target: UDPEchoTarget, datagram: FileHandle? = nil
     ) async throws -> Bool {
         let tcp = socket(AF_INET, SOCK_STREAM, 0)
-        let udp = socket(AF_INET, SOCK_DGRAM, 0)
+        let udp = datagram?.fileDescriptor ?? socket(AF_INET, SOCK_DGRAM, 0)
         guard tcp >= 0, udp >= 0 else {
             if tcp >= 0 { close(tcp) }
-            if udp >= 0 { close(udp) }
+            if datagram == nil && udp >= 0 { close(udp) }
             throw UDPProbeError.failed
         }
         defer {
             close(tcp)
-            close(udp)
+            if datagram == nil { close(udp) }
         }
         var enabled: Int32 = 1
         guard

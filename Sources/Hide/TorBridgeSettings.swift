@@ -9,6 +9,7 @@ struct TorBridgeSettings: View {
     @State private var editing = false
     @State private var removing = false
     @State private var replaceSaved = false
+    @State private var speedIndex: Int?
     @State private var bridgeToRemove: Int?
     @State private var loading = true
     @State private var loaded = false
@@ -16,6 +17,13 @@ struct TorBridgeSettings: View {
     init(model: Workspace) {
         self.model = model
         identityID = model.identity.id
+    }
+
+    private var speedIdentity: Identity {
+        var copy = model.identity
+        copy.profile.policy = copy.profile.policy.tcp == .tor ? Preset.tor.policy : Preset.chained.policy
+        copy.profile.bridges = .manual
+        return copy
     }
 
     private var mode: Binding<Bridges> {
@@ -39,8 +47,8 @@ struct TorBridgeSettings: View {
             if mode.wrappedValue == .automatic {
                 LabeledContent("Public bridge catalog", value: "\(TorBridgeDirectory.bundled().count) bundled entries")
             }
-            if saved.contains(where: { $0.transport == .webtunnel }) {
-                Text("WebTunnel is available through Tor over VPN with bundled Lyrebird. Direct Tor uses numeric vanilla or obfs4 bridges.")
+            if TorDirectRuntime.embeddedAvailable {
+                Text("Tor over VPN supports WebTunnel and automatic meek fallback. Direct Tor uses numeric vanilla or obfs4 bridges.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Divider()
@@ -51,6 +59,11 @@ struct TorBridgeSettings: View {
                     HStack {
                         Text("\(bridge.transport.rawValue) bridge \(index + 1)")
                         Spacer()
+                        Button("Speed test · 10 s…") { speedIndex = index }
+                            .disabled(editing || loading || model.connection.busy)
+                            .sheet(isPresented: Binding(get: { speedIndex == index }, set: { if !$0 { speedIndex = nil } })) {
+                                TorProfileCheckView(identity: speedIdentity, singleBridge: bridge, measureSpeed: true)
+                            }
                         Button("Remove…") { bridgeToRemove = index }
                             .disabled(editing || loading)
                     }
@@ -171,6 +184,7 @@ struct TorBridgeSettings: View {
                 else { try IdentityVault.save(bridges, secret: .bridges, identity: id) }
             }
             saved = bridges
+            if identityID == model.identity.id { model.serverRevision += 1 }
             resetEditor()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription

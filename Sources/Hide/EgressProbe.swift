@@ -13,8 +13,8 @@ struct EgressTarget: Identifiable, Hashable, Sendable {
     static let all = [
         Self(url: URL(string: "https://whatismyip.ru/api/ip")!, region: "Russian domain"),
         Self(url: URL(string: "https://lezhitli.ru/api/myip")!, region: "Russian domain"),
-        Self(url: URL(string: "https://api64.ipify.org")!, region: "International domain"),
-        Self(url: URL(string: "https://ident.me")!, region: "International domain")
+        Self(url: URL(string: "https://api64.ipify.org/")!, region: "International domain"),
+        Self(url: URL(string: "https://ident.me/")!, region: "International domain")
     ]
 
     static func address(from data: Data) -> String? {
@@ -51,6 +51,59 @@ struct EgressObservation: Equatable, Sendable {
 }
 
 enum EgressProbe {
+    enum Comparison: String, Sendable {
+        case original = "Matches pre-connection IP"
+        case different = "Different exit IPs"
+        case same = "Same exit IP"
+        case mixed = "IPv4 and IPv6 • inconclusive"
+
+        static func assess(_ observations: [EgressObservation], original: String?) -> Self? {
+            let replies = observations.compactMap(\.address)
+            if let original, replies.contains(original) { return .original }
+            guard replies.count > 1 else { return nil }
+            let families = Dictionary(grouping: replies) { $0.contains(":") }
+            if families.values.contains(where: { Set($0).count > 1 }) { return .different }
+            return families.count == 1 ? .same : .mixed
+        }
+
+        var warning: Bool { self == .original || self == .different }
+    }
+
+    /// One pre-connection observation. Keep the public address in memory only.
+    static func currentNetworkAddress() async throws -> String? {
+        let before = try SystemRoutes.read()
+        let target = EgressTarget.all[2].url
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 6
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(from: target)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url == target, http.expectedContentLength <= 64 else { return nil }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 64 else { return nil }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        guard try SystemRoutes.read() == before else { return nil }
+        return EgressTarget.address(from: data)
+    }
+    /// Only retry a missing region, using the same protected route.
+    static func regional(request: @escaping @Sendable (EgressTarget) async throws -> Data) async throws -> [EgressObservation] {
+        let first = try await observe(targets: [EgressTarget.all[0], EgressTarget.all[2]], request: request)
+        let missing = first.indices.filter { first[$0].address == nil }
+        guard !missing.isEmpty else { return first }
+        let alternatives = missing.map { EgressTarget.all[$0 * 2 + 1] }
+        let retries = try await observe(targets: alternatives, request: request)
+        var results = first
+        for (index, retry) in zip(missing, retries) where retry.address != nil { results[index] = retry }
+        return results
+    }
+
     static func observe(targets: [EgressTarget] = EgressTarget.all,
                         request: @escaping @Sendable (EgressTarget) async throws -> Data) async throws -> [EgressObservation] {
         let results = try await withThrowingTaskGroup(of: EgressObservation.self) { group in

@@ -14,6 +14,28 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
     static let maximumEntries = 3000
     private(set) var rules: [Rule] = []
     private(set) var omittedRules = 0
+    // Named datasets are display-only. Provider URLs and actions never run.
+    private(set) var geoTags: [String]?
+
+    var geoSummary: String {
+        let entries = rules.flatMap(\.entries)
+        let networks = entries.filter { $0.contains("/") }.count
+        let labels = geoTags ?? []
+        return "GeoIP \(networks) networks · GeoSite \(entries.count - networks) domains" +
+            (labels.isEmpty ? "" : " · \(labels.count) named lists")
+    }
+
+    private mutating func recordGeoTag(_ value: String) {
+        let parts = value.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, ["geoip", "geosite"].contains(parts[0].lowercased()),
+              parts[1].utf8.count <= 64,
+              parts[1].utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || [45, 46, 64, 95].contains($0) }) else { return }
+        let label = parts[0].uppercased() + ":" + String(parts[1])
+        guard (geoTags?.count ?? 0) < 64, geoTags?.contains(label) != true else { return }
+        if geoTags == nil { geoTags = [] }
+        geoTags?.append(label)
+    }
 
     var ruleCount: Int { rules.reduce(0) { $0 + $1.entries.count } }
     var targets: [String] {
@@ -23,7 +45,7 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
 
     func validate() throws {
         guard rules.count <= Self.maximumRules, ruleCount <= Self.maximumEntries,
-              targets.count <= 32, omittedRules >= 0 else { throw GeoRoutes.Failure.tooLarge }
+              targets.count <= 32, omittedRules >= 0, (geoTags?.count ?? 0) <= 64 else { throw GeoRoutes.Failure.tooLarge }
         for rule in rules {
             guard Self.validTarget(rule.target) else { throw GeoRoutes.Failure.invalidLine(1) }
             _ = try Self.checkedEntries(rule.entries)
@@ -72,6 +94,7 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
             }
             guard fields.count >= 3, fields.count <= 4 else { result.omittedRules += 1; continue }
             let selector = fields[0], value = fields[1], target = fields[2]
+            if selector == "GEOIP" || selector == "GEOSITE" { result.recordGeoTag(selector + ":" + value) }
             let acceptsOption = ["IP-CIDR", "IP-CIDR6", "RULE-SET"].contains(selector)
             guard fields.count == 3 || (acceptsOption && fields[3] == "no-resolve") else {
                 result.omittedRules += 1; continue
@@ -139,6 +162,7 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
                 guard let raw = profile[field] else { continue }
                 guard let values = raw as? [String] else { result.omittedRules += 1; continue }
                 for value in values {
+                    result.recordGeoTag(value)
                     let entry = isIP ? literalIP(value) : literalDomain(value)
                     result.add(entries: entry.map { [$0] }, target: label.uppercased())
                 }
@@ -176,9 +200,11 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
                 result.omittedRules += 1; continue
             }
             if let domains = rule["domain"] as? [String], rule["ip"] == nil {
+                for domain in domains { result.recordGeoTag(domain) }
                 let entries = domains.compactMap(literalDomain)
                 result.add(entries: entries.count == domains.count ? entries : nil, target: target)
             } else if let addresses = rule["ip"] as? [String], rule["domain"] == nil {
+                for address in addresses { result.recordGeoTag(address) }
                 let entries = addresses.compactMap(literalIP)
                 result.add(entries: entries.count == addresses.count ? entries : nil, target: target)
             } else { result.omittedRules += 1 }

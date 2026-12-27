@@ -28,10 +28,6 @@ enum Preset: String, CaseIterable {
     }
 }
 
-enum Server: String, CaseIterable, Codable {
-    case london = "London", paris = "Paris"
-}
-
 enum Bridges: String, CaseIterable, Codable {
     case off = "Off", automatic = "Automatic", manual = "Manual"
 }
@@ -44,20 +40,10 @@ struct Policy: Codable, Equatable {
         Preset.allCases.first { $0.policy == self }?.rawValue ?? "Custom"
     }
 
-    func cities(forUDP: Bool, server: Server) -> [String] {
-        let plan = RoutePlan(policy: self)
-        switch forUDP ? plan.udp : plan.tcp {
-        case .vpn: return [server.rawValue]
-        case .tor: return ["Frankfurt", "Stockholm"]
-        case .torOverVPN: return [server.rawValue, "Frankfurt", "Stockholm"]
-        case .block: return []
-        }
-    }
 }
 
 struct ConnectionProfile: Codable, Equatable {
     var policy = Preset.chained.policy
-    var server = Server.london
     var bridges = Bridges.automatic
 
     static func decodeImport(_ source: Data) throws -> Self {
@@ -74,7 +60,12 @@ struct ConnectionProfile: Codable, Equatable {
               let policy = object["policy"] as? [String: Any] else {
             throw ProfileImportError.unsupportedFields
         }
-        return Set(object.keys).union(policy.keys.map { "policy." + $0 })
+        var keys = Set(object.keys).union(policy.keys.map { "policy." + $0 })
+        // Older exports included an illustrative city. It has no routing effect.
+        if let legacy = object["server"] as? String, ["London", "Paris"].contains(legacy) {
+            keys.remove("server")
+        }
+        return keys
     }
 }
 
@@ -84,7 +75,7 @@ enum ProfileImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .tooLarge: "The profile must be smaller than 16 KB."
-        case .unsupportedFields: "The file contains fields outside the Hide! preview format."
+        case .unsupportedFields: "The file contains fields outside the Hide! profile format."
         }
     }
 }
@@ -117,12 +108,37 @@ struct TunnelSettings: Codable, Equatable {
     }
 }
 
+struct ServerScanSettings: Codable, Equatable, Sendable {
+    enum Mode: String, Codable, CaseIterable {
+        case parallel = "Parallel", sequential = "One at a time"
+    }
+
+    enum TimeLimit: Int, Codable, CaseIterable {
+        case seconds15 = 15, seconds30 = 30, minute = 60, minutes2 = 120, minutes5 = 300
+
+        var title: String {
+            rawValue < 60 ? "\(rawValue) sec" : "\(rawValue / 60) min"
+        }
+    }
+
+    var mode = Mode.parallel
+    var timeLimit = TimeLimit.minute
+    var concurrency: Int { mode == .parallel ? .max : 1 }
+    var timeout: Duration? { mode == .parallel ? .seconds(timeLimit.rawValue) : nil }
+
+    var summary: String {
+        mode == .parallel ? "All eligible servers · \(timeLimit.title) per server" : "One server at a time"
+    }
+}
+
 struct Identity: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var profile = ConnectionProfile()
     // Older identities omit this local preference. Imported profiles cannot change it.
     var tunnel: TunnelSettings? = nil
+    var scan: ServerScanSettings? = nil
+    var scanSettings: ServerScanSettings { scan ?? ServerScanSettings() }
     var tunnelSettings: TunnelSettings { (tunnel ?? TunnelSettings()).effective(for: profile.policy.tcp) }
 }
 
@@ -141,9 +157,9 @@ enum Appearance: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: "Monochrome"
-        case .light: "White"
-        case .dark: "Black"
+        case .system: "Graphite"
+        case .light: "Pearl"
+        case .dark: "Midnight"
         }
     }
 }

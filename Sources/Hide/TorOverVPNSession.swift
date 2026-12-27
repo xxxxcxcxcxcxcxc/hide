@@ -39,6 +39,7 @@ final class TorOverVPNSession: Sendable {
     }
 
     deinit {
+        guard !monitor.isCancelled else { return }
         monitor.cancel()
         let tor = tor
         let mihomo = mihomo
@@ -50,7 +51,8 @@ final class TorOverVPNSession: Sendable {
 
     static func start(mihomoBinary: URL, torBinary: URL, mihomo: MihomoTorUpstreamRuntime,
                       torConfiguration: TorClientConfiguration,
-                      bootstrapTimeout: Duration, networkEnabled: Bool = true, packetPort: UInt16? = nil) async throws -> TorOverVPNSession {
+                      bootstrapTimeout: Duration, networkEnabled: Bool = true, packetPort: UInt16? = nil,
+                      progress: (@Sendable (Int) async -> Void)? = nil) async throws -> TorOverVPNSession {
         let tor = TorDirectRuntime()
         let upstream = try TorSOCKSUpstream(port: mihomo.port, username: mihomo.username, password: mihomo.password)
         try await mihomo.launch(binary: mihomoBinary)
@@ -63,7 +65,7 @@ final class TorOverVPNSession: Sendable {
         }
         let session = TorOverVPNSession(mihomo: mihomo, tor: tor)
         do {
-            try await tor.waitForBootstrap(timeout: bootstrapTimeout)
+            try await tor.waitForBootstrap(timeout: bootstrapTimeout, progress: progress)
             let upstreamRunning = await mihomo.isRunning
             let torRunning = await tor.isRunning
             guard upstreamRunning, torRunning else { throw MihomoTorUpstreamError.processExited }

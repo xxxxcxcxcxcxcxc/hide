@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CustomDNSSettings: View {
     let identity: Identity
+    var onSave: () -> Void = {}
     @State private var saved = false
     @State private var editing = false
     @State private var removing = false
@@ -99,6 +100,7 @@ struct CustomDNSSettings: View {
                 else { try IdentityVault.remove(.dns, identity: id) }
             }
             saved = resolver != nil
+            onSave()
             editing = false
             address = ""
             error = nil

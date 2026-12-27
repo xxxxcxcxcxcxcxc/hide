@@ -9,15 +9,15 @@ package final class EngineLease {
     private let system: Bool
     private let channel: FileHandle
     private let guardProcess: Process
-    private let administrator: AdministratorCommand?
+    private let sharedWorker: Bool
 
     private init(system: Bool, channel: FileHandle, lifetime: Pipe, guardProcess: Process,
-                 administrator: AdministratorCommand? = nil) {
+                 sharedWorker: Bool = false) {
         self.system = system
         self.channel = channel
         self.lifetime = lifetime
         self.guardProcess = guardProcess
-        self.administrator = administrator
+        self.sharedWorker = sharedWorker
     }
 
     package convenience init(worker: URL, request: TunnelRequest? = nil, system: Bool = false) throws {
@@ -59,19 +59,11 @@ package final class EngineLease {
         if SystemHelper.usesTerminalAuthorization, SystemHelper.matches(worker: worker), (try? SystemHelper.checkAuthorization()) != nil {
             return try EngineLease(worker: worker, request: request, system: true)
         }
-        let rendezvous = try SystemAuthorizationChannel()
         let lifetime = Pipe()
-        let authorization = try SystemHelper.administratorCommand(worker: worker, action: "--gui-profile-guard", socket: rendezvous.path)
-        do {
-            let channel = try await rendezvous.accept(command: authorization, lifetime: lifetime)
-            let lease = EngineLease(system: true, channel: channel, lifetime: lifetime,
-                                    guardProcess: authorization.process, administrator: authorization)
-            try lease.prepare(request)
-            return lease
-        } catch {
-            if authorization.process.isRunning { authorization.process.terminate() }
-            throw error
-        }
+        let (channel, process) = try await SystemHelper.session.request(.profile, worker: worker, lifetime: lifetime)
+        let lease = EngineLease(system: true, channel: channel, lifetime: lifetime, guardProcess: process, sharedWorker: true)
+        try lease.prepare(request)
+        return lease
     }
 
     private func prepare(_ request: TunnelRequest?) throws {
@@ -95,9 +87,18 @@ package final class EngineLease {
             let fd = channel.fileDescriptor
             var pending = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             guard poll(&pending, 1, system ? 40000 : 6000) == 1 else { throw Failure.lostClient }
+            // The session worker returns a failure byte instead of a descriptor
+            // when setup fails before the tunnel handoff.
+            if sharedWorker {
+                var value: UInt8 = 0
+                if recv(fd, &value, 1, MSG_PEEK | MSG_DONTWAIT) == 1,
+                   let failure = SystemHelper.Failure(rawValue: Int32(value)) { throw failure }
+            }
             let socket = try PacketHandoff.receive(channel: fd, fixture: !system)
             try Self.expect(1, on: fd)
             return socket
+        } catch let failure as SystemHelper.Failure {
+            throw failure
         } catch {
             if system { throw startupFailure(.interfaceUnavailable) }
             throw error
@@ -126,6 +127,11 @@ package final class EngineLease {
     }
 
     package func abortPreparation() throws {
+        if sharedWorker {
+            try? lifetime.fileHandleForWriting.close()
+            _ = try Self.receiveByte(on: channel.fileDescriptor, timeout: 5000)
+            return
+        }
         try? channel.close()
         try? lifetime.fileHandleForWriting.close()
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
@@ -141,7 +147,11 @@ package final class EngineLease {
     package func activate() throws {
         do {
             try Self.notify(2, on: channel.fileDescriptor)
-            try Self.expect(3, on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
+            let reply = try Self.receiveByte(on: channel.fileDescriptor, timeout: system ? 20000 : 6000)
+            if sharedWorker, let failure = SystemHelper.Failure(rawValue: Int32(reply)) { throw failure }
+            guard reply == 3 else { throw Failure.activationFailed }
+        } catch let failure as SystemHelper.Failure {
+            throw failure
         } catch {
             if system { throw startupFailure(.activationFailed) }
             throw error
@@ -150,13 +160,16 @@ package final class EngineLease {
 
     private func startupFailure(_ fallback: Failure) -> any Error {
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-        while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        while !sharedWorker && guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
         if let status = exitStatus(), let failure = SystemHelper.Failure(rawValue: status) { return failure }
         return fallback
     }
 
     private func exitStatus() -> Int32? {
-        if let administrator { return administrator.status() }
+        if sharedWorker {
+            guard let status = try? Self.receiveByte(on: channel.fileDescriptor, timeout: 2000) else { return nil }
+            return Int32(status)
+        }
         guard !guardProcess.isRunning, guardProcess.terminationReason == .exit else { return nil }
         return guardProcess.terminationStatus
     }
@@ -184,7 +197,7 @@ package final class EngineLease {
 
     private func waitForExit() throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
+        while !sharedWorker && guardProcess.isRunning && ContinuousClock.now < deadline { usleep(10_000) }
         guard exitStatus() == 0 else {
             throw Failure.lostClient
         }

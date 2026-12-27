@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The same cropped orthographic globe is used before and during a connection.
-/// Locations are approximate observations; only a known Tor circuit has links.
+/// Each branch starts at the same origin. Links show estimated logical hops.
 struct Globe: View {
     let routes: [ObservedRoute]
     let accent: Color
@@ -68,11 +68,8 @@ struct Globe: View {
     private var automaticCamera: Camera {
         let places = routes.flatMap(\.places).compactMap { $0 }
         let original = Camera()
-        // Keep the familiar Atlantic/Europe composition when the observations fit.
-        if places.allSatisfy({ place in
-            let p = original.project(place.longitude, place.latitude)
-            return p.visible && abs(p.x) < 0.8 && p.y < -0.55
-        }) { return original }
+        // Preserve the original crop before a connection.
+        if places.isEmpty { return original }
         guard let first = places.first else { return original }
         let d = Double.pi / 180
         let sum = places.reduce((x: 0.0, y: 0.0, z: 0.0)) { result, place in
@@ -82,7 +79,7 @@ struct Globe: View {
         let length = hypot(hypot(sum.x, sum.y), sum.z)
         let longitude = length > 0.01 ? atan2(sum.y, sum.x) / d : first.longitude
         let latitude = length > 0.01 ? atan2(sum.z, hypot(sum.x, sum.y)) / d : first.latitude
-        return .init(longitude: longitude, latitude: latitude - 45)
+        return .init(longitude: longitude, latitude: latitude)
     }
 
     private var camera: Camera { (manualCamera ?? automaticCamera).shifted(drag) }
@@ -131,43 +128,61 @@ struct Globe: View {
 
     var body: some View {
         Canvas { context, size in
-            let radius = min(max(size.width * 0.56, 295), 590)
-            let center = CGPoint(x: size.width / 2, y: radius + 24)
-            let sphere = Path(ellipseIn: CGRect(x: center.x - radius, y: 24,
+            let camera = camera
+            let focus = automaticCamera
+            let points = routes.flatMap(\.places).compactMap { $0 }.map { focus.project($0.longitude, $0.latitude) }
+            let dx = points.map { abs($0.x) }.max() ?? 0
+            let dy = points.map { abs($0.y) }.max() ?? 0
+            let fit = min(1500, max(1, size.width / 2 - 84) / max(dx, 0.01),
+                          max(1, size.height / 2 - 65) / max(dy, 0.01))
+            let radius = points.isEmpty ? min(max(size.width * 0.56, 295), 590) : fit
+            let center = CGPoint(x: size.width / 2, y: points.isEmpty ? radius + 24 : size.height / 2 + 10)
+            let sphere = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
                                                 width: 2 * radius, height: 2 * radius))
             let transform = CGAffineTransform(translationX: center.x, y: center.y)
                 .scaledBy(x: radius, y: radius)
-            let camera = camera
             let area = land(camera: camera).applying(transform)
             var geography = context
             geography.clip(to: sphere)
             geography.fill(sphere, with: .radialGradient(
-                Gradient(colors: [.primary.opacity(0.17), .primary.opacity(0.035), .primary.opacity(0.02)]),
+                Gradient(colors: [accent.opacity(0.16), .primary.opacity(0.045), .primary.opacity(0.02)]),
                 center: CGPoint(x: center.x - radius * 0.22, y: 16), startRadius: 0, endRadius: radius * 1.18))
             geography.fill(area, with: .linearGradient(
                 Gradient(colors: [.primary.opacity(0.18), .primary.opacity(0.07)]),
                 startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)))
             geography.stroke(area, with: .color(.primary.opacity(0.32)), lineWidth: 0.65)
             context.stroke(sphere, with: .linearGradient(
-                Gradient(colors: [.primary.opacity(0.57), .primary.opacity(0.19), .clear]),
+                Gradient(colors: [accent.opacity(0.70), .primary.opacity(0.19), .clear]),
                 startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)), lineWidth: 1.15)
 
             var pins = [LabelPin]()
+            var occupied = [CGRect(x: 0, y: 0, width: 126, height: 52)]
+            var origin: CGPoint?
             for route in routes {
-                var previous: CGPoint?
+                var previous = origin
+                var gap = false
                 for location in route.places {
-                    guard let place = location else { previous = nil; continue }
+                    guard let place = location else { gap = true; continue }
                     let projection = camera.project(place.longitude, place.latitude)
                     guard projection.visible else { previous = nil; continue }
                     let point = projection.point.applying(transform)
-                    if route.kind == .circuit, let previous, hypot(point.x - previous.x, point.y - previous.y) > 2 {
+                    if route.kind == .origin { origin = point }
+                    if let previous, hypot(point.x - previous.x, point.y - previous.y) > 2 {
                         var path = Path()
                         path.move(to: previous)
-                        path.addQuadCurve(to: point, control: CGPoint(x: (previous.x + point.x) / 2,
-                                                                     y: min(point.y, previous.y) - 36))
+                        let control = CGPoint(x: (previous.x + point.x) / 2, y: min(point.y, previous.y) - 36)
+                        path.addQuadCurve(to: point, control: control)
+                        for i in 1..<32 {
+                            let t = CGFloat(i) / 32
+                            let u = 1 - t
+                            let x = u * u * previous.x + 2 * t * u * control.x + t * t * point.x
+                            let y = u * u * previous.y + 2 * t * u * control.y + t * t * point.y
+                            occupied.append(CGRect(x: x - 4, y: y - 4, width: 8, height: 8))
+                        }
                         geography.stroke(path, with: .color(accent.opacity(0.18)), lineWidth: 5)
-                        geography.stroke(path, with: .color(accent), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                        geography.stroke(path, with: .color(accent), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: gap ? [4, 5] : []))
                     }
+                    gap = false
                     previous = point
                     guard point.x >= 6, point.x <= size.width - 6, point.y >= 6, point.y <= size.height - 6 else { continue }
                     if !pins.contains(where: { hypot($0.point.x - point.x, $0.point.y - point.y) < 5 }) {
@@ -175,7 +190,7 @@ struct Globe: View {
                     }
                 }
             }
-            var occupied = [CGRect(x: 0, y: 0, width: 126, height: 52)]
+            occupied += pins.map { CGRect(x: $0.point.x - 10, y: $0.point.y - 10, width: 20, height: 20) }
             for pin in pins {
                 let point = pin.point
                 context.fill(Path(ellipseIn: CGRect(x: point.x - 9, y: point.y - 9, width: 18, height: 18)),
@@ -188,7 +203,7 @@ struct Globe: View {
                 let labelSize = label.measure(in: CGSize(width: 175, height: 24))
                 let leftFirst = point.x > size.width * 0.55
                 let sides = leftFirst ? [-1.0, 1.0] : [1.0, -1.0]
-                for offsetY in [-18.0, 18.0] {
+                for offsetY in [-18.0, 18.0, -38.0, 38.0] {
                     var found = false
                     for side in sides {
                         let anchor = CGPoint(x: point.x + side * 17, y: point.y + offsetY)
@@ -209,6 +224,7 @@ struct Globe: View {
                 }
             }
         }
+        .onChange(of: routes) { manualCamera = nil }
         .frame(height: 300)
         .background(.primary.opacity(0.035))
         .contentShape(Rectangle())

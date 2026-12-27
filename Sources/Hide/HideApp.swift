@@ -5,9 +5,13 @@ struct HideApp: App {
     @State private var model = Workspace()
 
     var body: some Scene {
-        WindowGroup("Hide!", id: "main") {
+        Window("Hide!", id: "main") {
             WorkspaceView(model: model)
                 .preferredColorScheme(model.preferences.appearance.scheme)
+                .task { await model.unlockKeychain() }
+                .task(id: model.keychainAccess) {
+                    if model.keychainAccess == .ready { await model.connection.authorizeStartup() }
+                }
         }
         .defaultSize(width: 1050, height: 690)
         .commands {
@@ -69,31 +73,26 @@ extension Appearance {
 
     var accent: Color {
         switch self {
-        case .system: Color(white: 0.83)
-        case .light: Color(red: 0.04, green: 0.39, blue: 0.27)
-        case .dark: Color(red: 0.57, green: 0.94, blue: 0.71)
+        case .system: Color(red: 0.39, green: 0.90, blue: 0.77)
+        case .light: Color(red: 0.00, green: 0.40, blue: 0.34)
+        case .dark: Color(red: 0.61, green: 0.75, blue: 1.00)
         }
     }
 
-    var accentInk: Color { self == .light ? .white : Color(white: 0.08) }
-
+    var accentInk: Color { self == .light ? .white : Color(red: 0.04, green: 0.09, blue: 0.12) }
+    var sidebarSelection: Color { accent.opacity(self == .light ? 0.12 : 0.15) }
     var sidebarSurface: Color {
         switch self {
-        case .system: Color(white: 0.20)
-        case .light: Color(white: 0.94)
-        case .dark: Color(white: 0.105)
+        case .system: Color(red: 0.085, green: 0.105, blue: 0.115)
+        case .light: Color(red: 0.93, green: 0.95, blue: 0.945)
+        case .dark: Color(red: 0.075, green: 0.10, blue: 0.16)
         }
     }
-
-    var sidebarSelection: Color {
-        self == .system ? Color.white.opacity(0.13) : accent.opacity(self == .light ? 0.12 : 0.16)
-    }
-
     var surface: Color {
         switch self {
-        case .system: Color(white: 0.16)
-        case .light: Color(white: 0.98)
-        case .dark: Color(white: 0.045)
+        case .system: Color(red: 0.055, green: 0.070, blue: 0.078)
+        case .light: Color(red: 0.987, green: 0.99, blue: 0.988)
+        case .dark: Color(red: 0.045, green: 0.063, blue: 0.108)
         }
     }
 }

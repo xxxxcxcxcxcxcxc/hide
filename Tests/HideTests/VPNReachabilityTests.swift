@@ -98,6 +98,17 @@ import Testing
     let named = try #require(URL(string: "https://vpn.test:\(ports[1])/ok"))
     #expect(try await VPNReachability.throughTor(named, socket: socket,
         certificateAuthority: certificate, isRunning: { true }))
+    if ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil {
+        let speedURL = named.deletingLastPathComponent().appendingPathComponent("speed")
+        let start = ContinuousClock.now
+        let denied = named.deletingLastPathComponent().appendingPathComponent("speed-denied")
+        let sample = try await VPNReachability.torDownload(socket: socket, endpoints: [denied, speedURL],
+            certificateAuthority: certificate, isRunning: { true })
+        #expect(sample.host == "vpn.test")
+        #expect(start.duration(to: .now) >= .seconds(9.9))
+        #expect(sample.mbps > 0)
+        #expect(sample.bytes > 0 && sample.seconds >= 9.9)
+    }
     await #expect(throws: VPNReachabilityError.upstreamStopped) {
         try await VPNReachability.throughTor(named, socket: socket, isRunning: { false })
     }

@@ -9,7 +9,31 @@ final class SystemConnection {
     }
 
     private(set) var phase = Phase.idle
+    private(set) var startupMessage: String?
+    private(set) var startingAuthorization = false
+    private(set) var checkingOriginalIP = false
+    var recentScan: VPNServerHealth.Recent? {
+        didSet {
+            guard let stamp = recentScan?.completed else { return }
+            Task { [weak self] in
+                try? await Task.sleep(until: stamp.advanced(by: .seconds(120)), clock: .continuous)
+                if self?.recentScan?.completed == stamp { self?.recentScan = nil }
+            }
+        }
+    }
+    var exitDetails: [UUID: [EgressObservation]] = [:]
+    var exitComparisons: [UUID: EgressProbe.Comparison] = [:]
+
+    func clearServerEvidence() {
+        recentScan = nil
+        exitComparisons.removeAll()
+        exitDetails.removeAll()
+    }
+    private(set) var originalIP: String?
+    private(set) var originalPlace: GeoPlace?
+    private(set) var startupAttempted = false
     private(set) var detail = ""
+    private var torStage: String?
     private(set) var traffic: TrafficSnapshot?
     private(set) var systemObservation: SystemPathObservation?
     private(set) var internetCheck: SystemInternetCheck?
@@ -33,8 +57,23 @@ final class SystemConnection {
     private(set) var torLocations: [GeoPlace?] = []
     private(set) var torLocationTime: Date?
     private(set) var vpnLocations: [String: GeoPlace] = [:]
+    private(set) var primaryTCP: String?
+    private(set) var primaryUDP: String?
     private var torVPNEntry: String?
     private var hideTorEntryLocation = false
+    var torPath: String {
+        var hops = [String]()
+        if let entry = torVPNEntry { hops.append("VPN · " + (vpnLocations[entry]?.title ?? routeName(entry))) }
+        for (index, place) in torLocations.enumerated() {
+            if index == 0 && hideTorEntryLocation {
+                hops.append("Bridge · private")
+                continue
+            }
+            let role = index == 0 ? "Guard" : index == torLocations.count - 1 ? "Exit" : "Relay"
+            hops.append(role + " · " + (place?.title ?? "Unknown"))
+        }
+        return hops.joined(separator: " → ")
+    }
     var torEntryLocation: GeoPlace? { torVPNEntry.flatMap { vpnLocations[$0] } }
     private(set) var torMessage = ""
     private(set) var rotatingTor = false
@@ -97,9 +136,8 @@ final class SystemConnection {
             nextTorObservation = ContinuousClock.now.advanced(by: .seconds(5))
             let hiddenEntry = hideTorEntryLocation
             let result = try? await Task.detached { () -> (TorControl.Observation, [GeoPlace?]) in
-                let report = try control.observe()
-                var addresses = report.addresses
-                if hiddenEntry && !addresses.isEmpty { addresses[0] = nil }
+                let report = try control.observe(hideEntry: hiddenEntry)
+                let addresses = report.addresses
                 let locations = GeoLocation.lookup(addresses.compactMap { $0 })
                 return (report, addresses.map { $0.flatMap { locations[$0] } })
             }.value
@@ -125,7 +163,7 @@ final class SystemConnection {
     var title: String {
         switch phase {
         case .idle: "Tunnel inactive"
-        case .starting: "Starting system tunnel"
+        case .starting: torStage ?? "Starting system tunnel"
         case .active:
             if checkingInternet { "Tunnel running · Checking internet" }
             else if internetCheck?.ordinaryHTTPS == .passed { "Tunnel running · HTTPS verified" }
@@ -136,6 +174,41 @@ final class SystemConnection {
         case .blocked: "Firewall block retained"
         case .failed: "Protection unverified"
         }
+    }
+
+    func authorizeStartup(retry: Bool = false) async {
+        guard !startingAuthorization, !startupAttempted || retry, phase == .idle else { return }
+        startupAttempted = true
+        startingAuthorization = true
+        startupMessage = nil
+        do {
+            try await SystemHelper.authorizeStartup(worker: MihomoNativeTUNPreflight.workerURL)
+        } catch let failure as SystemHelper.Failure {
+            startupMessage = failure.message
+            if failure == .recoveryRequired {
+                phase = .failed
+                detail = failure.message
+            }
+        } catch {
+            startupMessage = SystemHelper.Failure.unauthorized.message
+        }
+        startingAuthorization = false
+        guard phase == .idle, !Task.isCancelled else { return }
+        await checkOriginalIP()
+    }
+
+    func checkOriginalIP() async {
+        guard phase == .idle, !checkingOriginalIP else { return }
+        checkingOriginalIP = true
+        defer { checkingOriginalIP = false }
+        clearServerEvidence()
+        originalIP = nil
+        originalPlace = nil
+        guard phase == .idle, let address = try? await EgressProbe.currentNetworkAddress() else { return }
+        let place = await Task.detached { GeoLocation.lookup([address])[address] }.value
+        guard phase == .idle, !Task.isCancelled else { return }
+        originalIP = address
+        originalPlace = place
     }
 
     func checkInternet() {
@@ -225,6 +298,9 @@ final class SystemConnection {
             return (nodes, dns, geo, bridges)
         }
         try Task.checkCancellation()
+        if let geo, geo.serverIDs.contains(where: { exitComparisons[$0]?.warning == true }) {
+            throw GeoRoutes.Failure.checkFailed
+        }
         let publicCatalog: [TorBridge]
         if active, identity.profile.policy.tcp == .tor, identity.profile.bridges == .automatic,
            TorDirectRuntime.preferredObfs4() != nil {
@@ -314,6 +390,8 @@ final class SystemConnection {
                 try await SystemHelper.recover(worker: MihomoNativeTUNPreflight.workerURL)
                 phase = .idle
                 detail = ""
+                startupMessage = nil
+                await checkOriginalIP()
             } catch {
                 phase = .failed
                 detail = (error as? SystemHelper.Failure)?.message ?? "Network recovery needs administrator authorization. Try Unlock Internet again."
@@ -327,6 +405,24 @@ final class SystemConnection {
         start(engine: engine, detail: identity.name + " · TCP " + plan.tcp + " · UDP " + (plan.udp ?? "blocked"),
               resolver: plan.dns?.address, endpoint: endpoint) { keepRunning in
             await self.setVPNLocations(plan.vpn.candidates.nodes)
+            self.primaryTCP = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
+            self.primaryUDP = plan.vpn.candidates.route(for: .udp, verified: plan.vpn.verified).outbound
+            if plan.vpn.geoRoutes?.usesTor == true {
+                guard let tor = TorDirectRuntime.preferredTor() else { throw TorRuntimeError.invalidBinary }
+                let bridges = try await IdentityVault.perform {
+                    try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
+                }
+                var profile = identity.profile
+                profile.policy.tcp = .chained
+                self.detail = identity.name + " · Checking Tor over VPN for selected destinations"
+                self.hideTorEntryLocation = profile.bridges != .off
+                self.torVPNEntry = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
+                let check = TorProfileCheck(profile: profile, bridges: bridges, tor: tor, endpoint: endpoint)
+                try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings,
+                    starting: { self.phase == .starting }, stage: { self.torStage = $0 }, observe: { await self.observe($0) },
+                    onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
+                return
+            }
             try await plan.runSystem(engine: engine, tunnel: identity.tunnelSettings,
                                      observe: { await self.observe($0) }, keepRunning: keepRunning)
         }
@@ -341,23 +437,28 @@ final class SystemConnection {
             self.hideTorEntryLocation = check.profile.bridges != .off
             if identity.profile.policy.tcp == .tor {
                 try await check.runDirectSystem(engine: engine, candidates: candidates, resolver: resolver,
-                    echo: echo, tunnel: identity.tunnelSettings, allowBootstrap: allowBootstrap, includePublicBridges: includePublicBridges, starting: { self.phase == .starting },
-                    observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) },
+                    echo: echo, tunnel: identity.tunnelSettings, settings: identity.scanSettings,
+                    allowBootstrap: allowBootstrap, recent: self.recentScan, includePublicBridges: includePublicBridges, starting: { self.phase == .starting },
+                    stage: { self.torStage = $0 }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) },
                     onVPN: { await self.setVPNLocations($0) }, keepRunning: keepRunning)
                 return
             }
             let plan = try await VPNProfileCheck.prepareRanked(policy: .init(tcp: .vpn, udp: identity.profile.policy.udp),
                 candidates: candidates, resolver: resolver, allowBootstrap: allowBootstrap, engine: engine,
-                endpoint: VPNReachability.carrierHealthEndpoint, target: echo, tunnel: identity.tunnelSettings,
-                isRunning: { await self.phase == .starting }, progress: { completed, total in
-                    await self.updateServerCheckProgress(completed: completed, total: total)
+                endpoint: VPNReachability.carrierHealthEndpoint, target: echo, tunnel: identity.tunnelSettings, settings: identity.scanSettings,
+                recent: self.recentScan, isRunning: { await self.phase == .starting }, progress: { check, completed, total in
+                    await self.updateServerCheckProgress(check: check, completed: completed, total: total)
                 })
             guard self.phase == .starting else { throw CancellationError() }
             await self.setVPNLocations(plan.vpn.candidates.nodes)
+            self.primaryTCP = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
+            self.primaryUDP = plan.vpn.candidates.route(for: .udp, verified: plan.vpn.verified).outbound
             self.torVPNEntry = plan.vpn.candidates.route(for: .tcp, verified: plan.vpn.verified).outbound
-            self.detail = identity.name + " · Tor over VPN · " + plan.tcp + (plan.udp.map { " · UDP " + $0 } ?? "")
+            let shared = plan.vpn.candidates.preferences.udp == plan.vpn.candidates.preferences.tcp
+            self.detail = identity.name + " · Tor over VPN · " + plan.tcp
+                + (plan.udp.map { shared ? " · UDP via same VPN" : " · UDP " + $0 } ?? " · UDP blocked")
             try await plan.runTorSystem(check: check, engine: engine, tunnel: identity.tunnelSettings, includePublicBridges: includePublicBridges,
-                                        starting: { self.phase == .starting }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
+                                        starting: { self.phase == .starting }, stage: { self.torStage = $0 }, observe: { await self.observe($0) }, onControl: { await self.setTorControl($0) }, keepRunning: keepRunning)
         }
     }
 
@@ -365,6 +466,7 @@ final class SystemConnection {
                        run: @escaping (@escaping @MainActor @Sendable (Int32) -> Bool) async throws -> Void) {
         let id = UUID()
         sessionID = id
+        torStage = nil
         phase = .starting
         currentEngine = engine
         traffic = nil
@@ -382,6 +484,8 @@ final class SystemConnection {
         nextSystemObservation = .now
         vpnLocations = [:]
         torVPNEntry = nil
+        primaryTCP = nil
+        primaryUDP = nil
         setTorControl(nil)
         self.detail = connectionDetail
         sessionTask = Task {
@@ -448,8 +552,14 @@ final class SystemConnection {
                     detail = "No selected VPN server passed the HTTPS check."
                 case VPNProfileCheck.Failure.noUDP:
                     detail = "No selected VPN server returned the UDP probe."
-                case TorProfileCheck.Failure.noRoute, TorProfileCheck.Failure.rejected:
-                    detail = "Tor did not establish the checked route through the selected VPN."
+                case TorProfileCheck.Failure.noRoute:
+                    detail = "Tor could not establish a working entry. Check the bridge policy and try another bridge."
+                case TorProfileCheck.Failure.rejected:
+                    detail = "Tor started, but the selected HTTPS endpoint did not return 204."
+                case TorConfigurationError.transportUnavailable, TorConfigurationError.bridgesUnavailable:
+                    detail = "No compatible Tor bridge is available. Review Tor Bridges."
+                case TorRuntimeError.invalidBinary:
+                    detail = "The packaged Tor runtime is unavailable."
                 case TorProfileCheck.Failure.torStopped:
                     detail = "Tor stopped. Run system recovery if traffic is blocked."
                 case is TransportRoute.Failure:
@@ -462,7 +572,14 @@ final class SystemConnection {
         }
     }
 
-    private func updateServerCheckProgress(completed: Int, total: Int) {
+    func recordExits(_ check: VPNServerHealth.Check) {
+        guard check.request.tcp else { return }
+        exitDetails[check.id] = check.tcp?.exits
+        exitComparisons[check.id] = EgressProbe.Comparison.assess(check.tcp?.exits ?? [], original: originalIP)
+    }
+
+    private func updateServerCheckProgress(check: VPNServerHealth.Check, completed: Int, total: Int) {
+        recordExits(check)
         if phase == .starting { detail = "Checking VPN servers · \(completed) of \(total)" }
     }
 }
@@ -505,6 +622,7 @@ extension VPNProfileCheck {
 
     func runTorSystem(check: TorProfileCheck, engine: URL, tunnel: TunnelSettings, includePublicBridges: Bool = true,
                       starting: @escaping @MainActor @Sendable () -> Bool,
+                      stage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
                       observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                       onControl: (@Sendable (TorControl?) async -> Void)? = nil,
                       keepRunning: @escaping @MainActor @Sendable (Int32) -> Bool) async throws {
@@ -518,10 +636,15 @@ extension VPNProfileCheck {
         var plan = check
         if includePublicBridges && plan.canDiscoverPublicBridges {
             guard await starting() else { throw CancellationError() }
+            await stage("Fetching Tor bridges through VPN…")
             try await plan.addPublicBridgesThroughVPN(node: entry, engine: engine, route: route, resolver: dns)
         }
         let carrierDNS = try ProtectedDNS(address: dns.address, outbound: VPNSelection.server(entry).outbound)
-        for config in try plan.configurations() {
+        let configs = try plan.configurations()
+        var reachedTor = false
+        for (index, config) in configs.enumerated() {
+            let attempt = "Tor over VPN · \(index + 1) of \(configs.count)"
+            await stage(attempt)
             guard await starting() else { throw CancellationError() }
             let upstream = try MihomoTorUpstreamRuntime(probeNode: entry, port: LocalListenerPort.reserve(),
                                                        route: route, probeDNS: carrierDNS)
@@ -529,12 +652,15 @@ extension VPNProfileCheck {
             let session: TorOverVPNSession
             do {
                 session = try await TorOverVPNSession.start(mihomoBinary: engine, torBinary: check.tor,
-                    mihomo: upstream, torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port)
+                    mihomo: upstream, torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port,
+                    progress: { await stage(attempt + " · \($0)%") })
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
             catch MihomoTorUpstreamError.processExited { continue }
             catch MihomoTorUpstreamError.listenerUnavailable { continue }
             do {
+                reachedTor = true
+                await stage("Tor connected · Checking HTTPS…")
                 guard let socket = await session.socket,
                       try await VPNReachability.throughTor(check.endpoint, socket: socket,
                                                            isRunning: { await session.isRunning }) else {
@@ -550,6 +676,7 @@ extension VPNProfileCheck {
             }
             do {
                 guard await starting() else { throw CancellationError() }
+                await stage("Starting system tunnel")
                 await onControl?(session.control)
                 try await runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session, observe: observe, keepRunning: keepRunning)
             } catch {
@@ -559,6 +686,6 @@ extension VPNProfileCheck {
             try await session.stop()
             return
         }
-        throw TorProfileCheck.Failure.noRoute
+        throw reachedTor ? TorProfileCheck.Failure.rejected : TorProfileCheck.Failure.noRoute
     }
 }

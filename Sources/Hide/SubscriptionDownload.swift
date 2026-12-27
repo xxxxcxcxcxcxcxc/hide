@@ -183,17 +183,6 @@ enum SubscriptionDownload {
     private static func requestOnce(url: URL, port: UInt16, username: String, password: String,
                                     certificateAuthority: URL?, dnsMessage: Bool, resolver: ProtectedDNS?,
                                     subscription: Bool, device: SubscriptionDevice?, isRunning: @Sendable () async -> Bool) async throws -> (data: Data, redirect: String?, usage: SubscriptionUsage?, routing: ProviderRoutingPolicy?) {
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        let status = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = ["-q", "--config", "-"]
-        process.environment = ["PATH": "/usr/bin:/bin"]
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = status
-
         func escaped(_ value: String) -> String {
             value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         }
@@ -221,6 +210,17 @@ enum SubscriptionDownload {
             config += "\ncacert = \"\(escaped(certificateAuthority.path))\""
         }
         try Task.checkCancellation()
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        let status = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        process.arguments = ["-q", "--config", "-"]
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = status
+
         try process.run()
         defer {
             try? input.fileHandleForWriting.close()
@@ -228,7 +228,6 @@ enum SubscriptionDownload {
             try? status.fileHandleForReading.close()
             if process.isRunning {
                 _ = kill(process.processIdentifier, SIGKILL)
-                process.waitUntilExit()
             }
         }
         try output.fileHandleForWriting.close()
@@ -236,6 +235,7 @@ enum SubscriptionDownload {
         try input.fileHandleForWriting.write(contentsOf: Data((config + "\n").utf8))
         try input.fileHandleForWriting.close()
 
+        let deadline = ContinuousClock.now.advanced(by: .seconds(22))
         let descriptor = output.fileHandleForReading.fileDescriptor
         let statusDescriptor = status.fileHandleForReading.fileDescriptor
         guard fcntl(descriptor, F_SETFL, O_NONBLOCK) != -1,
@@ -255,7 +255,7 @@ enum SubscriptionDownload {
         }
         while true {
             try Task.checkCancellation()
-            guard await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
+            guard ContinuousClock.now < deadline, await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
             try drainStatus()
             let count = read(descriptor, &buffer, buffer.count)
             if count > 0 {
@@ -264,6 +264,7 @@ enum SubscriptionDownload {
             } else if count == 0 {
                 break
             } else if errno == EAGAIN || errno == EINTR {
+                if errno == EAGAIN && !process.isRunning { break }
                 try await Task.sleep(for: .milliseconds(25))
             } else {
                 throw SubscriptionDownloadError.failed
@@ -271,7 +272,7 @@ enum SubscriptionDownload {
         }
         while process.isRunning {
             try Task.checkCancellation()
-            guard await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
+            guard ContinuousClock.now < deadline, await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
             try drainStatus()
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -282,7 +283,7 @@ enum SubscriptionDownload {
         let statusParts = statusText.split(separator: "\n", maxSplits: 3, omittingEmptySubsequences: false)
         let http = statusParts.first ?? ""
         // Retry only connection, timeout or SOCKS handshake failures before a response.
-        if process.terminationReason == .exit, [7, 28, 97].contains(process.terminationStatus),
+        if process.terminationReason == .exit, [7, 28, 52, 56, 97].contains(process.terminationStatus),
            http == "000", body.isEmpty {
             throw SubscriptionDownloadError.upstreamUnavailable
         }

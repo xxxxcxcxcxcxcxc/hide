@@ -3,17 +3,22 @@ import HideEngine
 
 /// The HTTPS hostname stays inside Tor. Only an explicit UDP policy permits a separate VPN echo.
 struct TorProfileCheck {
+    static let measuring = "Measuring Tor download speed…"
     enum Failure: Error { case missingVPN, noRoute, rejected, missingEcho, noUDP, torStopped, directoryUnavailable }
 
     struct Report: Sendable {
         let entry: String
         let udp: String?
+        var download: VPNReachability.Download?
+        var downloadIssue: String?
     }
     let profile: ConnectionProfile
     let bridges: [TorBridge]
     let tor: URL
     let endpoint: URL
     var directory: [TorBridge] = []
+    var snowflakeDiagnostic = false
+    var measureSpeed = false
 
     private var plugin: URL? {
         TorDirectRuntime.preferredObfs4(tor: tor)
@@ -68,6 +73,13 @@ struct TorProfileCheck {
     }
 
     func configurations() throws -> [TorClientConfiguration] {
+        if snowflakeDiagnostic {
+            guard profile.policy == Preset.tor.policy, let lyrebird = TorDirectRuntime.preferredWebTunnel(tor: tor) else {
+                throw TorConfigurationError.transportUnavailable
+            }
+            return [.init(bridgePolicy: .off, savedBridges: [], bundledBridges: [],
+                          transportExecutable: lyrebird, bundledTransport: .snowflake)]
+        }
         func config(_ mode: Bridges, _ saved: [TorBridge]) -> TorClientConfiguration {
             let executable = saved.contains { $0.transport == .webtunnel } ? webTunnel :
                 saved.contains { $0.transport == .obfs4 } ? plugin : nil
@@ -87,9 +99,23 @@ struct TorProfileCheck {
             if eligible.isEmpty && catalog.isEmpty && !bridges.isEmpty {
                 throw TorConfigurationError.transportUnavailable
             }
-            let pool = try TorBridgeCandidates(saved: eligible, bundled: catalog,
-                                                managedTransportsAvailable: plugin != nil, webTunnelAvailable: webTunnel != nil)
-            return pool.bridges.map { config(.manual, [$0]) }
+            var attempts = [TorClientConfiguration]()
+            if !eligible.isEmpty || !catalog.isEmpty {
+                let pool = try TorBridgeCandidates(saved: eligible, bundled: catalog,
+                                                    managedTransportsAvailable: plugin != nil, webTunnelAvailable: webTunnel != nil)
+                // Tor can bootstrap several bridges within one process. Keep saved
+                // bridges first and isolate the public catalog in its own attempt.
+                let saved = Set(eligible.map(\.line))
+                let groups = [pool.bridges.filter { saved.contains($0.line) },
+                              pool.bridges.filter { !saved.contains($0.line) }]
+                attempts = groups.filter { !$0.isEmpty }.map { config(.manual, $0) }
+            }
+            if let webTunnel, (try? TorBridgeDirectory.managedLines(.meek)) != nil {
+                attempts.append(.init(bridgePolicy: .off, savedBridges: [], bundledBridges: [],
+                                      transportExecutable: webTunnel, bundledTransport: .meek))
+            }
+            guard !attempts.isEmpty else { throw TorConfigurationError.bridgesUnavailable }
+            return attempts
         }
     }
 
@@ -128,7 +154,7 @@ struct TorProfileCheck {
 
         func verify(entry: String, socket: URL?, running: @escaping @Sendable () async -> Bool,
                     stop: () async throws -> Void) async throws -> Report {
-            let report: Report
+            var report: Report
             do {
                 guard let socket else { throw Failure.torStopped }
                 report = try await checkTraffic(entry: entry, candidates: candidates, running: running) {
@@ -145,6 +171,14 @@ struct TorProfileCheck {
                                                                       route: route, tunnel: tunnel)
                     }
                 }
+                if measureSpeed {
+                    await progress(Self.measuring)
+                    do {
+                        report.download = try await VPNReachability.torDownload(socket: socket, isRunning: running)
+                    } catch let error as VPNReachability.DownloadFailure {
+                        report.downloadIssue = error.localizedDescription
+                    }
+                }
             } catch {
                 try await stop()
                 throw error
@@ -156,6 +190,7 @@ struct TorProfileCheck {
 
         if profile.policy.tcp == .chained {
             guard let engine, !candidates.nodes.isEmpty else { throw Failure.missingVPN }
+            var rejected = false
             let winner = try await candidates.firstSuccess(for: .tcp, selected: nil, limit: candidates.nodes.count) { node -> Report? in
                 try await candidates.withServerRoute(node: node, selected: candidates.preferences.tcp, resolver: resolver, engine: engine, allowBootstrap: allowBootstrap) {
                     server, route -> Report? in
@@ -190,23 +225,24 @@ struct TorProfileCheck {
                         do {
                             return try await verify(entry: server.displayName, socket: session.socket,
                                                     running: { await session.isRunning }, stop: { try await session.stop() })
-                        } catch Failure.rejected { continue }
+                        } catch Failure.rejected { rejected = true; continue }
                         catch Failure.torStopped { continue }
                         catch VPNReachabilityError.upstreamStopped { continue }
                     }
                     return nil
                 }
             }
-            guard let winner else { throw Failure.noRoute }
+            guard let winner else { throw rejected ? Failure.rejected : Failure.noRoute }
             return winner.value
         }
 
         var plan = self
-        if includePublicBridges && networkEnabled && plan.canDiscoverPublicBridges {
+        if !snowflakeDiagnostic && includePublicBridges && networkEnabled && plan.canDiscoverPublicBridges {
             await progress("Fetching public obfs4 bridges…")
             try await plan.addPublicBridges()
         }
         let configs = try plan.configurations()
+        var reachedTor = false
         for (i, config) in configs.enumerated() {
             try Task.checkCancellation()
             await progress("Starting Tor" + attempt(i, total: configs.count))
@@ -217,16 +253,17 @@ struct TorProfileCheck {
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
             do {
+                reachedTor = true
                 return try await verify(entry: "Current network", socket: runtime.socket,
                                         running: { await runtime.isRunning }, stop: { try await runtime.stop() })
             } catch Failure.rejected { continue }
             catch Failure.torStopped { continue }
             catch VPNReachabilityError.upstreamStopped { continue }
         }
-        throw Failure.noRoute
+        throw reachedTor ? Failure.rejected : Failure.noRoute
     }
 
     private func attempt(_ index: Int, total: Int) -> String {
-        profile.bridges == .automatic ? " · Bridge \(index + 1) of \(total)" : ""
+        profile.bridges == .automatic ? " · Attempt \(index + 1) of \(total)" : ""
     }
 }

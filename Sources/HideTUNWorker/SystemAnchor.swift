@@ -200,16 +200,16 @@ final class SystemAnchor {
         }
     }
 
-    private static func prepareCarrier(session: SystemGuard, offline: Bool) throws {
-        try EngineLease.notify(8, on: STDOUT_FILENO)
+    private static func prepareCarrier(session: SystemGuard, offline: Bool, lease: Int32, control: Int32) throws {
+        try EngineLease.notify(8, on: control)
         let deadline = ContinuousClock.now.advanced(by: .seconds(420))
-        var events = [pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
-                      pollfd(fd: STDOUT_FILENO, events: Int16(POLLIN), revents: 0)]
+        var events = [pollfd(fd: lease, events: Int16(POLLIN), revents: 0),
+                      pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
         while ContinuousClock.now < deadline {
             let ready = poll(&events, 2, 500)
             guard ready >= 0, events[0].revents == 0 else { throw WorkerFailure.lostClient }
             if events[1].revents != 0 {
-                try EngineLease.expect(9, on: STDOUT_FILENO)
+                try EngineLease.expect(9, on: control)
                 try session.requireStarting()
                 if !offline { guard try SystemRoutes.read().warning == nil else { throw TransportRoute.Failure.changed } }
                 return
@@ -219,14 +219,14 @@ final class SystemAnchor {
         throw WorkerFailure.invalidRequest
     }
 
-    static func serveProfile(uid: uid_t, offline: Bool) throws {
+    static func serveProfile(uid: uid_t, offline: Bool, lease: Int32 = STDIN_FILENO, control: Int32 = STDOUT_FILENO) throws {
         signal(SIGPIPE, SIG_IGN)
         var info = stat()
         guard uid != 0, uid != uid_t.max, (geteuid() != 0) == offline,
-              fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else {
+              fstat(lease, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else {
             throw WorkerFailure.invalidRequest
         }
-        let request = try TunnelRequest.receive(from: STDOUT_FILENO)
+        let request = try TunnelRequest.receive(from: control)
         if !offline {
             guard request.uplink.hasPrefix("en"), if_nametoindex(request.uplink) != 0,
                   try SystemRoutes.read().warning == nil else { throw SystemHelper.Failure.conflict }
@@ -239,20 +239,20 @@ final class SystemAnchor {
             if !offline {
                 carrierRoutes = try CarrierRouteLease(request: request, requireGuard: session.requireStarting)
             }
-            if request.staged { try prepareCarrier(session: session, offline: offline) }
+            if request.staged { try prepareCarrier(session: session, offline: offline, lease: lease, control: control) }
             let index: UInt32
             var peer: FileHandle?
             defer { try? peer?.close() }
             if offline {
-                peer = try PacketHandoff.lendFixture(channel: STDOUT_FILENO)
+                peer = try PacketHandoff.lendFixture(channel: control)
                 index = 17
             } else {
-                index = try LabInterface.lendSystem(mtu: request.mtu, session: session) {
+                index = try LabInterface.lendSystem(mtu: request.mtu, session: session, control: control) {
                     try carrierRoutes?.install(requireGuard: session.requireStarting)
                 }
             }
-            try supervise(session: session, index: index, lease: STDIN_FILENO,
-                          control: STDOUT_FILENO, offline: offline, profile: true, carrierRoutes: carrierRoutes)
+            try supervise(session: session, index: index, lease: lease,
+                          control: control, offline: offline, profile: true, carrierRoutes: carrierRoutes)
         } catch {
             if session.state != .released { try session.block() }
             try carrierRoutes?.close()

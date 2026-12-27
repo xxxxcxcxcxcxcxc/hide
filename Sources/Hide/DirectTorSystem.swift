@@ -5,8 +5,9 @@ extension TorProfileCheck {
     /// Direct Tor allows only a numeric bridge or observed Tor guard connections
     /// once the native PF session starts.
     func runDirectSystem(engine: URL, candidates: VPNCandidates, resolver: CustomDNS,
-                         echo: UDPEchoTarget?, tunnel: TunnelSettings, allowBootstrap: Bool, includePublicBridges: Bool = true,
+                         echo: UDPEchoTarget?, tunnel: TunnelSettings, settings: ServerScanSettings, allowBootstrap: Bool, recent: VPNServerHealth.Recent? = nil, includePublicBridges: Bool = true,
                          starting: @escaping @MainActor @Sendable () -> Bool,
+                         stage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
                          observe: (@Sendable (TrafficSnapshot?) async -> Void)? = nil,
                          onControl: (@Sendable (TorControl?) async -> Void)? = nil,
                          onVPN: (@Sendable ([ImportedNode]) async -> Void)? = nil,
@@ -41,14 +42,19 @@ extension TorProfileCheck {
             guard let echo else { throw Failure.missingEcho }
             try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
             let checks = try await VPNServerHealth.scan(candidates: candidates, policy: profile.policy,
-                engine: engine, resolver: resolver, endpoint: endpoint, target: echo, tunnel: tunnel,
-                allowBootstrap: allowBootstrap, isRunning: { await starting() })
+                engine: engine, resolver: resolver, endpoint: endpoint, target: echo, settings: settings,
+                allowBootstrap: allowBootstrap, recent: recent, isRunning: { await starting() })
             guard let result = VPNServerHealth.rankedUDP(checks).first(where: { $0.route?.interface.hasPrefix("en") == true }),
-                  let route = result.route else { throw Failure.noUDP }
+                  let route = result.route, await starting(),
+                  try await UDPReachability.verifyPacket(node: result.node, engine: engine, target: echo,
+                                                         route: route, tunnel: tunnel) else { throw Failure.noUDP }
             (udpNode, udpRoute) = (result.node, route)
         }
         let dns = try ProtectedDNS(address: resolver.address, outbound: Route.tor.rawValue)
-        for bridge in entries {
+        var reachedTor = false
+        for (index, bridge) in entries.enumerated() {
+            let attempt = "Tor · \(index + 1) of \(entries.count)"
+            await stage(attempt)
             guard await starting() else { throw CancellationError() }
             let fixed = try bridge?.directEndpoint()
             let route: TransportRoute
@@ -77,12 +83,15 @@ extension TorProfileCheck {
             let session: TorOverVPNSession
             do {
                 session = try await TorOverVPNSession.start(mihomoBinary: engine, torBinary: tor, mihomo: carrier,
-                    torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port)
+                    torConfiguration: config, bootstrapTimeout: .seconds(40), packetPort: port,
+                    progress: { await stage(attempt + " · \($0)%") })
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
             catch MihomoTorUpstreamError.processExited { continue }
             catch MihomoTorUpstreamError.listenerUnavailable { continue }
             do {
+                reachedTor = true
+                await stage("Tor connected · Checking HTTPS…")
                 guard let socket = await session.socket,
                       try await VPNReachability.throughTor(self.endpoint, socket: socket,
                                                            isRunning: { await session.isRunning }) else {
@@ -125,6 +134,7 @@ extension TorProfileCheck {
                                verified: .init(udp: udpNode.map { [$0.id] } ?? [])),
                     dns: dns, tcp: "Tor", udp: udpNode?.displayName, resolvedCount: 0, observed: observed)
                 guard await starting() else { throw CancellationError() }
+                await stage("Starting system tunnel")
                 await onControl?(session.control)
                 await onVPN?(plan.vpn.candidates.nodes)
                 try await plan.runSystem(engine: engine, tunnel: tunnel, torPort: port, tor: session,
@@ -136,7 +146,7 @@ extension TorProfileCheck {
             try await session.stop()
             return
         }
-        throw Failure.noRoute
+        throw reachedTor ? Failure.rejected : Failure.noRoute
     }
 
     static func guardEndpoints(control: TorControl, actual: Set<PacketFilterPolicy.Endpoint>,

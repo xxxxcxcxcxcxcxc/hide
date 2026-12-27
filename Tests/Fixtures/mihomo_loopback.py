@@ -1,8 +1,10 @@
 """Exercise a generated Hide! route using local SOCKS and HTTP fixtures."""
 import contextlib
+import errno
 import http.server
 import json
 import pathlib
+import random
 import select
 import socket
 import socketserver
@@ -11,6 +13,19 @@ import subprocess
 import sys
 import threading
 import time
+
+
+def bind_datagram(sock):
+    # Keep both ends of this local fixture separate from the engine's
+    # wildcard ephemeral ports, as well as the scan's listener ports.
+    for _ in range(64):
+        try:
+            sock.bind(("127.0.0.1", random.randrange(10240, 20000)))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+    raise RuntimeError("Cannot reserve a local UDP port")
 
 
 class Relay(socketserver.StreamRequestHandler):
@@ -31,7 +46,7 @@ class Relay(socketserver.StreamRequestHandler):
         self.rfile.read(length + 2)
         if header[1] == 3:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as incoming:
-                incoming.bind(("127.0.0.1", 0))
+                bind_datagram(incoming)
                 self.wfile.write(udp_address(incoming.getsockname(), reply=True))
                 # Keep the association usable for retransmissions until TCP closes.
                 peer = None
@@ -77,7 +92,7 @@ def serve(handler, response=b"", transport=socketserver.ThreadingTCPServer):
         server.daemon_threads = True
         server.response = response
         server.arrivals = 0
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:
             yield server
@@ -98,22 +113,37 @@ def udp_address(address, reply=False):
     return prefix + socket.inet_aton(host) + struct.pack("!H", port)
 
 
-def check_udp(port, target, expected):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.bind(("127.0.0.1", 0))
+def check_udp(port, target, expected, user=None, scan=None):
+    with contextlib.ExitStack() as local:
+        # Match the app's per-scan source port lifetime.
+        udp = (scan or local).enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        bind_datagram(udp)
         udp.settimeout(2)
         with socket.create_connection(("127.0.0.1", port), timeout=2) as control:
-            control.sendall(b"\x05\x01\x00")
-            with control.makefile("rb") as stream:
-                assert stream.read(2) == b"\x05\x00"
+            with control.makefile("rwb", buffering=0) as stream:
+                if user:
+                    from tor_upstream_loopback import authenticate
+                    assert authenticate(stream, user["username"].encode(), user["password"].encode()) == b"\x01\x00"
+                else:
+                    control.sendall(b"\x05\x01\x00")
+                    assert stream.read(2) == b"\x05\x00"
                 control.sendall(b"\x05\x03" + udp_address(udp.getsockname())[2:])
                 response = stream.read(10)
                 assert response[:4] == b"\x05\x00\x00\x01", response
                 relay_host = socket.inet_ntoa(response[4:8])
                 relay_port = struct.unpack("!H", response[8:])[0]
-                udp.sendto(udp_address(target) + b"preview", (relay_host, relay_port))
-                packet = udp.recv(1024)
-                assert packet[10:] == expected, packet
+                udp.connect((relay_host, relay_port))
+                # Match the client retries on the same association at 0, 1 and 3 s.
+                for timeout in (1, 2, 2):
+                    udp.settimeout(timeout)
+                    udp.send(udp_address(target) + b"preview")
+                    try:
+                        packet = udp.recv(1024)
+                    except socket.timeout:
+                        continue
+                    assert packet == udp_address(target) + expected, packet
+                    return
+                raise TimeoutError("No UDP reply on listener %d" % port)
 
 
 def wait_for_port(process, port):
@@ -129,6 +159,38 @@ def wait_for_port(process, port):
             pass
         time.sleep(0.05)
     raise RuntimeError("Mihomo did not open its local listener")
+
+
+def check_scan(engine, config_file):
+    config = json.loads(config_file.read_text())
+    with contextlib.ExitStack() as stack:
+        for proxy in config["proxies"]:
+            relay = stack.enter_context(serve(Relay, proxy["name"].encode()))
+            name = proxy["name"]
+            proxy.clear()
+            proxy.update(name=name, type="socks5", server="127.0.0.1", port=relay.server_address[1], udp=True)
+        config_file.write_text(json.dumps(config))
+        process = subprocess.Popen([engine, "-d", str(config_file.parent), "-f", str(config_file)])
+        try:
+            for listener, proxy in zip(config["listeners"], config["proxies"]):
+                port = listener["port"]
+                user = listener["users"][0]
+                credentials = user["username"] + ":" + user["password"]
+                command = ["/usr/bin/curl", "--silent", "--fail", "--max-time", "3", "--noproxy", "",
+                           "--proxy", f"socks5h://127.0.0.1:{port}", "--proxy-user", credentials,
+                           "http://127.0.0.1:1/"]
+                deadline = time.monotonic() + 5
+                while True:
+                    result = subprocess.run(command, capture_output=True, timeout=4)
+                    if result.returncode == 0:
+                        break
+                    assert time.monotonic() < deadline and process.poll() is None, result.returncode
+                    time.sleep(0.05)
+                assert result.stdout == proxy["name"].encode()
+                check_udp(port, ("192.0.2.53", 53), proxy["name"].encode(), user, stack)
+        finally:
+            process.kill()
+            process.wait()
 
 
 def check(engine, config_file, application_rules=False):
@@ -203,4 +265,7 @@ def check(engine, config_file, application_rules=False):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], pathlib.Path(sys.argv[2]), "--process-rules" in sys.argv[3:])
+    if "--scan" in sys.argv[3:]:
+        check_scan(sys.argv[1], pathlib.Path(sys.argv[2]))
+    else:
+        check(sys.argv[1], pathlib.Path(sys.argv[2]), "--process-rules" in sys.argv[3:])

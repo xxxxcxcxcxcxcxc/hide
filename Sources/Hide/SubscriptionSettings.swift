@@ -103,7 +103,7 @@ struct SubscriptionImport: Identifiable {
             }
             try Task.checkCancellation()
             let candidates = VPNCandidates(nodes: nodes)
-            guard let result = try await candidates.firstSuccess(for: .tcp, selected: selected, perform: { node in
+            guard let result = try await candidates.firstSuccess(for: .tcp, selected: selected, limit: nodes.count, perform: { node in
                 try await candidates.withServerRoute(node: node, selected: selected, resolver: resolver, engine: engine) { server, route in
                     try await SubscriptionDownload.fetch(address: subscription.address, node: server, engine: engine,
                                                          route: route, resolver: resolver, device: device)
@@ -146,6 +146,12 @@ struct SubscriptionImport: Identifiable {
             return "The selected VPN could not reach the subscription server. Saved servers were kept."
         case ServerDNS.Failure.missingBootstrap:
             return "Custom DNS needs a VPN server with a numeric address. Choose one or use Auto."
+        case is ServerDNS.Failure:
+            return "The protected DNS lookup failed. Check the DNS resolver in Settings."
+        case is TransportRoute.Failure:
+            return "The network route changed. Retry the subscription refresh."
+        case MihomoPreflightError.unverifiedBinary:
+            return "Choose the pinned Mihomo binary to refresh through VPN."
         case VaultError.unavailable:
             return "macOS Keychain access was unavailable. Saved servers were kept."
         case let error as ServerLibrary.Failure:

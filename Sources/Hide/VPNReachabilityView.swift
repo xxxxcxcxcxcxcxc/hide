@@ -8,7 +8,7 @@ struct VPNReachabilityView: View {
     @State private var servers: [ImportedNode] = []
     @State private var preferences = VPNPreferences()
     @State private var selected: UUID?
-    @State private var endpoint = ""
+    @State private var endpoint = VPNReachability.carrierHealthEndpoint.absoluteString
     @State private var udp = false
     @State private var host = ""
     @State private var echoPort = ""
@@ -30,12 +30,12 @@ struct VPNReachabilityView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("VPN server check") {
+            LabeledContent("Optional route test") {
                 Text(status).lineLimit(1).truncationMode(.middle).help(status)
             }.font(.headline)
             Text(selected == nil
-                 ? "Try up to three eligible servers in order. Stop at the first successful check. System routing is untested."
-                 : "One request through the selected server using your current network. System routing is untested.")
+                 ? "Optional diagnostic only. Connect checks routes automatically. Auto tries up to three servers."
+                 : "Test only the selected server. This does not start the tunnel or change the profile.")
                 .font(.callout).foregroundStyle(.secondary)
             if loading {
                 ProgressView("Reading Keychain…")
@@ -107,13 +107,13 @@ struct VPNReachabilityView: View {
             }
             do {
                 let resolver = try await IdentityVault.perform { [id = identity.id] in
-                    try IdentityVault.load(CustomDNS.self, secret: .dns, identity: id)
+                    try CustomDNS.effective(identity: id)
                 }
                 try Task.checkCancellation()
                 let candidates = VPNCandidates(nodes: servers)
                 let result = try await candidates.firstSuccess(for: udp ? .udp : .tcp, selected: selected) { node -> Bool? in
                     try await candidates.withServerRoute(node: node, selected: selected,
-                                                         resolver: resolver, engine: binary) { server, route in
+                                                         resolver: resolver, engine: binary, allowBootstrap: true) { server, route in
                         let passed: Bool
                         if udp {
                             guard let target else { throw UDPProbeError.invalidAddress }

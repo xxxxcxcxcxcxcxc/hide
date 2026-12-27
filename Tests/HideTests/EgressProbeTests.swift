@@ -9,6 +9,7 @@ import Testing
                      "8.8.8.8, 1.1.1.1", "https://8.8.8.8", "8.8.8.8\n1.1.1.1", "8.8.8.8\u{0}"] {
         #expect(EgressTarget.address(from: Data(rejected.utf8)) == nil)
     }
+    #expect(EgressTarget.all[2].url.path == "/")
     #expect(EgressTarget.all.count == 4)
     #expect(Set(EgressTarget.all.map(\.domain)).count == 4)
 }
@@ -48,3 +49,19 @@ import SwiftUI
     try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
 }
 #endif
+
+@Test func missingExitWitnessRetriesOnlyItsOwnRegion() async throws {
+    let targets = EgressTarget.all
+    let results = try await EgressProbe.regional { target in
+        if target == targets[0] { return Data() }
+        if target == targets[3] { Issue.record("A working region should not be retried") }
+        return Data("8.8.8.8".utf8)
+    }
+    #expect(results.map(\.target) == [targets[1], targets[2]])
+    #expect(EgressProbe.Comparison.assess(results, original: nil) == .same)
+    let partial = try await EgressProbe.regional { target in
+        target == targets[2] ? Data("8.8.8.8".utf8) : Data()
+    }
+    #expect(partial.compactMap(\.address).count == 1)
+    #expect(EgressProbe.Comparison.assess(partial, original: nil) == nil)
+}

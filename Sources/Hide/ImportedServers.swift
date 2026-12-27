@@ -5,7 +5,11 @@ struct ImportedServers: View {
     let identity: Identity
     var prefilledAddress: String? = nil
     var onPrefillUsed: () -> Void = {}
+    var connection: SystemConnection?
+    var originalIP: String?
+    var reviewRouting: () -> Void = {}
     var failedRefreshes: Set<UUID> = []
+    @Binding var exitComparisons: [UUID: EgressProbe.Comparison]
 
     private enum Group: Hashable { case manual, subscription(UUID) }
     private struct Edit: Identifiable {
@@ -32,16 +36,22 @@ struct ImportedServers: View {
     @State private var saving = false
 
     init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {},
-         failedRefreshes: Set<UUID> = []) {
+         failedRefreshes: Set<UUID> = [], exitComparisons: Binding<[UUID: EgressProbe.Comparison]> = .constant([:]),
+         connection: SystemConnection? = nil, originalIP: String? = nil, reviewRouting: @escaping () -> Void = {}) {
         self.identity = identity
         self.prefilledAddress = prefilledAddress
         self.onPrefillUsed = onPrefillUsed
         self.failedRefreshes = failedRefreshes
+        self.connection = connection
+        self.originalIP = originalIP
+        self.reviewRouting = reviewRouting
+        _exitComparisons = exitComparisons
     }
 
     #if DEBUG
     init(preview identity: Identity, library: ServerLibrary, subscription: UUID) {
         self.identity = identity
+        _exitComparisons = .constant([:])
         _library = State(initialValue: library)
         _group = State(initialValue: .subscription(subscription))
     }
@@ -88,12 +98,16 @@ struct ImportedServers: View {
             }
         }
         .sheet(item: $checkingEgress) { node in
-            ServerEgressView(node: node, identity: identity)
+            ServerEgressView(node: node, identity: identity, originalIP: originalIP) { result in
+                connection?.exitDetails[node.id] = result
+                exitComparisons[node.id] = EgressProbe.Comparison.assess(result, original: originalIP)
+            }
         }
         .sheet(isPresented: $checkingServers) {
             if let library {
                 let name = library.subscriptions.first { Group.subscription($0.id) == group }?.name ?? "Manual"
-                ServerHealthView(identity: identity, listName: name, nodes: visibleNodes(library))
+                ServerHealthView(identity: identity, listName: name, nodes: visibleNodes(library),
+                                 exitComparisons: $exitComparisons, originalIP: originalIP, connection: connection)
             }
         }
         .fileImporter(isPresented: $choosingEngine, allowedContentTypes: [.item]) { result in
@@ -106,12 +120,18 @@ struct ImportedServers: View {
             guard let current = request, let library else { return }
             defer { if request?.id == current.id { request = nil } }
             do {
-                let imported = try await current.download(identity: identity.id, nodes: library.nodes)
+                let preferred = library.nodes.filter { exitComparisons[$0.id] == .same }
+                let remaining = library.nodes.filter { exitComparisons[$0.id] != .same }
+                let imported = try await current.download(identity: identity.id, nodes: preferred + remaining)
                 try Task.checkCancellation()
                 guard request?.id == current.id else { return }
                 saving = true
                 defer { saving = false }
                 self.library = try await current.save(imported, identity: identity.id)
+                if let refreshServer, self.library?.nodes.contains(where: { $0.id == refreshServer }) != true {
+                    self.refreshServer = nil
+                }
+                connection?.clearServerEvidence()
                 status = "\(imported.configuration.nodes.count) supported servers saved · \(imported.configuration.rejected) skipped."
                 error = nil
             } catch {
@@ -234,11 +254,29 @@ struct ImportedServers: View {
                     .help("Remove subscription and its servers").accessibilityLabel("Remove subscription")
             }
             SubscriptionAllowance(usage: subscription.usage)
-            if let routing = subscription.providerRouting {
-                Text("Provider routing · \(routing.ruleCount) entries · \(routing.omittedRules) omitted. Review Routing.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            let observations = subscription.nodeIDs.compactMap { exitComparisons[$0] }
+            let warnings = observations.filter(\.warning).count
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("Provider routing", systemImage: "arrow.triangle.branch").font(.headline)
+                    Spacer()
+                    Button("Review routes…", action: reviewRouting)
+                }
+                if let routing = subscription.providerRouting {
+                    Text(routing.geoSummary + " · \(routing.omittedRules) omitted")
+                    if let tags = routing.geoTags { Text(tags.joined(separator: " · ")) }
+                } else {
+                    Text("No GeoIP or GeoSite lists found in the subscription.")
+                }
+                if warnings > 0 {
+                    Label("Possible bypass or destination routing on \(warnings) servers", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+                Text("Check servers to compare exit IPs with your pre-connection address. Hidden rules cannot be confirmed from a subscription.")
+                    .foregroundStyle(.secondary)
             }
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .padding(12).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
             Toggle("Happ-compatible device binding", isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
                 Task { await persist { library in
                     guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
@@ -265,7 +303,7 @@ struct ImportedServers: View {
                      "While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session.")
                     .font(.caption).foregroundStyle(.secondary)
                 ServerChoice(title: "Refresh through", nodes: library.nodes, selection: $refreshServer)
-                Text("Auto tries up to three saved servers in order. A protected refresh never retries over the current network.")
+                Text("Auto tries servers with matching exit IPs first, then the remaining saved servers. Refresh stays on VPN.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -308,6 +346,10 @@ struct ImportedServers: View {
                         .accessibilityLabel("Move \(node.name) down").disabled(index == nodes.count - 1)
                     Button { removingNode = node } label: { Image(systemName: "trash") }
                         .accessibilityLabel("Remove \(node.name)")
+                }
+                if let comparison = exitComparisons[node.id] {
+                    Label(comparison.rawValue, systemImage: comparison.warning ? "exclamationmark.triangle" : "arrow.triangle.branch")
+                        .font(.caption).foregroundStyle(comparison.warning ? Color.orange : Color.secondary)
                 }
                 if node.kind == .vless {
                     Toggle("Allow UDP", isOn: Binding(get: { node.supportsUDP }, set: { enabled in

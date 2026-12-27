@@ -12,6 +12,48 @@ private func server(_ number: Int) -> ImportedNode {
                  port: 443, options: ["password": .text("example")])
 }
 
+@Test func scanDeadlineCancelsSlowServersAndContinuesThroughTheList() async throws {
+    let nodes = [server(1), server(2), server(3)]
+    let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
+    let results = try await VPNServerHealth.collect(requests, limit: 1, timeout: .milliseconds(150)) { request in
+        if request.node.id == nodes[1].id { try await Task.sleep(for: .seconds(10)) }
+        return .init(request: request, node: request.node, route: nil, tcp: nil, udpMilliseconds: nil)
+    }
+    #expect(results.map(\.id) == nodes.map(\.id))
+    #expect(results.map(\.timedOut) == [false, true, false])
+    let empty = try await VPNServerHealth.collect(requests, limit: 4, timeout: .zero) { _ in
+        Issue.record("An expired scan must not start a probe.")
+        throw CancellationError()
+    }
+    #expect(empty.count == nodes.count && empty.allSatisfy(\.timedOut))
+}
+
+@Test func sequentialScanCompletesInSavedOrderAndParallelScanFinishesBeforeDeadline() async throws {
+    actor Activity {
+        var running = 0
+        var peak = 0
+
+        func check(_ request: VPNServerHealth.Request) async throws -> VPNServerHealth.Check {
+            running += 1
+            defer { running -= 1 }
+            peak = max(peak, running)
+            try await Task.sleep(for: .milliseconds(30))
+            return .init(request: request, node: request.node, route: nil, tcp: nil, udpMilliseconds: nil)
+        }
+    }
+    let nodes = (1...128).map(server)
+    let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
+    for mode in ServerScanSettings.Mode.allCases {
+        let settings = ServerScanSettings(mode: mode)
+        let activity = Activity()
+        let results = try await VPNServerHealth.collect(requests, limit: settings.concurrency, timeout: settings.timeout) { request in
+            try await activity.check(request)
+        }
+        #expect(await activity.peak == (mode == .parallel ? nodes.count : 1))
+        #expect(results.map(\.id) == nodes.map(\.id))
+    }
+}
+
 @Test func rankedPlanHonorsManualRoutesAndRequiresVerifiedStandby() throws {
     let nodes = [server(1), server(2), server(3)]
     let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
@@ -37,6 +79,67 @@ private func server(_ number: Int) -> ImportedNode {
         try VPNProfileCheck.rankedPlan(policy: Preset.vpn.policy, candidates: manual, resolver: resolver,
             geoRoutes: nil, failoverEndpoint: endpoint, checks: Array(checks.dropFirst()))
     }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"] != nil))
+func sharedScanStartsEveryListenerAndRejectsCrossServerFallback() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["HIDE_TEST_PINNED_MIHOMO"])
+    let nodes = (1...128).map { index in
+        ImportedNode(name: "Offline \(index)", kind: .vless, server: "127.0.0.1", port: 1,
+                     options: ["uuid": .text(UUID().uuidString), "tls": .flag(true), "udp": .flag(true)])
+    }
+    let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
+    let target = try UDPEchoTarget(host: "192.0.2.53", port: 53, mode: .dns)
+    var usedPorts = Set<UInt16>()
+    let probes = try requests.map { request in
+        VPNServerHealth.Probe(request: request, node: request.node,
+                              route: .init(interface: "lo0", index: 1), port: try LocalListenerPort.scanPort(used: &usedPorts))
+    }
+    let runtime = try MihomoTorUpstreamRuntime(scan: probes, target: target)
+    let data = try await runtime.configuration()
+    let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let listeners = try #require(config["listeners"] as? [[String: Any]])
+    let rules = try #require(config["rules"] as? [String])
+    #expect(listeners.count == nodes.count)
+    #expect(rules.last == "MATCH,REJECT")
+    #expect(!rules.contains { $0.contains("DIRECT") })
+    for (index, node) in nodes.enumerated() {
+        let name = try #require(listeners[index]["name"] as? String)
+        let outbound = VPNSelection.server(node).outbound
+        #expect(listeners[index]["listen"] as? String == "127.0.0.1")
+        #expect(rules.filter { $0.contains("(IN-NAME,\(name))") && $0.hasSuffix(outbound) }.count == 2)
+    }
+    try await runtime.launch(binary: URL(fileURLWithPath: path))
+    #expect(await runtime.isRunning)
+    var ports = Set<UInt16>()
+    for _ in probes {
+        let handle = try await runtime.scanDatagramSocket()
+        var address = sockaddr_in()
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(handle.fileDescriptor, $0, &size) }
+        }
+        try #require(result == 0)
+        #expect((10240..<20000).contains(Int(UInt16(bigEndian: address.sin_port))))
+        #expect(ports.insert(address.sin_port).inserted)
+    }
+    try await runtime.stop()
+    #expect(await !runtime.isRunning)
+
+    // Exercise the generated rules against distinct local TCP and UDP relays.
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("config.json")
+    try data.write(to: file)
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/mihomo_loopback.py")
+    let fixture = Process()
+    fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    fixture.arguments = ["-B", script.path, path, file.path, "--scan"]
+    try fixture.run()
+    fixture.waitUntilExit()
+    #expect(fixture.terminationStatus == 0)
 }
 
 @Test func auditCompatibilityPreservesSavedSettingsAndProtectedDNS() async throws {
@@ -388,4 +491,77 @@ func preparedProfileStartsOnGuardDescriptor() async throws {
     let defaults = ProfileCheckInputs.standard
     #expect(defaults.ready(udp: true))
     #expect(defaults.echo?.mode == .dns)
+}
+
+@Test func queuedStartRequiresEverySelectedTransport() {
+    let a = server(1), b = server(2)
+    let tcp = VPNServerHealth.Check(request: .init(node: a, tcp: true, udp: true), node: a,
+        route: fixtureRoute(a.server), tcp: .init(milliseconds: 12, regionalReplies: 1), udpMilliseconds: nil)
+    let udp = VPNServerHealth.Check(request: .init(node: b, tcp: true, udp: true), node: b,
+        route: fixtureRoute(b.server), tcp: nil, udpMilliseconds: 14)
+    func ready(_ checks: [VPNServerHealth.Check], _ preset: Preset, pinned: UUID? = nil, split: Set<UUID> = []) -> Bool {
+        Workspace.Preparation.assess(checks, policy: preset.policy, preferences: .init(tcp: pinned),
+                                     splitIDs: split).canStartQueued
+    }
+    #expect(!ready([tcp], .vpn))
+    #expect(!ready([udp], .vpn))
+    #expect(ready([tcp, udp], .vpn))
+    #expect(!ready([tcp, udp], .vpn, pinned: b.id))
+    #expect(!ready([tcp, udp], .vpn, split: [a.id]))
+    #expect(ready([tcp], .chained))
+    #expect(ready([udp], .hybrid))
+    #expect(Workspace.Preparation.tor.canStartQueued)
+    #expect(!Workspace.Preparation.empty.canStartQueued)
+    #expect(!Workspace.Preparation.failed("Cancelled").canStartQueued)
+}
+
+@Test func recentScanRequiresMatchingServerProtocolAndFreshResult() throws {
+    let node = server(1)
+    let request = VPNServerHealth.Request(node: node, tcp: true, udp: false)
+    let check = VPNServerHealth.Check(request: request, node: node, route: fixtureRoute(node.server),
+        tcp: .init(milliseconds: 12, regionalReplies: 2), udpMilliseconds: nil)
+    let recent = VPNServerHealth.Recent(checks: [check], engine: URL(fileURLWithPath: "/fixture"),
+        resolver: try CustomDNS("https://192.0.2.53/dns-query"), settings: .init())
+    #expect(recent.matches(request)?.id == node.id)
+    #expect(recent.matches(request, now: recent.completed.advanced(by: .seconds(120))) == nil)
+    #expect(recent.matches(.init(node: node, tcp: true, udp: true)) == nil)
+    var changed = node
+    changed.options["password"] = .text("changed")
+    #expect(recent.matches(.init(node: changed, tcp: true, udp: false)) == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_SYSTEM_ROUTE"] != nil))
+func matchingListScanDoesNotLaunchAnotherEngine() async throws {
+    let node = ImportedNode(name: "Local", kind: .hysteria2, server: "127.0.0.1", port: 443, options: [:])
+    let route = try await TransportRoute.lookup(node.server)
+    let request = VPNServerHealth.Request(node: node, tcp: true, udp: true)
+    let check = VPNServerHealth.Check(request: request, node: node, route: route,
+        tcp: .init(milliseconds: 12, regionalReplies: 2), udpMilliseconds: 5)
+    let recent = VPNServerHealth.Recent(checks: [check], engine: URL(fileURLWithPath: "/unused"),
+        resolver: try CustomDNS("https://192.0.2.53/dns-query"), settings: .init())
+    let results = try await VPNServerHealth.scan(candidates: .init(nodes: [node]), policy: Preset.vpn.policy,
+        engine: recent.engine, resolver: recent.resolver, endpoint: VPNReachability.carrierHealthEndpoint,
+        target: ProfileCheckInputs.standard.echo, settings: recent.settings, allowBootstrap: true, recent: recent)
+    #expect(results.first?.tcp == check.tcp)
+    #expect(results.first?.udpMilliseconds == check.udpMilliseconds)
+}
+
+@Test func lastOf88ChecksExpiresEvenDuringNonCooperativeCleanup() async throws {
+    let nodes = (1...88).map(server)
+    let requests = VPNServerHealth.requests(candidates: .init(nodes: nodes), policy: Preset.vpn.policy)
+    let started = ContinuousClock.now
+    let checks = try await VPNServerHealth.collect(requests, limit: 88, timeout: .milliseconds(200)) { request in
+        if request.node.id == nodes.last?.id {
+            // Simulate a system call that ignores cancellation.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { continuation.resume() }
+            }
+        }
+        return .init(request: request, node: request.node, route: nil,
+                     tcp: .init(milliseconds: 5, regionalReplies: 0), udpMilliseconds: nil)
+    }
+    #expect(started.duration(to: .now) < .seconds(1.5))
+    #expect(checks.count == 88)
+    #expect(checks.filter(\.reachable).count == 87)
+    #expect(checks.last?.timedOut == true)
 }

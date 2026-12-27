@@ -49,6 +49,48 @@ package final class SystemAuthorizationChannel {
         throw SystemHelper.Failure.unauthorized
     }
 
+    /// Each operation gets a private response channel. The profile additionally
+    /// owns a separate engine lifetime pipe, independent of the app session.
+    package enum Action: UInt8 { case diagnose = 1, profile, recover }
+
+    package static func request(_ action: Action, on session: Int32, lifetime: Pipe? = nil) throws -> FileHandle {
+        var pair: [Int32] = [-1, -1]
+        guard (action == .profile) == (lifetime != nil),
+              socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw SystemHelper.Failure.controlChannelUnavailable }
+        let channel = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+        defer { close(pair[1]) }
+        guard fcntl(pair[0], F_SETFD, FD_CLOEXEC) == 0 else { throw SystemHelper.Failure.controlChannelUnavailable }
+        try EngineLease.notify(action.rawValue, on: session)
+        guard hide_send_guard_fd(session, pair[1]) == 0 else { throw SystemHelper.Failure.controlChannelUnavailable }
+        if let lifetime {
+            guard hide_send_pipe_fd(session, lifetime.fileHandleForReading.fileDescriptor) == 0 else {
+                throw SystemHelper.Failure.controlChannelUnavailable
+            }
+            try lifetime.fileHandleForReading.close()
+        }
+        return channel
+    }
+
+    package static func receive(on session: Int32, uid: uid_t) throws -> (Action, FileHandle, FileHandle?) {
+        guard let action = Action(rawValue: try EngineLease.receiveByte(on: session)) else {
+            throw SystemHelper.Failure.unauthorized
+        }
+        func descriptor(_ receive: (Int32) -> Int32) throws -> FileHandle {
+            var event = pollfd(fd: session, events: Int16(POLLIN), revents: 0)
+            guard poll(&event, 1, 5000) == 1 else { throw SystemHelper.Failure.controlChannelUnavailable }
+            let fd = receive(session)
+            guard fd >= 3 else { throw SystemHelper.Failure.controlChannelUnavailable }
+            return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
+        let channel = try descriptor(hide_receive_guard_fd)
+        var peer = uid_t.max, group = gid_t.max
+        guard getpeereid(channel.fileDescriptor, &peer, &group) == 0, peer == uid else {
+            throw SystemHelper.Failure.unauthorized
+        }
+        let lease = action == .profile ? try descriptor(hide_receive_pipe_fd) : nil
+        return (action, channel, lease)
+    }
+
     /// Called only by the installed root worker. It accepts no arbitrary
     /// paths or privileged commands, and reuses the established guard IPC.
     package static func attachAsRoot(path: String, uid: uid_t) throws {

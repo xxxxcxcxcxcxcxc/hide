@@ -94,7 +94,7 @@ struct VPNProfileCheck {
             }
         }
         var fallback: MihomoVPNConfiguration.Fallback?
-        if let failoverEndpoint, geoRoutes?.serverIDs.isEmpty != false, candidates.preferences.tcp == nil,
+        if let failoverEndpoint, geoRoutes?.usesTor != true, geoRoutes?.serverIDs.isEmpty != false, candidates.preferences.tcp == nil,
            (!policy.udp || (candidates.preferences.udp == nil && defaultUDP == tcp.node.id)) {
             try VPNReachability.validate(failoverEndpoint)
             let remaining = VPNCandidates(nodes: candidates.nodes.filter { !testedTCP.contains($0.id) && (!policy.udp || !testedUDP.contains($0.id)) })
@@ -169,23 +169,34 @@ struct VPNProfileCheck {
 }
 
 extension VPNProfileCheck {
-    /// Initial connections rank every requested candidate concurrently before the
+    /// Initial connections rank completed server checks before the
     /// guard is installed. Staged, already-blocked sessions keep using `prepare`
     /// with their explicitly permitted carrier set.
     static func prepareRanked(policy: Policy, candidates: VPNCandidates, resolver: CustomDNS,
                               geoRoutes: GeoRoutes? = nil, failoverEndpoint: URL? = nil, allowBootstrap: Bool,
-                              engine: URL, endpoint: URL, target: UDPEchoTarget?, tunnel: TunnelSettings,
+                              engine: URL, endpoint: URL, target: UDPEchoTarget?, tunnel: TunnelSettings, settings: ServerScanSettings, recent: VPNServerHealth.Recent? = nil,
                               isRunning: @escaping @Sendable () async -> Bool = { true },
-                              progress: @escaping @Sendable (Int, Int) async -> Void = { _, _ in }) async throws -> Self {
+                              progress: @escaping @Sendable (VPNServerHealth.Check, Int, Int) async -> Void = { _, _, _ in }) async throws -> Self {
         guard policy.tcp == .vpn else { throw Failure.requiresTor }
         guard Set(candidates.nodes.map(\.id)).count == candidates.nodes.count else { throw Failure.duplicateServer }
         _ = try geoRoutes?.selectedNodes(in: candidates, udp: policy.udp)
         let results = try await VPNServerHealth.scan(candidates: candidates, policy: policy, engine: engine,
-            resolver: resolver, endpoint: endpoint, target: target, tunnel: tunnel, allowBootstrap: allowBootstrap,
-            splitIDs: geoRoutes?.serverIDs ?? [], isRunning: isRunning,
-            progress: { _, count, total in await progress(count, total) })
+            resolver: resolver, endpoint: endpoint, target: target, settings: settings, allowBootstrap: allowBootstrap,
+            splitIDs: geoRoutes?.serverIDs ?? [], recent: recent, isRunning: isRunning,
+            progress: progress)
         let plan = try rankedPlan(policy: policy, candidates: candidates, resolver: resolver,
             geoRoutes: geoRoutes, failoverEndpoint: failoverEndpoint, checks: results)
+        // The shared SOCKS scan ranks candidates. Only native packet evidence
+        // qualifies the selected UDP carriers for the actual tunnel.
+        if policy.udp {
+            guard let target else { throw Failure.noUDP }
+            for node in plan.vpn.candidates.nodes where plan.vpn.verified.udp.contains(node.id) {
+                try Task.checkCancellation()
+                guard await isRunning(), let route = plan.observed[node.server],
+                      try await UDPReachability.verifyPacket(node: node, engine: engine, target: target,
+                                                             route: route, tunnel: tunnel) else { throw Failure.noUDP }
+            }
+        }
         for (address, route) in plan.observed {
             try Task.checkCancellation()
             guard await isRunning() else { throw CancellationError() }
@@ -241,7 +252,7 @@ extension VPNProfileCheck {
         if let udp { verified.udp = Set([udp.id] + splits.map(\.id)) }
         var chosen = [tcp] + [udp].compactMap { $0 } + splits
         var fallback: MihomoVPNConfiguration.Fallback?
-        if let failoverEndpoint, tcpAuto, splits.isEmpty, !policy.udp || (udpAuto && udp?.id == tcp.id) {
+        if let failoverEndpoint, geoRoutes?.usesTor != true, tcpAuto, splits.isEmpty, !policy.udp || (udpAuto && udp?.id == tcp.id) {
             for standby in tcpChoices where standby.id != tcp.id && (!policy.udp || standby.udpMilliseconds != nil) {
                 guard try compatible([tcp, standby]) else { continue }
                 verified.tcp.insert(standby.id)

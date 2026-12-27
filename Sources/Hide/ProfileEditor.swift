@@ -6,8 +6,15 @@ struct ProfileEditor: View {
     let creatingIdentity: Bool
     @State var identityID: UUID
     @State var draft: ConnectionProfile
+    @State private var routing = false
     @State private var name = ""
     @Environment(\.dismiss) private var dismiss
+
+    private var routingIdentity: Identity {
+        var identity = model.identity
+        identity.profile = draft
+        return identity
+    }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var duplicateName: Bool {
@@ -18,40 +25,73 @@ struct ProfileEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             Label(creatingIdentity ? "New identity" : "Edit profile", systemImage: "slider.horizontal.3")
                 .font(.title2.bold())
-            Text("Choose how this identity routes each type of traffic.")
-                .font(.callout).foregroundStyle(.secondary)
-            Form {
-                if creatingIdentity { TextField("Identity name", text: $name) }
-                Menu("Start from preset") {
+            if creatingIdentity {
+                TextField("Identity name", text: $name).textFieldStyle(.roundedBorder)
+                if duplicateName { Text("An identity with that name already exists.").foregroundStyle(.secondary) }
+            }
+            HStack {
+                Text("Profile").font(.headline)
+                Spacer()
+                Menu(draft.policy.title) {
                     ForEach(Preset.allCases, id: \.self) { preset in
                         Button(preset.rawValue) { draft.policy = preset.policy }
                     }
+                }.fixedSize().accessibilityLabel("Profile preset")
+            }
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 14) {
+                GridRow {
+                    Label("TCP", systemImage: "arrow.right")
+                    Picker("TCP", selection: $draft.policy.tcp) {
+                        ForEach(TCP.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+                    }
                 }
-                Picker("TCP", selection: $draft.policy.tcp) {
-                    ForEach(TCP.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
-                }
-                Picker("UDP", selection: $draft.policy.udp) {
-                    Text("Block").tag(false)
-                    Text("VPN").tag(true)
-                }
-                if draft.policy.tcp != .tor || draft.policy.udp {
-                    Picker("Sample server", selection: $draft.server) {
-                        ForEach(Server.allCases, id: \.self) { server in Text(server.rawValue).tag(server) }
+                GridRow {
+                    Label("UDP", systemImage: "arrow.up.arrow.down")
+                    Picker("UDP", selection: $draft.policy.udp) {
+                        Text("Block").tag(false)
+                        Text("VPN").tag(true)
                     }
                 }
                 if draft.policy.tcp.usesTor {
-                    Picker("Bridge policy", selection: $draft.bridges) {
-                        ForEach(Bridges.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                    Divider()
+                    GridRow {
+                        Label("Bridges", systemImage: "point.3.connected.trianglepath.dotted")
+                        Picker("Bridge policy", selection: $draft.bridges) {
+                            ForEach(Bridges.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                        }
                     }
                 }
             }
-            .padding(14)
-            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-            if duplicateName && creatingIdentity { Text("An identity with that name already exists.").foregroundStyle(.secondary) }
-            Text("Policy preview").font(.headline)
-            PolicyRows(policy: draft.policy)
-                .padding(14)
-                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(16).hidePanel()
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Block traffic if its route fails", systemImage: "lock.shield")
+                if draft.policy.tcp.usesTor && draft.policy.udp {
+                    Text("UDP uses the VPN and may expose a different exit IP from Tor.")
+                }
+                if draft.policy.tcp != .tor || draft.policy.udp {
+                    Text("Choose VPN servers in Servers → Profile routes.")
+                }
+            }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !creatingIdentity {
+                Button("Destination routing · GeoIP & GeoSite…") { routing = true }
+                    .disabled(model.connection.busy)
+                    .sheet(isPresented: $routing) {
+                        let identity = routingIdentity
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Destination rules · " + identity.name).font(.title2.bold())
+                            Text("Rules save separately for this identity and apply to VPN profiles on the next connection.")
+                                .foregroundStyle(.secondary)
+                            ScrollView {
+                                GeoRouteSettings(identity: identity, exitComparisons: model.exitComparisons,
+                                                 details: model.connection.exitDetails).padding(.trailing, 12)
+                            }
+                            Button("Done") { routing = false }.keyboardShortcut(.cancelAction)
+                        }.padding(22).frame(width: 590, height: 480)
+                    }
+            }
+            Divider()
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
@@ -66,7 +106,7 @@ struct ProfileEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 475)
+        .frame(width: 500)
     }
 }
 

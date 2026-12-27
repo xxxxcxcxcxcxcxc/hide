@@ -105,6 +105,20 @@ int hide_receive_packet_fd(int channel) {
     return -1;
 }
 
+int hide_send_guard_fd(int channel, int fd) {
+    return is_socket(fd, AF_UNIX, SOCK_STREAM) ? send_descriptor(channel, fd, 3) : -1;
+}
+
+int hide_receive_guard_fd(int channel) {
+    int fd = receive_descriptor(channel, 3);
+    if (fd < 0) return -1;
+    int enabled = 1;
+    if (is_socket(fd, AF_UNIX, SOCK_STREAM) &&
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
 static int is_read_pipe(int fd) {
     struct stat info;
     int flags = fcntl(fd, F_GETFL);

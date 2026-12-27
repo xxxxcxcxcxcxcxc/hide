@@ -26,12 +26,18 @@ struct TorControl: Sendable {
         let addresses: [String?]
     }
 
-    func observe() throws -> Observation {
+    static func displayedCircuit(_ built: [Circuit], activeIDs: Set<String>) -> Circuit? {
+        built.first { activeIDs.contains($0.id) } ?? built.first
+    }
+
+    func observe(hideEntry: Bool = false) throws -> Observation {
         let channel = try Channel(socket: socket, cookie: cookie)
         let built = Self.parseCircuits(try channel.command("GETINFO circuit-status"))
         let activeIDs = Self.activeCircuitIDs(try channel.command("GETINFO stream-status"))
         let active = built.filter { activeIDs.contains($0.id) }
-        let addresses = active.first?.relays.map { fingerprint -> String? in
+        let circuit = Self.displayedCircuit(built, activeIDs: activeIDs)
+        let addresses = circuit?.relays.enumerated().map { index, fingerprint -> String? in
+            if hideEntry && index == 0 { return nil }
             guard let reply = try? channel.command("GETINFO ns/id/" + fingerprint) else { return nil }
             return Self.parseEndpoints(reply).sorted {
                 if $0.address.contains(":") != $1.address.contains(":") { return !$0.address.contains(":") }

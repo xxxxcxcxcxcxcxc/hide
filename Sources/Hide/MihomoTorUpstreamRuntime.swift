@@ -1,8 +1,9 @@
 import HideEngine
+import AppKit
 import Darwin
 import Foundation
 
-/// A private SOCKS listener for a Tor entry or a single scoped check.
+/// A private SOCKS listener for a Tor entry or an isolated set of VPN checks.
 actor MihomoTorUpstreamRuntime {
     nonisolated let port: UInt16
     nonisolated let username = UUID().uuidString
@@ -13,12 +14,42 @@ actor MihomoTorUpstreamRuntime {
     private let route: TransportRoute?
     private let udpProbe: UDPEchoTarget?
     private let probeDNS: ProtectedDNS?
+    private let scan: [VPNServerHealth.Probe]
     private var session: Session?
+    private var scanSockets: [FileHandle] = []
+
+    // Mihomo can retain UDP associations by source address after SOCKS closes.
+    // Keep each source port bound until the shared process has stopped.
+    func scanDatagramSocket() throws -> FileHandle {
+        guard !scan.isEmpty, session != nil else { throw UDPProbeError.failed }
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { throw UDPProbeError.failed }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try LocalListenerPort.bindScanClient(fd)
+        scanSockets.append(handle)
+        return handle
+    }
 
     private struct Session {
         let process: Process
         let directory: URL
         let controller: URL?
+        var quitObserver: QuitObserver?
+    }
+
+    // NotificationCenter registration and removal are thread-safe. The token
+    // stays private and is released with the scan session, even on failure.
+    private final class QuitObserver: @unchecked Sendable {
+        private let token: NSObjectProtocol
+        init(process: Process, directory: URL) {
+            token = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+            ) { _ in
+                if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        deinit { NotificationCenter.default.removeObserver(token) }
     }
 
     init(port: UInt16, candidates: VPNCandidates, verified: VerifiedVPNTransports) throws {
@@ -33,6 +64,7 @@ actor MihomoTorUpstreamRuntime {
         self.route = nil
         self.udpProbe = nil
         self.probeDNS = nil
+        scan = []
     }
 
     /// The probe listener never implies a verified or system-protected connection.
@@ -51,6 +83,24 @@ actor MihomoTorUpstreamRuntime {
         self.route = route
         self.udpProbe = udpProbe
         self.probeDNS = probeDNS
+        scan = []
+    }
+
+    init(scan: [VPNServerHealth.Probe], target: UDPEchoTarget?) throws {
+        guard let first = scan.first, Set(scan.map(\.port)).count == scan.count,
+              Set(scan.map(\.node.id)).count == scan.count,
+              scan.allSatisfy({ TransportRoute.isNumeric($0.node.server) && $0.port >= 1024 &&
+                  (!$0.request.udp || ($0.node.supportsUDP && target != nil)) }) else {
+            throw MihomoTorUpstreamError.noVerifiedVPN
+        }
+        self.scan = scan
+        port = first.port
+        node = nil
+        bridge = nil
+        directTor = false
+        route = nil
+        udpProbe = target
+        probeDNS = nil
     }
 
     /// A direct Tor carrier may connect only to one saved numeric bridge.
@@ -65,6 +115,7 @@ actor MihomoTorUpstreamRuntime {
         self.route = route
         self.udpProbe = nil
         self.probeDNS = nil
+        scan = []
     }
 
     /// The private Tor entry may bootstrap before protection begins. The
@@ -78,6 +129,7 @@ actor MihomoTorUpstreamRuntime {
         self.route = route
         self.udpProbe = nil
         self.probeDNS = nil
+        scan = []
     }
 
     func observedRelayEndpoints() async -> Set<PacketFilterPolicy.Endpoint> {
@@ -106,6 +158,7 @@ actor MihomoTorUpstreamRuntime {
     var isRunning: Bool { session?.process.isRunning == true }
 
     func configuration(controller: URL? = nil) throws -> Data {
+        if !scan.isEmpty { return try scanConfiguration() }
         let name: String
         var proxy: [String: Any]
         let rules: [String]
@@ -144,6 +197,33 @@ actor MihomoTorUpstreamRuntime {
         return try JSONSerialization.data(withJSONObject: profile, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    private func scanConfiguration() throws -> Data {
+        var listeners = [[String: Any]]()
+        var proxies = [[String: Any]]()
+        var rules = [String]()
+        for probe in scan {
+            let name = VPNSelection.server(probe.node).outbound
+            let listener = "Probe-" + probe.node.id.uuidString
+            var proxy = probe.node.config(named: name)
+            proxy["interface-name"] = probe.route.interface
+            proxies.append(proxy)
+            listeners.append([
+                "name": listener, "type": "socks", "listen": "127.0.0.1", "port": Int(probe.port),
+                "udp": probe.request.udp, "users": [["username": username, "password": password]]
+            ])
+            if probe.request.tcp {
+                rules.append("AND,((IN-NAME,\(listener)),(NETWORK,tcp)),\(name)")
+            }
+            if probe.request.udp, let target = udpProbe {
+                rules.append("AND,((IN-NAME,\(listener)),(NETWORK,udp),(DST-PORT,\(target.port)),(\(target.rule),no-resolve)),\(name)")
+            }
+        }
+        rules.append("MATCH,REJECT")
+        let config: [String: Any] = ["mode": "rule", "allow-lan": false, "log-level": "silent",
+                                     "listeners": listeners, "proxies": proxies, "rules": rules]
+        return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
     func launch(binary: URL) async throws {
         guard session == nil else { throw MihomoTorUpstreamError.alreadyRunning }
         try Task.checkCancellation()
@@ -172,6 +252,9 @@ actor MihomoTorUpstreamRuntime {
         }
 
         session = Session(process: process, directory: directory, controller: controller)
+        if !scan.isEmpty {
+            session?.quitObserver = QuitObserver(process: process, directory: directory)
+        }
         do {
             try await waitForListener(process: process)
         } catch {
@@ -184,11 +267,13 @@ actor MihomoTorUpstreamRuntime {
         guard let session else { return }
         try Self.cleanUp(session)
         self.session = nil
+        scanSockets.removeAll()
     }
 
     private func waitForListener(process: Process) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(5))
+        let expected = Set(scan.map { "n127.0.0.1:\($0.port)" })
         while clock.now < deadline {
             try Task.checkCancellation()
             guard session?.process === process, process.isRunning else { throw MihomoTorUpstreamError.processExited }
@@ -196,15 +281,20 @@ actor MihomoTorUpstreamRuntime {
             let inspector = Process()
             inspector.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
             inspector.arguments = ["-nP", "-a", "-p", "\(process.processIdentifier)",
-                                   "-iTCP@127.0.0.1:\(port)", "-sTCP:LISTEN"]
+                                   expected.isEmpty ? "-iTCP@127.0.0.1:\(port)" : "-iTCP@127.0.0.1", "-sTCP:LISTEN", "-Fn"]
             inspector.standardInput = FileHandle.nullDevice
-            inspector.standardOutput = FileHandle.nullDevice
+            // A large subscription can exceed the capacity of an unread pipe.
+            guard let directory = session?.directory else { throw MihomoTorUpstreamError.processExited }
+            let reportURL = directory.appendingPathComponent("listeners")
+            try Data().write(to: reportURL)
+            let output = try FileHandle(forWritingTo: reportURL)
+            defer { try? output.close() }
+            inspector.standardOutput = output
             inspector.standardError = FileHandle.nullDevice
             try inspector.run()
             defer {
                 if inspector.isRunning {
                     _ = kill(inspector.processIdentifier, SIGKILL)
-                    inspector.waitUntilExit()
                 }
             }
             while inspector.isRunning {
@@ -215,7 +305,8 @@ actor MihomoTorUpstreamRuntime {
                 try await clock.sleep(for: .milliseconds(25))
             }
             if inspector.terminationStatus == 0, process.isRunning {
-                return
+                let report = try String(contentsOf: reportURL, encoding: .utf8)
+                if expected.isSubset(of: report.components(separatedBy: "\n")) { return }
             }
             try await clock.sleep(for: .milliseconds(50))
         }
