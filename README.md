@@ -89,6 +89,12 @@ swift test
 
 The script builds and opens the local preview. Use `./scripts/run-preview.sh --package-only` to build a separate copy in `.build/packaged` without closing or launching an app. Both bundles include the experimental Connect action. Start with a controlled Mac, a recovery terminal and an enabled PF firewall. A conflicting default tunnel stops activation. Try a preset from **Profiles**, switch to UDP on **Overview**, or create a separate identity. Run the [combined acceptance session](docs/ACCEPTANCE.md) before relying on system protection. See the [audit plan](docs/SECURITY_AUDIT.md) for what must be verified before an active system tunnel ships. See [native TUN and application routing](docs/NATIVE_TUN.md) for the current macOS backend and its verification status. The [Network Extension lab](docs/PACKET_LAB.md) remains available for signed deployment research.
 
+### GitHub Actions
+
+The [macOS workflow](.github/workflows/macos.yml) builds an optimized Apple Silicon preview on pushes to `main`, pull requests and manual runs. It runs offline acceptance, verifies the unpacked app signature and uploads **Hide-macOS-arm64** for 14 days. The artifact contains the app ZIP and its SHA-256 checksum. After extracting the artifact, run `shasum -a 256 -c Hide-macOS-arm64.zip.sha256` in that directory.
+
+The build uses an ad hoc signature. It has no Developer ID signature or notarization. The workflow never installs the privileged helper or changes system routing. To reproduce the checks locally, run `HIDE_CONFIGURATION=release ./scripts/acceptance.sh --offline`.
+
 ### Preview import formats
 
 - **Mihomo YAML.** Paste or open a local file with a top-level `proxies` list. Import supports a subset of TLS-enabled VLESS and Hysteria2 nodes, including VLESS Reality and basic WebSocket and gRPC transport settings. It also reads single-peer WireGuard and AmneziaWG v1/v2/v3 nodes using the [pinned Mihomo fields](https://github.com/MetaCubeX/mihomo/blob/v1.19.35/adapter/outbound/wireguard.go#L96-L131). It skips nodes that have unknown options or disable certificate checks. Manual profile imports save supported nodes. Subscription imports additionally retain a bounded projection of explicit destination rules and inline rule sets for review. External listeners, remote rule providers and other engine settings are excluded.

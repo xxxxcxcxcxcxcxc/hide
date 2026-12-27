@@ -1,0 +1,48 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and package for Apple Silicon
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          swift --version
+          swift package resolve --force-resolved-versions
+      - name: Build optimized app and run offline acceptance
+        env:
+          HIDE_CONFIGURATION: release
+        run: ./scripts/acceptance.sh --offline
+      - name: Archive and verify the extracted app
+        run: |
+          cd .build/packaged
+          ditto -c -k --keepParent Hide.app Hide-macOS-arm64.zip
+          ditto -x -k Hide-macOS-arm64.zip "$RUNNER_TEMP/verify"
+          codesign --verify --deep --strict "$RUNNER_TEMP/verify/Hide.app"
+          shasum -a 256 Hide-macOS-arm64.zip > Hide-macOS-arm64.zip.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Hide-macOS-arm64
+          path: .build/packaged/Hide-macOS-arm64.zip*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

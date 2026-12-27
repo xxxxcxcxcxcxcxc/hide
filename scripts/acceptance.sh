@@ -35,6 +35,9 @@ fi
 swift test --no-parallel
 /usr/bin/codesign --verify --deep --strict "$bundle"
 if [[ "$mode" == --offline ]]; then
+    for suite in pf_lab_check_tests pf_route_preflight_tests system_observe_test; do
+        /usr/bin/python3 -B "Tests/Fixtures/$suite.py"
+    done
     ./scripts/check-tun-worker.sh --offline
     print 'Offline acceptance passed. No privileged routes or firewall rules were installed.'
     exit 0

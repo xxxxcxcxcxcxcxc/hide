@@ -2,11 +2,12 @@
 set -euo pipefail
 
 cd "${0:A:h:h}"
-swift build
+configuration="${HIDE_CONFIGURATION:-debug}"
+swift build -c "$configuration"
 ./scripts/prepare-mihomo.sh
 ./scripts/prepare-tor.sh
 ./scripts/prepare-city-db.sh
-products="$(swift build --show-bin-path)"
+products="$(swift build -c "$configuration" --show-bin-path)"
 if [[ ${1:-} == --package-only ]]; then
     bundle="$PWD/.build/packaged/Hide.app"
 else
