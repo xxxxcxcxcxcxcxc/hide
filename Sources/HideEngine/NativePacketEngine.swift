@@ -160,8 +160,11 @@ package final class NativePacketEngine {
             }
         }
         let home = file.deletingLastPathComponent().path
-        let args = [core.path, "-d", home, "-f", file.path].map { strdup($0) }
-        let env = (["PATH=/usr/bin:/bin", "HOME=" + home] + (diagnostics ? ["SKIP_SYSTEM_IPV6_CHECK=1"] : [])).map { strdup($0) }
+        let arguments = [core.path, "-d", home, "-f", file.path]
+        var environment = ["PATH=/usr/bin:/bin", "HOME=" + home]
+        if diagnostics { environment.append("SKIP_SYSTEM_IPV6_CHECK=1") }
+        let args = arguments.map { $0.withCString { strdup($0) } }
+        let env = environment.map { $0.withCString { strdup($0) } }
         defer { (args + env).forEach { free($0) } }
         guard !args.contains(nil), !env.contains(nil) else { throw MihomoPreflightError.configurationRejected }
         var child: pid_t = 0
