@@ -229,7 +229,7 @@ struct Globe: View {
                 if pin.exit { context.stroke(marker, with: .color(accent), lineWidth: 2) }
                 else { context.fill(marker, with: .color(accent)) }
                 context.fill(Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)), with: .color(.white))
-                let label = context.resolve(Text(pin.place.title).font(.system(size: 12, weight: .medium, design: .monospaced)))
+                let label = context.resolve(Text(pin.place.title).font(.system(size: 13, weight: .medium)))
                 let labelSize = label.measure(in: CGSize(width: 175, height: 24))
                 let leftFirst = point.x > size.width * 0.55
                 let sides = leftFirst ? [-1.0, 1.0] : [1.0, -1.0]

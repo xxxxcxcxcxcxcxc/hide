@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct HideApp: App {
     @State private var model = Workspace()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("Hide!", id: "main") {
@@ -18,6 +19,15 @@ struct HideApp: App {
         }
         .defaultSize(width: 1050, height: 690)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    model.destination = .settings
+                    openWindow(id: "main")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(model.keychainAccess != .ready || model.removingIdentity ||
+                          model.sheet != nil || model.connectionSheet != nil)
+            }
             CommandGroup(after: .newItem) {
                 Button("New Identity") { model.sheet = .identity }
                     .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
@@ -83,7 +93,7 @@ extension Appearance {
     }
 
     var accentInk: Color { self == .light ? .white : Color(red: 0.04, green: 0.09, blue: 0.12) }
-    var sidebarSelection: Color { self == .system ? Color(red: 0.95, green: 0.925, blue: 0.85) : accent.opacity(self == .light ? 0.12 : 0.15) }
+    var sidebarSelection: Color { accent.opacity(self == .light ? 0.11 : 0.16) }
     var sidebarSurface: Color {
         switch self {
         case .system: Color(red: 0.079, green: 0.077, blue: 0.077)

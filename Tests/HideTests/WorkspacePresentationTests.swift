@@ -122,10 +122,10 @@ import Testing
                                name: "overview-" + appearance.rawValue.lowercased())
         try saveWorkspaceImage(overview, size: CGSize(width: 720, height: 535), directory: directory,
                                name: "narrow-" + appearance.rawValue.lowercased())
-        let editor = ProfileEditor(model: model, creatingIdentity: false, identityID: model.identity.id,
-                                   draft: model.identity.profile)
+        let editor = ProfileEditor(model: idle, creatingIdentity: false, identityID: idle.identity.id,
+                                   draft: idle.identity.profile)
             .background(appearance.surface).environment(\.colorScheme, appearance.scheme ?? .dark)
-        try saveWorkspaceImage(editor, size: CGSize(width: 500, height: 410), directory: directory,
+        try saveWorkspaceImage(editor, size: CGSize(width: 500, height: 440), directory: directory,
                                name: "profile-" + appearance.rawValue.lowercased())
         model.destination = .inspector
         let content = WorkspaceView(model: model).environment(\.colorScheme, appearance.scheme ?? .dark)

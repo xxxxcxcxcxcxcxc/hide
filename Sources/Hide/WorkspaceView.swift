@@ -65,13 +65,14 @@ struct WorkspaceView: View {
                         if model.destination ?? .overview == .overview {
                             Overview(model: model)
                         } else {
-                            pageContent(model.destination ?? .overview).disabled(model.connection.busy && model.destination != .inspector && model.destination != .routing)
+                            pageContent(model.destination ?? .overview)
                         }
                     }
                     .frame(maxWidth: 1050, alignment: .leading)
                     .padding(28)
                     .frame(maxWidth: .infinity)
                 }
+                .id(model.destination)
                 .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -134,18 +135,19 @@ struct WorkspaceView: View {
             model.destination = page
         } label: {
             HStack(spacing: 12) {
-                NavigationIcon(destination: page)
+                Image(systemName: page.icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(selected ? appearance.accent : Color.secondary)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
                 Text(page.rawValue)
-                    .font(.system(size: 13, weight: selected ? .bold : .regular, design: .monospaced))
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11)
             .frame(minHeight: 38)
-            .foregroundStyle(selected ? (appearance == .system ? appearance.accentInk : appearance.accent) : Color.primary)
-            .background(selected ? appearance.sidebarSelection : .clear, in: CutPanel(cut: 7))
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(appearance.accent).frame(width: 3) }
-            }
+            .foregroundStyle(.primary)
+            .background(selected ? appearance.sidebarSelection : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -154,15 +156,25 @@ struct WorkspaceView: View {
 
     @ViewBuilder private func pageContent(_ page: Destination) -> some View {
         HStack(spacing: 14) {
-            NavigationIcon(destination: page)
+            Image(systemName: page.icon)
+                .font(.title2)
                 .foregroundStyle(model.preferences.appearance.accent)
                 .frame(width: 46, height: 46)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
-            Text(page.rawValue.uppercased()).font(.largeTitle.bold()).fontWidth(.condensed).tracking(0.7)
+            Text(page.rawValue).font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
         }
+        if model.connection.busy && page != .inspector && page != .settings {
+            Label("Disconnect to make changes.", systemImage: "lock")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        pageControls(page)
+            .disabled(model.connection.busy && page != .inspector && page != .settings && page != .routing)
+    }
+
+    @ViewBuilder private func pageControls(_ page: Destination) -> some View {
         switch page {
         case .overview:
             EmptyView()
@@ -254,13 +266,12 @@ struct WorkspaceView: View {
                 .padding(18).hidePanel()
             Button("Import manual server…") { model.sheet = .importProfile }
         case .routing:
-            Text("Connection policy").font(.headline)
-            HStack(spacing: 12) {
-                routeSummary("TCP", model.identity.profile.policy.tcp.rawValue, "arrow.right")
-                routeSummary("UDP", model.identity.profile.policy.udp ? "VPN or blocked" : "Blocked", "arrow.up.arrow.down")
+            HStack {
+                Text("Connection policy · \(model.identity.name)").font(.headline)
+                Spacer()
+                Button("Edit routes…") { model.sheet = .profile }.disabled(model.connection.busy)
             }
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
-            Button("Edit routes…") { model.sheet = .profile }.disabled(model.connection.busy)
             GeoRouteSettings(identity: model.identity, exitComparisons: model.exitComparisons, details: model.connection.exitDetails) {
                 model.serverRevision += 1
             }
@@ -277,10 +288,10 @@ struct WorkspaceView: View {
             Label("Protection unverified", systemImage: "shield.slash")
                 .font(.title3.bold())
             if model.connection.busy {
-                Text("The status panel shows current core observations. Disconnect before running local checks.")
+                Text("Review the current route above. Disconnect to run local checks.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("Tunnel inactive. Live checks require an active system tunnel.").foregroundStyle(.secondary)
+                Text("Connect from Overview to check DNS, HTTPS and exit IPs.").foregroundStyle(.secondary)
                 Text("Local checks").font(.headline)
                 TorOfflineCheckView().padding(18).hidePanel()
                 DisclosureGroup("Test a specific server or HTTPS address") {
@@ -346,9 +357,8 @@ struct WorkspaceView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .settings:
-            Text("Appearance").font(.headline)
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Appearance", selection: $model.preferences.appearance) {
+                Picker("Theme", selection: $model.preferences.appearance) {
                     ForEach(Appearance.allCases, id: \.self) { choice in
                         Text(choice.title).tag(choice)
                     }
@@ -362,78 +372,73 @@ struct WorkspaceView: View {
             }
             .padding(18)
             .hidePanel()
-            Text("Connection · \(model.identity.name)").font(.headline)
-            Text("These settings apply the next time this identity connects.")
-                .font(.callout).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 16) {
-                Picker("TCP route", selection: Binding(
-                    get: { model.identity.profile.policy.tcp },
-                    set: { value in
-                        var profile = model.identity.profile
-                        profile.policy.tcp = value
-                        model.apply(profile)
-                    }
-                )) {
-                    ForEach(TCP.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("UDP route", selection: Binding(
-                    get: { model.identity.profile.policy.udp },
-                    set: { value in
-                        var profile = model.identity.profile
-                        profile.policy.udp = value
-                        model.apply(profile)
-                    }
-                )) {
-                    Text("Block").tag(false)
-                    Text("VPN").tag(true)
-                }
-                .pickerStyle(.segmented)
-                Picker("Tor bridges", selection: Binding(
-                    get: { model.identity.profile.bridges },
-                    set: { value in
-                        var profile = model.identity.profile
-                        profile.bridges = value
-                        model.apply(profile)
-                    }
-                )) {
-                    ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .disabled(!model.identity.profile.policy.tcp.usesTor)
-                Button("Edit profile and destination rules…") { model.sheet = .profile }
-                    .disabled(model.connection.busy)
-            }.padding(18).hidePanel()
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Server scanning", systemImage: "waveform.path.ecg").font(.headline)
-                Picker("Scan mode", selection: $model.scanSettings.mode) {
-                    ForEach(ServerScanSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if model.scanSettings.mode == .parallel {
-                    Picker("Time per server", selection: $model.scanSettings.timeLimit) {
-                        ForEach(ServerScanSettings.TimeLimit.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    Text("Checks start together. The time limit applies to each server.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Text("Connect reuses matching results from Servers for two minutes. Changes to DNS or test settings require new checks.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.padding(18).hidePanel()
-            TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
-                .id(model.identity.id).padding(18).hidePanel()
-            CustomDNSSettings(identity: model.identity) {
-                model.connection.clearServerEvidence()
-                model.serverRevision += 1
-            }.id(model.identity.id)
+            connectionSettings.disabled(model.connection.busy)
         }
     }
 
-    private func routeSummary(_ title: String, _ value: String, _ icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon).font(.callout).foregroundStyle(.secondary)
-            Text(value).font(.headline)
-        }
-        .padding(16).hidePanel()
+    @ViewBuilder private var connectionSettings: some View {
+        Text("Connection · \(model.identity.name)").font(.headline)
+        Text(model.connection.busy ? "Disconnect to change connection settings." : "Changes apply the next time this identity connects.")
+            .font(.callout).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("TCP route", selection: Binding(
+                get: { model.identity.profile.policy.tcp },
+                set: { value in
+                    var profile = model.identity.profile
+                    profile.policy.tcp = value
+                    model.apply(profile)
+                }
+            )) {
+                ForEach(TCP.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("UDP route", selection: Binding(
+                get: { model.identity.profile.policy.udp },
+                set: { value in
+                    var profile = model.identity.profile
+                    profile.policy.udp = value
+                    model.apply(profile)
+                }
+            )) {
+                Text("Block").tag(false)
+                Text("VPN").tag(true)
+            }
+            .pickerStyle(.segmented)
+            Picker("Tor bridges", selection: Binding(
+                get: { model.identity.profile.bridges },
+                set: { value in
+                    var profile = model.identity.profile
+                    profile.bridges = value
+                    model.apply(profile)
+                }
+            )) {
+                ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .disabled(!model.identity.profile.policy.tcp.usesTor)
+            Button("Edit profile and destination rules…") { model.sheet = .profile }
+        }.padding(18).hidePanel()
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Server scanning", systemImage: "waveform.path.ecg").font(.headline)
+            Picker("Scan mode", selection: $model.scanSettings.mode) {
+                ForEach(ServerScanSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if model.scanSettings.mode == .parallel {
+                Picker("Time per server", selection: $model.scanSettings.timeLimit) {
+                    ForEach(ServerScanSettings.TimeLimit.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Text("Checks start together. The time limit applies to each server.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Text("Connect reuses matching results from Servers for two minutes. Changes to DNS or test settings require new checks.")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(18).hidePanel()
+        TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
+            .id(model.identity.id).padding(18).hidePanel()
+        CustomDNSSettings(identity: model.identity) {
+            model.connection.clearServerEvidence()
+            model.serverRevision += 1
+        }.id(model.identity.id)
     }
 
     private func observedPath(_ value: Bool?) -> String {
@@ -570,7 +575,7 @@ private struct ConnectionStatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
-                Text(connection.title).font(.headline.monospaced())
+                Text(connection.title).font(.title3.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ViewThatFits(in: .horizontal) {
@@ -602,7 +607,7 @@ private struct ConnectionStatusPanel: View {
                 }
                 if let traffic = connection.traffic {
                     HStack(spacing: 14) {
-                        Text("Core")
+                        Text("Traffic")
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
                               systemImage: "arrow.down").monospacedDigit()
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),
@@ -658,9 +663,9 @@ extension View {
     func hidePanel() -> some View {
         self
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.047), in: CutPanel())
+            .background(.primary.opacity(0.047), in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                CutPanel().stroke(.primary.opacity(0.16), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.11), lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }
@@ -748,8 +753,7 @@ private struct Overview: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 Label {
-                    Text(model.connection.active ? "ROUTE OVERVIEW" : model.connection.title.uppercased())
-                        .fontWidth(.condensed)
+                    Text(model.connection.phase == .idle ? model.connection.title : "Route overview")
                 } icon: {
                     if model.connection.active {
                         Image(systemName: "network")
@@ -759,22 +763,28 @@ private struct Overview: View {
                         Image(systemName: "circle.dotted")
                     }
                 }
-                    .font(.system(size: 26, weight: .bold))
-                    .tracking(0.35)
+                    .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                identityMenu.disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
+                HStack(spacing: 8) {
+                    Text("Identity").foregroundStyle(.secondary)
+                    identityMenu.disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
+                }
             }
             Spacer()
             Button { model.sheet = .identity } label: {
                 Label("New identity", systemImage: "plus")
             }
             .disabled(model.connection.busy)
+            .help(model.connection.busy ? "Disconnect to create an identity" : "Create an identity")
         }
         if model.connection.startingAuthorization {
             ProgressView("Checking administrator access…").controlSize(.small)
         } else if let message = model.connection.startupMessage, model.connection.phase == .idle {
             HStack {
-                Text(message).font(.callout).foregroundStyle(.secondary)
+                Label(model.connection.startupFailure == .conflict
+                      ? "Disconnect the other VPN, then select Retry to connect." : message,
+                      systemImage: "exclamationmark.triangle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Retry") { Task { await model.connection.authorizeStartup(retry: true) } }
             }
@@ -850,7 +860,8 @@ private struct Overview: View {
 
     private var launchPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Profile").foregroundStyle(.secondary)
                 Menu {
                     ForEach(Preset.allCases, id: \.self) { preset in
                         Button {
@@ -867,8 +878,8 @@ private struct Overview: View {
                     Text(profile.policy.title).font(.headline)
                 }
                 .fixedSize().accessibilityLabel("Connection profile").accessibilityValue(profile.policy.title)
-                Button { model.sheet = .profile } label: { Image(systemName: "slider.horizontal.3") }
-                    .buttonStyle(.borderless).help("Edit profile and routing").accessibilityLabel("Edit profile and routing")
+                Button("Edit…") { model.sheet = .profile }
+                    .help("Edit profile and routing").accessibilityLabel("Edit profile and routing")
                 Spacer(minLength: 0)
                 if model.preparation == .empty && model.connection.phase == .idle {
                     Button("Add server…") { model.destination = .servers }.buttonStyle(.borderedProminent)
@@ -880,10 +891,10 @@ private struct Overview: View {
                     } label: {
                         Label(queued != nil ? "Cancel" : model.connection.phase == .idle ? "Connect" : "Reconnect…",
                               systemImage: queued != nil ? "xmark" : "power")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced)).textCase(.uppercase)
+                            .font(.headline)
                             .padding(.horizontal, 16).frame(minHeight: 36)
                             .foregroundStyle(appearance.accentInk)
-                            .background(appearance.accent, in: CutPanel(cut: 7))
+                            .background(appearance.accent, in: RoundedRectangle(cornerRadius: 9))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -896,8 +907,13 @@ private struct Overview: View {
                     .help("Advanced connection options")
                     .disabled(queued != nil || model.preparation.running || !model.canOpenConnection)
             }
-            Text("TCP / " + profile.policy.tcp.rawValue + "     UDP / " + (profile.policy.udp ? "VPN" : "Blocked"))
-                .font(.callout.monospaced()).foregroundStyle(.secondary)
+            HStack(spacing: 18) {
+                Label("TCP · " + profile.policy.tcp.rawValue, systemImage: "arrow.right")
+                Label("UDP · " + (profile.policy.udp ? "VPN" : "Blocked"),
+                      systemImage: profile.policy.udp ? "arrow.up.arrow.down" : "nosign")
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
             if model.connection.phase == .idle {
                 Divider()
                 HStack(spacing: 8) {
@@ -911,9 +927,8 @@ private struct Overview: View {
                     Spacer(minLength: 0)
                     if !model.preparation.running && model.preparationKey != nil {
                         Button { model.serverRevision += 1; model.connection.clearServerEvidence() } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }.buttonStyle(.borderless).accessibilityLabel("Run server checks again")
-                            .help("Run server checks again")
+                            Label("Check again", systemImage: "arrow.clockwise")
+                        }.controlSize(.small).fixedSize()
                     }
                 }
                 if case let .checking(done, total) = model.preparation {
@@ -930,7 +945,7 @@ private struct Overview: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(model.connection.startupFailure == .conflict
-                     ? "Checks use your current route. Disconnect the other VPN and select Retry to connect."
+                     ? "Server checks use the current VPN."
                      : queued == nil ? "Connect starts a system tunnel and may interrupt existing connections." :
                         "Hide! will connect when checks finish. Cancel to stay disconnected.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

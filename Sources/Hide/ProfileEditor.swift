@@ -22,15 +22,16 @@ struct ProfileEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             Label(creatingIdentity ? "New identity" : "Edit profile", systemImage: "slider.horizontal.3")
-                .font(.title2.bold())
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             if creatingIdentity {
                 TextField("Identity name", text: $name).textFieldStyle(.roundedBorder)
                 if duplicateName { Text("An identity with that name already exists.").foregroundStyle(.secondary) }
             }
             HStack {
-                Text("Profile").font(.headline)
+                Text("Profile preset").font(.headline)
                 Spacer()
                 Menu(draft.policy.title) {
                     ForEach(Preset.allCases, id: \.self) { preset in
@@ -75,7 +76,8 @@ struct ProfileEditor: View {
                 }
             }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !creatingIdentity {
-                Button("Destination routing · GeoIP & GeoSite…") { routing = true }
+                Button("Edit destination rules…") { routing = true }
+                    .help("Configure GeoIP and GeoSite routing")
                     .disabled(model.connection.busy)
                     .sheet(isPresented: $routing) {
                         let identity = routingIdentity
