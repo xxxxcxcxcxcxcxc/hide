@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+<title>Hide! · Alias</title>
+<rect x="25" y="27" width="206" height="206" rx="47" fill="#000" opacity=".22"/>
+<rect x="25" y="25" width="206" height="206" rx="47" fill="#f2ecd8" stroke="#f2ecd8" stroke-width="1"/>
+<g transform="translate(28 28)">
+<path d="M41 148V92C41 18 159 18 159 92V148" stroke="#131314" fill="none" stroke-width="6.8" stroke-linecap="round"/>
+<path d="M53 154V95C53 36 147 36 147 95V154" stroke="#131314" fill="none" stroke-width="6.8" stroke-linecap="round"/>
+<path d="M65 160V98C65 54 135 54 135 98V160" stroke="#131314" fill="none" stroke-width="6.8" stroke-linecap="round"/>
+<path d="M77 166V101C77 72 123 72 123 101V166" stroke="#131314" fill="none" stroke-width="6.8" stroke-linecap="round"/>
+<path d="M27 137L179 81" stroke="#f2ecd8" stroke-width="21"/>
+<path d="M23 139L177 83" stroke="#e53c23" stroke-width="8"/>
+</g>
+</svg>

@@ -1,0 +1,4 @@
+module HideGeo {
+    header "HideGeo.h"
+    export *
+}

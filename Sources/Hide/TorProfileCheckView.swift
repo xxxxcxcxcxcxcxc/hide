@@ -269,7 +269,7 @@ struct TorProfileCheckView: View {
             } else {
                 Text(chained ? "This Mac → VPN → Tor → Speed test" : "This Mac → Tor → Speed test")
                     .font(.body.weight(.medium))
-                Text("Downloads from Cloudflare or OVHcloud through Tor for up to 10 seconds or 100 MB. The temporary session closes automatically.")
+                Text("Downloads from Serverius or OVHcloud through Tor for up to 10 seconds or 100 MB. The temporary session closes automatically.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(14).hidePanel()

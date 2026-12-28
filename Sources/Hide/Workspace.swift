@@ -166,9 +166,15 @@ final class Workspace {
 
     var preparationKey: PreparationKey? {
         guard keychainAccess == .ready, connection.startupAttempted, !connection.startingAuthorization,
-              !connection.checkingOriginalIP, connection.startupMessage == nil,
+              !connection.checkingOriginalIP, connection.startupFailure == nil || connection.startupFailure == .conflict,
               connectionSheet == nil, refreshIdentity != nil else { return nil }
         return PreparationKey(identity: identity, revision: serverRevision)
+    }
+
+    // Isolated probes may use an existing VPN. Starting a system tunnel
+    // still requires a successful helper diagnosis after that VPN stops.
+    var canOpenConnection: Bool {
+        connection.phase != .idle || (preparationKey != nil && connection.startupFailure == nil)
     }
 
     var refreshIdentity: UUID? {

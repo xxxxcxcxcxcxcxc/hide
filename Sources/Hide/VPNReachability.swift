@@ -94,7 +94,7 @@ enum VPNReachability {
     }
 
     static func torDownload(socket: URL, endpoints: [URL] = [
-                                URL(string: "https://speed.cloudflare.com/__down?bytes=10000000")!,
+                                URL(string: "https://speedtest1.serverius.net/files/10mb.bin")!,
                                 URL(string: "https://proof.ovh.net/files/10Mb.dat")!
                             ],
                             certificateAuthority: URL? = nil, isRunning: @Sendable () async -> Bool) async throws -> Download {
@@ -113,17 +113,23 @@ enum VPNReachability {
             let remaining = Double(time.seconds) + Double(time.attoseconds) / 1e18
             guard remaining > 0.1 else { break }
             let size = min(10_000_000, 100_000_000 - bytes)
-            let settings = proxy + "\nrange = \"0-\(size - 1)\""
+            let canRetry = bytes == 0 && service + 1 < endpoints.count
+            // Leave time for the second host if the first stalls. A working
+            // stream can continue for the entire ten seconds.
+            var settings = proxy + "\nrange = \"0-\(size - 1)\""
+            if canRetry { settings += "\nspeed-limit = 1\nspeed-time = 5" }
             let result = try await transfer(endpoint, settings: settings, certificateAuthority: certificateAuthority,
                                             tor: true, benchmark: true, remaining: remaining, isRunning: isRunning)
             do {
                 let sample = try parseDownload(status: result.0, output: result.1, limit: remaining)
                 guard sample.bytes <= size else { throw DownloadFailure.unexpected }
                 bytes += sample.bytes
-                if result.0 == 28 || sample.bytes < size { break }
-            } catch DownloadFailure.http(let code) where bytes == 0 && service + 1 < endpoints.count &&
+                if result.0 != 28 && sample.bytes < size { break }
+            } catch DownloadFailure.http(let code) where canRetry &&
                       ([403, 429].contains(code) || (500...599).contains(code)) {
                 // Some services reject Tor exits. Keep the same Tor socket and deadline.
+                service += 1
+            } catch DownloadFailure.timeout where canRetry {
                 service += 1
             } catch DownloadFailure.timeout where bytes > 0 { break }
         }

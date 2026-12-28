@@ -42,7 +42,7 @@ targets:
         script: |
           "${SRCROOT}/scripts/make-app-icon.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/HideAppIcon.icns"
         inputFiles:
-          - $(SRCROOT)/.design/brand/hide-icon.png
+          - $(SRCROOT)/Sources/Hide/Resources/AppIcons/Alias.svg
           - $(SRCROOT)/scripts/make-app-icon.sh
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HideAppIcon.icns

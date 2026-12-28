@@ -38,7 +38,7 @@ struct ObservedGlobe: View {
                 .padding(.horizontal, 12).padding(.bottom, 10)
             }
         }
-        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        .background(.primary.opacity(0.035), in: CutPanel())
     }
 }
 

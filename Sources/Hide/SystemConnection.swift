@@ -9,7 +9,8 @@ final class SystemConnection {
     }
 
     private(set) var phase = Phase.idle
-    private(set) var startupMessage: String?
+    private(set) var startupFailure: SystemHelper.Failure?
+    var startupMessage: String? { startupFailure?.message }
     private(set) var startingAuthorization = false
     private(set) var checkingOriginalIP = false
     var recentScan: VPNServerHealth.Recent? {
@@ -180,17 +181,17 @@ final class SystemConnection {
         guard !startingAuthorization, !startupAttempted || retry, phase == .idle else { return }
         startupAttempted = true
         startingAuthorization = true
-        startupMessage = nil
+        startupFailure = nil
         do {
             try await SystemHelper.authorizeStartup(worker: MihomoNativeTUNPreflight.workerURL)
         } catch let failure as SystemHelper.Failure {
-            startupMessage = failure.message
+            startupFailure = failure
             if failure == .recoveryRequired {
                 phase = .failed
                 detail = failure.message
             }
         } catch {
-            startupMessage = SystemHelper.Failure.unauthorized.message
+            startupFailure = .unauthorized
         }
         startingAuthorization = false
         guard phase == .idle, !Task.isCancelled else { return }
@@ -250,9 +251,17 @@ final class SystemConnection {
     }
 
     #if DEBUG
+    static func previewStartup(failure: SystemHelper.Failure?) -> SystemConnection {
+        let connection = SystemConnection()
+        connection.startupAttempted = true
+        connection.startupFailure = failure
+        return connection
+    }
+
     static func preview(detail: String, traffic: TrafficSnapshot, routeNames: [String: String],
                         observation: SystemPathObservation? = nil, internet: SystemInternetCheck? = nil,
-                        egress: [EgressObservation] = [], egressPlaces: [String: GeoPlace] = [:]) -> SystemConnection {
+                        egress: [EgressObservation] = [], egressPlaces: [String: GeoPlace] = [:],
+                        origin: GeoPlace? = nil, relays: [GeoPlace] = []) -> SystemConnection {
         let connection = SystemConnection()
         connection.phase = .active(-1)
         connection.detail = detail
@@ -262,6 +271,15 @@ final class SystemConnection {
         connection.internetCheck = internet
         connection.egressObservations = egress
         connection.egressPlaces = egressPlaces
+        if let origin {
+            connection.originalPlace = origin
+            connection.originalIP = "192.0.2.14"
+        }
+        if !relays.isEmpty {
+            connection.torLocations = relays
+            connection.torCircuitCount = 1
+            connection.torActiveCircuitCount = 1
+        }
         return connection
     }
     #endif
@@ -390,7 +408,7 @@ final class SystemConnection {
                 try await SystemHelper.recover(worker: MihomoNativeTUNPreflight.workerURL)
                 phase = .idle
                 detail = ""
-                startupMessage = nil
+                startupFailure = nil
                 await checkOriginalIP()
             } catch {
                 phase = .failed

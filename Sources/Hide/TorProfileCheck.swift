@@ -103,11 +103,13 @@ struct TorProfileCheck {
             if !eligible.isEmpty || !catalog.isEmpty {
                 let pool = try TorBridgeCandidates(saved: eligible, bundled: catalog,
                                                     managedTransportsAvailable: plugin != nil, webTunnelAvailable: webTunnel != nil)
-                // Tor can bootstrap several bridges within one process. Keep saved
-                // bridges first and isolate the public catalog in its own attempt.
+                // Keep saved bridges first. For direct checks reserve a distinct
+                // public pair for a fresh bootstrap if the first process stalls.
                 let saved = Set(eligible.map(\.line))
+                let discovered = pool.bridges.filter { !saved.contains($0.line) }
+                let batch = profile.policy.tcp == .tor ? 2 : TorBridgeCandidates.maximumAttemptsPerSource
                 let groups = [pool.bridges.filter { saved.contains($0.line) },
-                              pool.bridges.filter { !saved.contains($0.line) }]
+                              Array(discovered.prefix(batch)), Array(discovered.dropFirst(batch))]
                 attempts = groups.filter { !$0.isEmpty }.map { config(.manual, $0) }
             }
             if let webTunnel, (try? TorBridgeDirectory.managedLines(.meek)) != nil {
@@ -142,7 +144,7 @@ struct TorProfileCheck {
     func run(engine: URL?, candidates: VPNCandidates, resolver: CustomDNS?,
              echo: UDPEchoTarget? = nil, tunnel: TunnelSettings = .init(), allowBootstrap: Bool = false,
              timeout: Duration = .seconds(45), networkEnabled: Bool = true, includePublicBridges: Bool = true,
-             progress: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> Report {
+             progress: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async throws -> Report {
         try VPNReachability.validate(endpoint)
         guard profile.policy.tcp.usesTor else { throw Failure.noRoute }
         try candidates.validate(profile.policy, resolver: resolver, allowNamedSelection: allowBootstrap)
@@ -245,11 +247,14 @@ struct TorProfileCheck {
         var reachedTor = false
         for (i, config) in configs.enumerated() {
             try Task.checkCancellation()
-            await progress("Starting Tor" + attempt(i, total: configs.count))
+            let stage = "Starting Tor" + attempt(i, total: configs.count)
+            await progress(stage)
             let runtime = TorDirectRuntime()
             try await runtime.launch(binary: tor, configuration: config, listener: true, networkEnabled: networkEnabled)
             do {
-                try await runtime.waitForBootstrap(timeout: timeout)
+                try await runtime.waitForBootstrap(timeout: timeout) { percent in
+                    await progress(stage + " · \(percent)%")
+                }
             } catch TorRuntimeError.bootstrapTimedOut { continue }
             catch TorRuntimeError.processExited { continue }
             do {

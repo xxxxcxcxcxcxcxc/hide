@@ -8,6 +8,9 @@ struct HideApp: App {
         Window("Hide!", id: "main") {
             WorkspaceView(model: model)
                 .preferredColorScheme(model.preferences.appearance.scheme)
+                .onChange(of: model.preferences.dockIcon, initial: true) {
+                    NSApp.applicationIconImage = (model.preferences.dockIcon ?? .alias).image
+                }
                 .task { await model.unlockKeychain() }
                 .task(id: model.keychainAccess) {
                     if model.keychainAccess == .ready { await model.connection.authorizeStartup() }
@@ -73,24 +76,24 @@ extension Appearance {
 
     var accent: Color {
         switch self {
-        case .system: Color(red: 0.39, green: 0.90, blue: 0.77)
+        case .system: Color(red: 1.0, green: 0.42, blue: 0.32)
         case .light: Color(red: 0.00, green: 0.40, blue: 0.34)
         case .dark: Color(red: 0.61, green: 0.75, blue: 1.00)
         }
     }
 
     var accentInk: Color { self == .light ? .white : Color(red: 0.04, green: 0.09, blue: 0.12) }
-    var sidebarSelection: Color { accent.opacity(self == .light ? 0.12 : 0.15) }
+    var sidebarSelection: Color { self == .system ? Color(red: 0.95, green: 0.925, blue: 0.85) : accent.opacity(self == .light ? 0.12 : 0.15) }
     var sidebarSurface: Color {
         switch self {
-        case .system: Color(red: 0.085, green: 0.105, blue: 0.115)
+        case .system: Color(red: 0.079, green: 0.077, blue: 0.077)
         case .light: Color(red: 0.93, green: 0.95, blue: 0.945)
         case .dark: Color(red: 0.075, green: 0.10, blue: 0.16)
         }
     }
     var surface: Color {
         switch self {
-        case .system: Color(red: 0.055, green: 0.070, blue: 0.078)
+        case .system: Color(red: 0.043, green: 0.043, blue: 0.047)
         case .light: Color(red: 0.987, green: 0.99, blue: 0.988)
         case .dark: Color(red: 0.045, green: 0.063, blue: 0.108)
         }

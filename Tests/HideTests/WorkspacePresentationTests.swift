@@ -5,6 +5,33 @@ import SwiftUI
 import Testing
 @testable import Hide
 
+@Test @MainActor func conflictingVPNAllowsIsolatedChecksButPreventsSystemLaunch() async {
+    for failure: SystemHelper.Failure? in [nil, .conflict, .unauthorized, .recoveryRequired] {
+        let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: failure))
+        #expect(model.preparationKey == nil)
+        await model.unlockKeychain { _ in }
+        #expect((model.preparationKey != nil) == (failure == nil || failure == .conflict))
+        #expect(model.canOpenConnection == (failure == nil))
+        model.destination = .servers
+        #expect(model.preparationKey == nil)
+    }
+}
+
+@Test @MainActor func vectorIconsAreBundledAndThePreferenceSurvivesRelaunch() throws {
+    #expect(AppIcon.wordmark?.isValid == true)
+    #expect(AppIcon.lightWordmark?.isValid == true)
+    var preferences = Preferences()
+    let legacy = try JSONEncoder().encode(preferences)
+    #expect(try JSONDecoder().decode(Preferences.self, from: legacy).dockIcon == nil)
+    for icon in AppIcon.allCases {
+        let image = try #require(icon.image)
+        #expect(image.isValid && image.size == CGSize(width: 1024, height: 1024))
+        preferences.dockIcon = icon
+        let data = try JSONEncoder().encode(preferences)
+        #expect(try JSONDecoder().decode(Preferences.self, from: data).dockIcon == icon)
+    }
+}
+
 @Test @MainActor func expandedConnectionChecksCanScrollToTheLastField() throws {
     let content = ConnectionCheckContent {
         Text("Advanced connection checks")
@@ -48,6 +75,26 @@ import Testing
 @MainActor func renderWorkspaceStatusAndKeychain() async throws {
     let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"]))
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    let sample = SystemConnection.preview(detail: "Synthetic session · Tor only · UDP blocked",
+        traffic: try TrafficSnapshot.decode(Data(#"{"downloadTotal":7036000,"uploadTotal":84000,"connections":[{"metadata":{"network":"tcp"},"chains":["Hide-Tor"]}]}"#.utf8)),
+        routeNames: ["Hide-Tor": "Tor"],
+        internet: .init(numericHTTPS: .passed, tunnelDNS: .passed, loopbackDNS: .passed,
+                        systemDNS: .passed, ordinaryHTTPS: .passed, filterDelta: nil, time: .now),
+        origin: .init(city: "London", country: "United Kingdom", latitude: 51.5, longitude: -0.12),
+        relays: [.init(city: "Copenhagen", country: "Denmark", latitude: 55.68, longitude: 12.57),
+                 .init(city: "Prague", country: "Czechia", latitude: 50.07, longitude: 14.43),
+                 .init(city: "Helsinki", country: "Finland", latitude: 60.17, longitude: 24.94)])
+    var demo = Preferences()
+    demo.identities[0].profile.policy = Preset.tor.policy
+    demo.identities[0].profile.bridges = .off
+    let preview = Workspace(preferences: demo, connection: sample)
+    await preview.unlockKeychain { _ in }
+    try saveWorkspaceImage(WorkspaceView(model: preview).environment(\.colorScheme, .dark),
+                           size: CGSize(width: 1060, height: 885), directory: directory, name: "tor-preview")
+    let picker = AppIconPicker(selection: .constant(.alias)).padding(18).background(Appearance.system.surface)
+        .environment(\.colorScheme, .dark).tint(Appearance.system.accent)
+    try saveWorkspaceImage(picker, size: CGSize(width: 550, height: 200), directory: directory, name: "icons")
 
     let traffic = try TrafficSnapshot.decode(Data("""
     {"downloadTotal":1234567,"uploadTotal":456789,"connections":[

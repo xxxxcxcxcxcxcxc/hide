@@ -7,9 +7,6 @@ struct WorkspaceView: View {
     @State private var identityName = ""
     @State private var identityError: String?
 
-    private static let brandIcon = Bundle.main.url(forResource: "HideAppIcon", withExtension: "icns")
-        .flatMap { NSImage(contentsOf: $0) }
-
     var body: some View {
         if model.keychainAccess == .ready {
             workspace
@@ -28,11 +25,16 @@ struct WorkspaceView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    if let image = Self.brandIcon {
+                    if let image = (model.preferences.dockIcon ?? .alias).image {
                         Image(nsImage: image).resizable().frame(width: 38, height: 38)
                             .accessibilityHidden(true)
                     }
-                    Text("Hide!").font(.system(size: 24, weight: .bold)).tracking(-0.7)
+                    if let wordmark = model.preferences.appearance == .light ? AppIcon.lightWordmark : AppIcon.wordmark {
+                        Image(nsImage: wordmark).resizable().scaledToFit().frame(width: 86)
+                            .accessibilityLabel("Hide!")
+                    } else {
+                        Text("hide!").font(.system(size: 24, weight: .bold)).tracking(-0.7)
+                    }
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -127,20 +129,23 @@ struct WorkspaceView: View {
 
     private func sidebarButton(_ page: Destination) -> some View {
         let selected = (model.destination ?? .overview) == page
+        let appearance = model.preferences.appearance
         return Button {
             model.destination = page
         } label: {
             HStack(spacing: 12) {
                 NavigationIcon(destination: page)
                 Text(page.rawValue)
-                    .font(.system(size: 14, weight: selected ? .medium : .regular))
+                    .font(.system(size: 13, weight: selected ? .bold : .regular, design: .monospaced))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11)
             .frame(minHeight: 38)
-            .foregroundStyle(selected ? model.preferences.appearance.accent : Color.primary)
-            .background(selected ? model.preferences.appearance.sidebarSelection : .clear,
-                        in: RoundedRectangle(cornerRadius: 7))
+            .foregroundStyle(selected ? (appearance == .system ? appearance.accentInk : appearance.accent) : Color.primary)
+            .background(selected ? appearance.sidebarSelection : .clear, in: CutPanel(cut: 7))
+            .overlay(alignment: .leading) {
+                if selected { Rectangle().fill(appearance.accent).frame(width: 3) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -154,7 +159,7 @@ struct WorkspaceView: View {
                 .frame(width: 46, height: 46)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
-            Text(page.rawValue).font(.largeTitle.bold())
+            Text(page.rawValue.uppercased()).font(.largeTitle.bold()).fontWidth(.condensed).tracking(0.7)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
         }
@@ -349,6 +354,11 @@ struct WorkspaceView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                Divider()
+                AppIconPicker(selection: Binding(
+                    get: { model.preferences.dockIcon ?? .alias },
+                    set: { model.preferences.dockIcon = $0 }
+                ))
             }
             .padding(18)
             .hidePanel()
@@ -560,7 +570,7 @@ private struct ConnectionStatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
-                Text(connection.title).font(.headline)
+                Text(connection.title).font(.headline.monospaced())
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ViewThatFits(in: .horizontal) {
@@ -648,11 +658,28 @@ extension View {
     func hidePanel() -> some View {
         self
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            .background(.primary.opacity(0.047), in: CutPanel())
             .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+                CutPanel().stroke(.primary.opacity(0.16), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
+    }
+}
+
+struct CutPanel: Shape {
+    var cut: CGFloat = 12
+
+    func path(in rect: CGRect) -> Path {
+        let inset = min(cut, rect.width / 2, rect.height / 2)
+        var path = Path()
+        path.move(to: rect.origin)
+        path.addLine(to: CGPoint(x: rect.maxX - inset, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + inset))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + inset, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - inset))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -721,7 +748,8 @@ private struct Overview: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 Label {
-                    Text(model.connection.title)
+                    Text(model.connection.active ? "ROUTE OVERVIEW" : model.connection.title.uppercased())
+                        .fontWidth(.condensed)
                 } icon: {
                     if model.connection.active {
                         Image(systemName: "network")
@@ -731,8 +759,8 @@ private struct Overview: View {
                         Image(systemName: "circle.dotted")
                     }
                 }
-                    .font(.system(size: 26, weight: .semibold))
-                    .tracking(-0.45)
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(0.35)
                     .accessibilityAddTraits(.isHeader)
                 identityMenu.disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
             }
@@ -768,7 +796,7 @@ private struct Overview: View {
                     transportButton("UDP", udp: true)
                 }
                 .padding(3)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Transport")
                 .padding(12)
@@ -852,24 +880,24 @@ private struct Overview: View {
                     } label: {
                         Label(queued != nil ? "Cancel" : model.connection.phase == .idle ? "Connect" : "Reconnect…",
                               systemImage: queued != nil ? "xmark" : "power")
-                            .font(.headline).padding(.horizontal, 16).frame(minHeight: 36)
+                            .font(.system(size: 13, weight: .bold, design: .monospaced)).textCase(.uppercase)
+                            .padding(.horizontal, 16).frame(minHeight: 36)
                             .foregroundStyle(appearance.accentInk)
-                            .background(appearance.accent, in: RoundedRectangle(cornerRadius: 9))
+                            .background(appearance.accent, in: CutPanel(cut: 7))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.connection.phase == .idle && model.preparationKey == nil)
+                    .disabled(!model.canOpenConnection)
                 }
                 Button {
                     model.connectionSheet = .options
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                     .buttonStyle(.borderless).accessibilityLabel("Advanced connection options")
                     .help("Advanced connection options")
-                    .disabled(queued != nil || model.preparation.running ||
-                              (model.connection.phase == .idle && model.preparationKey == nil))
+                    .disabled(queued != nil || model.preparation.running || !model.canOpenConnection)
             }
-            Text("TCP · " + profile.policy.tcp.rawValue + "    UDP · " + (profile.policy.udp ? "VPN" : "Blocked"))
-                .font(.callout).foregroundStyle(.secondary)
+            Text("TCP / " + profile.policy.tcp.rawValue + "     UDP / " + (profile.policy.udp ? "VPN" : "Blocked"))
+                .font(.callout.monospaced()).foregroundStyle(.secondary)
             if model.connection.phase == .idle {
                 Divider()
                 HStack(spacing: 8) {
@@ -901,7 +929,9 @@ private struct Overview: View {
                          : "Tor connects over your current network.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(queued == nil ? "Connect starts a system tunnel and may interrupt existing connections." :
+                Text(model.connection.startupFailure == .conflict
+                     ? "Checks use your current route. Disconnect the other VPN and select Retry to connect."
+                     : queued == nil ? "Connect starts a system tunnel and may interrupt existing connections." :
                         "Hide! will connect when checks finish. Cancel to stay disconnected.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -910,7 +940,7 @@ private struct Overview: View {
         .onChange(of: model.preparation) {
             guard let queued, !model.preparation.running else { return }
             self.queued = nil
-            guard model.preparationKey == queued, model.preparation.canStartQueued else { return }
+            guard model.canOpenConnection, model.preparationKey == queued, model.preparation.canStartQueued else { return }
             model.connectionSheet = .connect
         }
         .onChange(of: model.preparationKey) { if queued != model.preparationKey { queued = nil } }

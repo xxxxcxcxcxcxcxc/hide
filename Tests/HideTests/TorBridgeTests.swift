@@ -325,6 +325,12 @@ func publicBridgeSelectionSupervisesOfflineTor() async throws {
     let config = try #require(options.dropFirst().first)
     #expect(config.savedBridges == (try TorBridge.parseList(fixtureObfs4())))
     #expect(config.savedBridges.first?.transport == .obfs4)
+    plan.directory = try TorBridge.parseList((23...26).map { octet in
+        fixtureObfs4().replacingOccurrences(of: "192.0.2.23", with: "192.0.2.\(octet)")
+    }.joined(separator: "\n"))
+    let batches = try plan.configurations().dropFirst().map(\.savedBridges)
+    #expect(batches.map(\.count) == [2, 2])
+    #expect(Set(batches.flatMap { $0 }.map(\.line)).count == 4)
     let runtime = TorDirectRuntime()
     try await runtime.launch(binary: binary, configuration: config, listener: true, networkEnabled: false)
     try await Task.sleep(for: .milliseconds(350))

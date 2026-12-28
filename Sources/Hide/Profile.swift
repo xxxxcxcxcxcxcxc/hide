@@ -146,6 +146,7 @@ struct Preferences: Codable {
     var identities = [Identity(name: "Personal")]
     var activeID: UUID?
     var appearance = Appearance.system
+    var dockIcon: AppIcon?
 
     var activeIndex: Int? {
         identities.firstIndex { $0.id == activeID } ?? identities.indices.first
@@ -157,7 +158,7 @@ enum Appearance: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: "Graphite"
+        case .system: "Alias"
         case .light: "Pearl"
         case .dark: "Midnight"
         }

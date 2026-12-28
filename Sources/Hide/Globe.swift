@@ -126,6 +126,27 @@ struct Globe: View {
         let exit: Bool
     }
 
+    private func graticule(_ camera: Camera) -> Path {
+        var path = Path()
+        func line(_ points: [Projection]) {
+            var drawing = false
+            for point in points {
+                if point.visible {
+                    if drawing { path.addLine(to: point.point) }
+                    else { path.move(to: point.point) }
+                }
+                drawing = point.visible
+            }
+        }
+        for longitude in stride(from: -180, to: 180, by: 15) {
+            line(stride(from: -90, through: 90, by: 2).map { camera.project(Double(longitude), Double($0)) })
+        }
+        for latitude in stride(from: -75, through: 75, by: 15) {
+            line(stride(from: -180, through: 180, by: 2).map { camera.project(Double($0), Double(latitude)) })
+        }
+        return path
+    }
+
     var body: some View {
         Canvas { context, size in
             let camera = camera
@@ -145,12 +166,21 @@ struct Globe: View {
             var geography = context
             geography.clip(to: sphere)
             geography.fill(sphere, with: .radialGradient(
-                Gradient(colors: [accent.opacity(0.16), .primary.opacity(0.045), .primary.opacity(0.02)]),
+                Gradient(colors: [accent.opacity(0.10), .primary.opacity(0.025), .primary.opacity(0.01)]),
                 center: CGPoint(x: center.x - radius * 0.22, y: 16), startRadius: 0, endRadius: radius * 1.18))
             geography.fill(area, with: .linearGradient(
-                Gradient(colors: [.primary.opacity(0.18), .primary.opacity(0.07)]),
+                Gradient(colors: [.primary.opacity(0.13), .primary.opacity(0.035)]),
                 startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)))
-            geography.stroke(area, with: .color(.primary.opacity(0.32)), lineWidth: 0.65)
+            geography.stroke(graticule(camera).applying(transform), with: .color(.primary.opacity(0.15)), lineWidth: 0.6)
+            geography.stroke(area, with: .color(.primary.opacity(0.47)), lineWidth: 0.7)
+            var hatching = Path()
+            for y in stride(from: 0.0, through: size.height, by: 4) {
+                hatching.move(to: CGPoint(x: 0, y: y))
+                hatching.addLine(to: CGPoint(x: size.width, y: y))
+            }
+            var landLayer = geography
+            landLayer.clip(to: area)
+            landLayer.stroke(hatching, with: .color(.primary.opacity(0.09)), lineWidth: 1)
             context.stroke(sphere, with: .linearGradient(
                 Gradient(colors: [accent.opacity(0.70), .primary.opacity(0.19), .clear]),
                 startPoint: CGPoint(x: center.x, y: 24), endPoint: CGPoint(x: center.x, y: size.height)), lineWidth: 1.15)
@@ -199,7 +229,7 @@ struct Globe: View {
                 if pin.exit { context.stroke(marker, with: .color(accent), lineWidth: 2) }
                 else { context.fill(marker, with: .color(accent)) }
                 context.fill(Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)), with: .color(.white))
-                let label = context.resolve(Text(pin.place.title).font(.system(size: 12, weight: .medium)))
+                let label = context.resolve(Text(pin.place.title).font(.system(size: 12, weight: .medium, design: .monospaced)))
                 let labelSize = label.measure(in: CGSize(width: 175, height: 24))
                 let leftFirst = point.x > size.width * 0.55
                 let sides = leftFirst ? [-1.0, 1.0] : [1.0, -1.0]
@@ -235,7 +265,7 @@ struct Globe: View {
                 Text(emptyMessage)
                     .font(.callout)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(.regularMaterial, in: CutPanel(cut: 5))
                     .padding(12)
                     .allowsHitTesting(false)
             }
@@ -252,7 +282,10 @@ struct Globe: View {
                 .accessibilityLabel("Recenter globe")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(CutPanel())
+        .overlay {
+            CutPanel().stroke(.primary.opacity(0.18), lineWidth: 1).allowsHitTesting(false)
+        }
         .accessibilityLabel(routes.isEmpty ? emptyMessage : routes.map { $0.title + " " + $0.summary }.joined(separator: ". "))
     }
 }
