@@ -1,7 +1,8 @@
 ![Hide! — VPN and Tor for macOS](.design/brand/header.svg)
 
 <p align="center">
-  <a href="https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml"><b>Apple Silicon builds</b></a>
+  <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.1/Hide-macOS-arm64.dmg"><b>Download macOS beta · DMG</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.1">Release notes</a>
   &nbsp; · &nbsp; <a href="docs/GUIDE.md">User guide</a>
   &nbsp; · &nbsp; <a href="docs/NATIVE_TUN.md">Tunnel internals</a>
   &nbsp; · &nbsp; <a href="docs/SECURITY_AUDIT.md">Test coverage</a>
@@ -20,13 +21,13 @@ Hide! lets you choose where TCP and UDP go on your Mac. For example, you can sen
 
 **macOS 14 or later · Apple Silicon · Administrator access for the network helper**
 
-Download **Hide-macOS-arm64** from a successful [Actions run](https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml). Unzip the artifact, then check the installer in the extracted folder.
+Download the [0.5.0 beta 1 installer](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.1/Hide-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.1/Hide-macOS-arm64.dmg.sha256). Run this in the folder containing both files.
 
 ```sh
 shasum -a 256 -c Hide-macOS-arm64.dmg.sha256
 ```
 
-Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. A ZIP of the same app is also included. The build is ad hoc signed. Developer ID signing and notarization are pending.
+Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. The [release page](https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.1) also offers a ZIP of the same app. The build is ad hoc signed. Developer ID signing and notarization are pending.
 
 1. In **Servers**, add an HTTPS subscription or import a server. Skip this step for Tor only.
 2. In **Overview**, select an identity and profile. Hide! checks eligible servers automatically. If another VPN owns the default route, disconnect it before starting the tunnel.
