@@ -1,37 +1,38 @@
-![Hide! · macOS network client for Apple Silicon](.design/brand/header.svg)
+![Hide! — VPN and Tor for macOS](.design/brand/header.svg)
 
-# hide!
+<p align="center">
+  <a href="https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml"><b>Apple Silicon builds</b></a>
+  &nbsp; · &nbsp; <a href="docs/GUIDE.md">User guide</a>
+  &nbsp; · &nbsp; <a href="docs/NATIVE_TUN.md">Tunnel internals</a>
+  &nbsp; · &nbsp; <a href="docs/SECURITY_AUDIT.md">Test coverage</a>
+</p>
 
-A native macOS client for **VPN, Tor and Tor over VPN**. Choose an identity, decide where TCP and UDP go, and inspect the route each one takes.
+Hide! lets you choose where TCP and UDP go on your Mac. For example, you can send TCP through Tor and block UDP, or give UDP its own VPN server. Save each setup under a separate identity.
 
-[Builds](https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml) &nbsp; / &nbsp; [User guide](docs/GUIDE.md) &nbsp; / &nbsp; [Native TUN](docs/NATIVE_TUN.md) &nbsp; / &nbsp; [Test matrix](docs/ACCEPTANCE.md)
+![Hide! Overview with a Tor circuit from Dublin through Amsterdam and Stockholm to Vienna](.design/brand/overview.png)
 
-> [!IMPORTANT]
-> Development build for Apple Silicon. Connecting changes system routes, DNS and packet filtering. A failed session can leave traffic blocked. Keep a local recovery terminal available. System-wide leak prevention still needs [live validation](docs/SECURITY_AUDIT.md).
+*Sample session. The lines show the order of the hops. Locations are estimates. Private bridges stay off the map.*
 
-![Hide! showing separate transport controls and an illustrative Tor circuit](.design/brand/overview.png)
+## Try it on your Mac
 
-*Test session with synthetic addresses. The globe shows estimated locations and logical hops. Bridge locations stay hidden.*
+> [!WARNING]
+> This is a development build. Connecting changes system routes, DNS and packet filtering. A failed session can leave traffic blocked. Read [Recovery](#recovery) before connecting. System-wide leak prevention still needs [live testing](docs/SECURITY_AUDIT.md).
 
-## Run on your Mac
+**macOS 14 or later · Apple Silicon · Administrator access for the network helper**
 
-Use macOS 14 or later, Xcode with Swift 6, and an administrator account. The build downloads pinned copies of Mihomo, the Tor Expert Bundle and DB-IP City Lite.
+Download **Hide-macOS-arm64** from a successful [Actions run](https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml). Unzip the artifact, then check the app archive in the extracted folder.
 
 ```sh
-git clone https://github.com/xxxxcxcxcxcxcxc/hide.git
-cd hide
-./scripts/run-preview.sh
+shasum -a 256 -c Hide-macOS-arm64.zip.sha256
 ```
 
-1. **Import** a subscription or server in **Servers**, or choose Tor only. Each identity keeps its own credentials, DNS and bridge policy in Keychain.
-2. **Choose** an identity and profile in Overview. Hide! checks eligible servers automatically. Daily subscription refresh is opt-in and uses a VPN.
-3. **Connect** once. If a scan is running, Hide! waits for the required routes. Changing your selection cancels that request. Open Inspector for DNS, HTTPS and traffic observations.
+Open the inner ZIP to get **Hide.app**. The build is ad hoc signed. Developer ID signing and notarization are pending.
 
-The app runs under your account. macOS requests administrator approval for the network helper. An existing default VPN can prevent tunnel activation.
+1. In **Servers**, add an HTTPS subscription or import a server. Skip this step for Tor only.
+2. In **Overview**, select an identity and profile. Hide! checks eligible servers automatically. If another VPN owns the default route, disconnect it before starting the tunnel.
+3. Click **Connect** once. If checks are still running, Hide! waits for the selected routes. Open **Inspector** to see which DNS and HTTPS checks passed.
 
-The sidebar, **Go** menu and Hide! status icon give direct access to every page. See the [navigation guide](docs/GUIDE.md#find-a-control) for shortcuts to each task.
-
-## Pick a route
+## Choose a route
 
 | Profile | TCP path | UDP |
 | --- | --- | --- |
@@ -40,41 +41,61 @@ The sidebar, **Go** menu and Hide! status icon give direct access to every page.
 | Tor over VPN | Mac → VPN → Tor → destination | Blocked by default |
 | Hybrid | Mac → Tor → destination | Separate VPN |
 
-A manual server selection stays pinned. Hybrid can expose different public IPs for TCP and UDP. Use **Profiles → Edit profile…** for custom combinations.
+A video call over UDP can show a different public IP from a browser using TCP. If you want both to use one VPN server, choose **VPN** and pin the same server for both protocols in **Settings → Servers**.
 
-- **Servers** compares eligible routes in parallel or one at a time. Connect reuses matching results for two minutes and verifies the selected packet routes.
-- **Routing → Exit IPs** shows per-destination exit observations. Different IPs can indicate provider routing. They cannot reveal hidden server rules. Use **GeoIP & GeoSite** to choose another VPN, Tor over VPN or Block.
-- **Tor Bridges** supports automatic discovery and saved entries. The speed test in **Route tests** measures the entire Tor route for up to 10 seconds or 100 MB after bootstrap.
-- **Settings → General** offers English, Russian and the system language, three base themes and five Dock icons. **Follow the seasons** automatically applies a seasonal palette and [animated landscape](docs/GUIDE.md#seasonal-appearance).
-- **Settings → Servers** controls scanning, server selection and subscription preferences. **Network** holds DNS and tunnel options. **Tor** controls bridge policy. Optional checks live in **Inspector**.
+<table>
+  <tr>
+    <td width="50%"><a href=".design/brand/profiles.png"><img alt="Profiles with Tor over VPN selected" src=".design/brand/profiles.png"></a></td>
+    <td width="50%"><a href=".design/brand/inspector.png"><img alt="Inspector showing the configured policy and available local checks" src=".design/brand/inspector.png"></a></td>
+  </tr>
+  <tr>
+    <td><b>Profiles</b><br>Choose a preset or edit the TCP and UDP paths separately.</td>
+    <td><b>Inspector</b><br>Compare the saved policy with what macOS and the test sites report.</td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="Sources/Hide/Resources/AppIcons/Alias.svg" width="92" alt="Alias">
-  <img src="Sources/Hide/Resources/AppIcons/Ink.svg" width="92" alt="Ink">
-  <img src="Sources/Hide/Resources/AppIcons/Ember.svg" width="92" alt="Ember">
-  <img src="Sources/Hide/Resources/AppIcons/Frost.svg" width="92" alt="Frost">
-  <img src="Sources/Hide/Resources/AppIcons/Mono.svg" width="92" alt="Mono">
-</p>
+### When two sites see different IPs
 
-## Build and verify
+Open **Routing** and expand the server. Each row shows the address that site saw. Two different replies can indicate destination-based routing. A missing reply leaves the comparison incomplete. Neither result proves that traffic bypassed the tunnel.
 
-Push a version tag such as `v0.5.0` to publish a GitHub Release after the build passes. A suffix such as `-beta.1` marks a prerelease. The release includes the same ZIP and SHA-256 checksum as the tested build. Ordinary pushes to main only produce temporary Actions artifacts.
+For selected addresses, you can choose a different VPN, use Tor over VPN or block the connection. See [destination rules](docs/GUIDE.md#check-a-vpn-profile) for supported formats and DNS limitations.
 
-[GitHub Actions](.github/workflows/macos.yml) builds on pushes to main, pull requests and manual runs. Download **Hide-macOS-arm64** from a successful run. Extract the artifact and check the enclosed ZIP before opening it.
+### Subscriptions
+
+Hide! accepts Mihomo YAML, Xray/Happ JSON, VLESS and Hysteria2 links, WireGuard and Amnezia configurations. A subscription can be up to **2 MiB** and contain **512 entries**. Each identity can store **1,024 servers** across up to 32 subscriptions and a manual list.
+
+The first download uses the current network after confirmation. Daily refresh is opt-in and uses a saved VPN. If a refresh fails, Hide! keeps the saved servers. [Import formats and refresh behavior](docs/GUIDE.md#preview-import-formats)
+
+<details>
+<summary><b>Appearance and language</b></summary>
+
+Choose English, Russian or the system language in **Settings → General**. Turn on **Follow the seasons** to use the current season. Turn it off to return to your previous theme. The landscape stays still when Reduce Motion is enabled.
+
+![Winter theme with snow, a lit tree and the five Dock icon choices](.design/brand/winter.png)
+
+</details>
+
+## Build from source
+
+Use Xcode with Swift 6. The build script downloads pinned versions of Mihomo, the Tor Expert Bundle and DB-IP City Lite.
 
 ```sh
-shasum -a 256 -c Hide-macOS-arm64.zip.sha256
+git clone https://github.com/xxxxcxcxcxcxcxc/hide.git
+cd hide
+./scripts/run-preview.sh
 ```
 
-The app is ad hoc signed. Developer ID signing and notarization are pending. To reproduce the optimized build and offline checks locally, run the following from the repository root.
+Run the same offline checks as [GitHub Actions](.github/workflows/macos.yml) with the following command.
 
 ```sh
 HIDE_CONFIGURATION=release ./scripts/acceptance.sh --offline
 ```
 
+Pushes to `main` produce temporary build artifacts. Version tags such as `v0.5.0` publish a GitHub Release after the checks pass. A suffix such as `-beta.1` marks a prerelease.
+
 ## Recovery
 
-If a session leaves traffic blocked, use **Unlock Internet** to deliberately restore direct access. If the app is unavailable, stop the tunnel and follow the [recovery procedure](docs/NATIVE_TUN.md) from the local terminal.
+**Unlock Internet** restores direct access. If the app is unavailable, stop the tunnel and follow the [recovery procedure](docs/NATIVE_TUN.md) from a local terminal in the repository.
 
 ```sh
 ./scripts/system-lab.sh --recover
@@ -82,4 +103,13 @@ If a session leaves traffic blocked, use **Unlock Internet** to deliberately res
 
 ## Contributing
 
-Use synthetic profiles and reserved addresses in reports. Remove subscription URLs, keys, private bridge lines and real IPs from logs and screenshots. See the [contributor notes](AGENTS.md), [connection design](docs/connections.md) and [component licenses](docs/GUIDE.md#components-and-licensing). The project license is still undecided.
+Use synthetic profiles and reserved addresses in reports. Remove subscription URLs, keys, private bridge lines and real IPs from logs and screenshots. Read the [contributor notes](AGENTS.md), [connection design](docs/connections.md) and [component licenses](docs/GUIDE.md#components-and-licensing). The project license is still undecided.
+
+<details>
+<summary><b>iOS design study</b></summary>
+
+Only the macOS client runs a tunnel. The [interactive iPhone mockup](.design/concepts/Hide-iOS.html) uses sample data. Download the HTML and open it locally to explore the four screens.
+
+![iPhone concept showing the overview, VPN server picker and route details](.design/concepts/Hide-iOS.png)
+
+</details>

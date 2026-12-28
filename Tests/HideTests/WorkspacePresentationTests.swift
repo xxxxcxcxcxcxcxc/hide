@@ -178,22 +178,44 @@ import Testing
     let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"]))
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
+    let language = InterfaceLanguage.shared
+    let previous = language.choice
+    defer { language.choice = previous }
+    language.choice = .english
     let sample = SystemConnection.preview(detail: "Synthetic session · Tor only · UDP blocked",
         traffic: try TrafficSnapshot.decode(Data(#"{"downloadTotal":7036000,"uploadTotal":84000,"connections":[{"metadata":{"network":"tcp"},"chains":["Hide-Tor"]}]}"#.utf8)),
         routeNames: ["Hide-Tor": "Tor"],
         internet: .init(numericHTTPS: .passed, tunnelDNS: .passed, loopbackDNS: .passed,
                         systemDNS: .passed, ordinaryHTTPS: .passed, filterDelta: nil, time: .now),
-        origin: .init(city: "London", country: "United Kingdom", latitude: 51.5, longitude: -0.12),
-        relays: [.init(city: "Copenhagen", country: "Denmark", latitude: 55.68, longitude: 12.57),
-                 .init(city: "Prague", country: "Czechia", latitude: 50.07, longitude: 14.43),
-                 .init(city: "Helsinki", country: "Finland", latitude: 60.17, longitude: 24.94)])
+        origin: .init(city: "Dublin", country: "Ireland", latitude: 53.35, longitude: -6.26),
+        relays: [.init(city: "Amsterdam", country: "Netherlands", latitude: 52.37, longitude: 4.9),
+                 .init(city: "Stockholm", country: "Sweden", latitude: 59.33, longitude: 18.07),
+                 .init(city: "Vienna", country: "Austria", latitude: 48.21, longitude: 16.37)])
     var demo = Preferences()
     demo.identities[0].profile.policy = Preset.tor.policy
     demo.identities[0].profile.bridges = .off
     let preview = Workspace(preferences: demo, connection: sample)
     await preview.unlockKeychain { _ in }
     try saveWorkspaceImage(WorkspaceView(model: preview).environment(\.colorScheme, .dark),
-                           size: CGSize(width: 1060, height: 885), directory: directory, name: "tor-preview")
+                           size: CGSize(width: 1060, height: 858), directory: directory, name: "tor-preview")
+    var publicDemo = demo
+    publicDemo.identities[0].profile.policy = Preset.chained.policy
+    publicDemo.identities.append(Identity(name: "Travel"))
+    let gallery = Workspace(preferences: publicDemo)
+    await gallery.unlockKeychain { _ in }
+    for page in [Destination.profiles, .identities, .inspector, .settings] {
+        gallery.destination = page
+        let view = WorkspaceView(model: gallery).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 830, height: 610), directory: directory,
+                               name: "gallery-" + page.rawValue)
+    }
+    publicDemo.seasonalThemes = true
+    let winter = Workspace(preferences: publicDemo)
+    await winter.unlockKeychain { _ in }
+    winter.refreshSeason(on: try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 24))))
+    winter.showSettings(.general)
+    try saveWorkspaceImage(WorkspaceView(model: winter).environment(\.colorScheme, .dark).environment(\.locale, language.locale),
+                           size: CGSize(width: 830, height: 610), directory: directory, name: "gallery-Winter")
     let picker = AppIconPicker(selection: .constant(.alias)).padding(18).background(Appearance.system.surface)
         .environment(\.colorScheme, .dark).tint(Appearance.system.accent)
     try saveWorkspaceImage(picker, size: CGSize(width: 550, height: 200), directory: directory, name: "icons")
