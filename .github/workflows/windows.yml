@@ -1,0 +1,51 @@
+name: Windows preview
+
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', 'Sources/Hide/Resources/world-coast.json', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['windows/**', 'Sources/Hide/Resources/world-coast.json', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check identity isolation, imports and rules
+        run: dotnet run --project windows/Tests -c Release
+      - name: Build self-contained Windows x64 preview
+        run: dotnet publish windows/Hide/Hide.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .build/windows
+      - name: Check Windows storage and render every page
+        working-directory: .build/windows
+        run: |
+          $process = Start-Process -FilePath .\Hide.exe -ArgumentList '--smoke-test' -PassThru
+          if (!$process.WaitForExit(90000)) { $process.Kill(); throw "Window test timed out" }
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path Hide-smoke-error.txt) { Get-Content Hide-smoke-error.txt }
+            throw "Window test failed with exit code $($process.ExitCode)"
+          }
+          if ((Get-ChildItem -Filter 'Hide-?.png').Count -ne 8) { throw "Missing screen captures" }
+          (Get-FileHash Hide.exe -Algorithm SHA256).Hash.ToLowerInvariant() + '  Hide.exe' | Set-Content Hide.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Hide-Windows-x64-preview
+          path: |
+            .build/windows/Hide.exe
+            .build/windows/Hide.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
