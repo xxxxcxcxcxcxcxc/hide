@@ -448,13 +448,13 @@ func amneziaPacketEngineContactsOnlyLocalFixture() async throws {
 @Test func largeSubscriptionImportsXrayBeyondBothOldLimits() throws {
     let configs = (1...200).map { index in
         """
-        {"remarks":"Relay \(index)","metadata":"\(String(repeating: "a", count: 600))","outbounds":[
+        {"remarks":"Relay \(index)","metadata":"\(String(repeating: "a", count: 60_000))","outbounds":[
         {"protocol":"vless","settings":{"address":"r\(index).example","port":443,"id":"8fa00acf-56a2-42d2-8e90-27720be0f052"},
         "streamSettings":{"network":"tcp","security":"tls"}}]}
         """
     }
     let payload = Data(("[" + configs.joined(separator: ",") + "]").utf8)
-    #expect(payload.count > 128 * 1024)
+    #expect(payload.count > 10 * 1024 * 1024)
     let imported = try SubscriptionDownload.decode(payload)
     #expect(imported.nodes.count == 200)
 }

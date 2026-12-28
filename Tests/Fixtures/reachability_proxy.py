@@ -1,4 +1,5 @@
 import base64
+import gzip
 import http.server
 import json
 import select
@@ -26,6 +27,14 @@ class HTTPS(http.server.BaseHTTPRequestHandler):
                 return
             self.wfile.write(bytes.fromhex("000081800001000100000000") + question +
                              b"\xc0\x0c" + question[-4:] + bytes.fromhex("0000003c00") + bytes([len(address)]) + address)
+            return
+        if self.path == "/bulk-subscription":
+            body = (b"proxies:\n  - {name: sample, type: hysteria2, server: example.test, port: 443, password: test}\n"
+                    + b"# provider metadata\n" * 170000)
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            self.wfile.write(gzip.compress(body))
             return
         if self.path == "/device-bound":
             if self.headers.get("User-Agent") != "Happ/1.0 Hide/0.4" or self.headers.get("X-HWID") != "a" * 32:

@@ -79,11 +79,26 @@ enum SubscriptionDownload {
             }
             guard http.statusCode == 200 else { throw SubscriptionDownloadError.httpStatus(http.statusCode) }
             guard http.expectedContentLength <= MihomoImport.maxBytes else { throw SubscriptionDownloadError.tooLarge }
+            // The server can omit Content-Length or report a compressed size.
+            // Count decoded bytes and never write the subscription to disk.
             var data = Data()
+            if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
+            var chunk = [UInt8]()
+            chunk.reserveCapacity(32_768)
             for try await byte in bytes {
-                guard data.count < MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
-                data.append(byte)
+                guard data.count + chunk.count < MihomoImport.maxBytes else {
+                    bytes.task.cancel()
+                    throw SubscriptionDownloadError.tooLarge
+                }
+                chunk.append(byte)
+                if chunk.count == 32_768 {
+                    try Task.checkCancellation()
+                    data.append(contentsOf: chunk)
+                    chunk.removeAll(keepingCapacity: true)
+                }
             }
+            data.append(contentsOf: chunk)
+            try Task.checkCancellation()
             let routing = http.value(forHTTPHeaderField: "Routing").flatMap(ProviderRoutingPolicy.happ)
             return try result(data: data, usage: SubscriptionUsage(header: http.value(forHTTPHeaderField: "Subscription-Userinfo")), routing: routing)
         }
@@ -201,6 +216,8 @@ enum SubscriptionDownload {
         """
         if dnsMessage { config += "\nheader = \"Accept: application/dns-message\"" }
         if subscription {
+            // curl decompresses into the bounded pipe, including chunked responses.
+            config += "\ncompressed"
             config += "\nuser-agent = \"\(device == nil ? userAgent : SubscriptionDevice.userAgent)\"\nheader = \"Accept: \(accept)\""
             for (name, value) in device?.headers ?? [:] { config += "\nheader = \"\(name): \(escaped(value))\"" }
         }
@@ -244,7 +261,7 @@ enum SubscriptionDownload {
         let responseLimit = subscription ? MihomoImport.maxBytes : MihomoImport.smallPayloadBytes
         var body = Data()
         var httpData = Data()
-        var buffer = [UInt8](repeating: 0, count: 8192)
+        var buffer = [UInt8](repeating: 0, count: 32_768)
         func drainStatus() throws {
             while true {
                 let count = read(statusDescriptor, &buffer, buffer.count)
@@ -267,7 +284,7 @@ enum SubscriptionDownload {
                 break
             } else if errno == EAGAIN || errno == EINTR {
                 if errno == EAGAIN && !process.isRunning { break }
-                try await Task.sleep(for: .milliseconds(25))
+                try await Task.sleep(for: .milliseconds(subscription ? 2 : 25))
             } else {
                 throw SubscriptionDownloadError.failed
             }
@@ -276,7 +293,7 @@ enum SubscriptionDownload {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline, await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }
             try drainStatus()
-            try await Task.sleep(for: .milliseconds(25))
+            try await Task.sleep(for: .milliseconds(subscription ? 2 : 25))
         }
         try Task.checkCancellation()
         guard await isRunning() else { throw SubscriptionDownloadError.upstreamUnavailable }

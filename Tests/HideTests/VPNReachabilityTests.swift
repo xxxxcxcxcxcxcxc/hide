@@ -194,6 +194,12 @@ import Testing
     #expect(tried == [first.id, second.id])
     #expect(fallback?.node.id == second.id)
     #expect(fallback?.value == data)
+    let bulkURL = subscription.deletingLastPathComponent().appendingPathComponent("bulk-subscription")
+    let bulk = try await SubscriptionDownload.request(
+        url: bulkURL, port: ports[0], username: "test", password: "secret",
+        certificateAuthority: certificate, subscription: true, isRunning: { true })
+    #expect(bulk.count > 3 * 1024 * 1024)
+    #expect(try SubscriptionDownload.decode(bulk).nodes.first?.name == "sample")
     let large = try #require(URL(string: "https://localhost:\(ports[1])/large"))
     await #expect(throws: SubscriptionDownloadError.tooLarge) {
         try await SubscriptionDownload.request(url: large, port: ports[0], username: "test", password: "secret",

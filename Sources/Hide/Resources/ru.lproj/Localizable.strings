@@ -606,7 +606,7 @@
 "The saved server library could not be updated safely." = "Не удалось безопасно обновить сохранённые серверы.";
 "The selected VPN could not reach the subscription server. Saved servers were kept." = "У выбранного VPN нет доступа к серверу подписки. Список сохранён.";
 "The selected transport could not be supervised. Use the bundled Lyrebird." = "Не удалось запустить транспорт под контролем приложения. Используйте встроенный Lyrebird.";
-"The server list exceeds 2 MiB." = "Размер списка серверов больше 2 МиБ.";
+"The server list exceeds 32 MiB." = "Размер списка серверов больше 32 МиБ.";
 "The server must support UDP. Reachability is not verified." = "Сервер должен поддерживать UDP. Доступность не проверена.";
 "The split VPN server failed a required transport check." = "Сервер для отдельных адресов не прошёл обязательную проверку.";
 "The subscription changed during the request." = "Подписка изменилась во время запроса.";

@@ -145,7 +145,7 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct MihomoImport {
-    static let maxBytes = 2 * 1024 * 1024
+    static let maxBytes = 32 * 1024 * 1024
     static let maxEntries = 512
     static let smallPayloadBytes = 128 * 1024
     let nodes: [ImportedNode]
@@ -468,7 +468,7 @@ enum MihomoImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .tooLarge: "The server list exceeds 2 MiB."
+        case .tooLarge: "The server list exceeds 32 MiB."
         case .smallPayloadTooLarge: "The individual configuration exceeds 128 KiB."
         case .tooManyEntries: "A server list can contain up to 512 entries."
         case .invalidYAML: "The file is not a valid single YAML document."
