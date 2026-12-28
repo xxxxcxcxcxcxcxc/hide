@@ -144,7 +144,7 @@ internal sealed unsafe class TrafficGuard : IDisposable
         {
             lab.AddGroup(sub);
             lab.Transport(sub, Engine.Mihomo, IPAddress.Parse("192.0.2.1"), 443);
-            lab.Adapter(sub, index);
+            if (index > 0) lab.Adapter(sub, index);
             foreach (var layer in new[]{ Layers[0], Layers[2] })
                 lab.Filter(sub, layer, Guid.NewGuid(), false, Address(IPAddress.Parse("198.18.98.67")));
             return lab;

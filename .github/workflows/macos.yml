@@ -4,25 +4,45 @@ on:
   push:
     branches: [main]
     tags: ['v*.*.*']
+    paths-ignore: ['windows/**', '.github/workflows/windows.yml']
   pull_request:
+    paths-ignore: ['windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Apple Silicon runner
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
+      source_tag:
+        description: Rebuild an existing version tag without publishing
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}
+  group: macos-${{ inputs.source_tag || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: Test and package for Apple Silicon
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_tag && format('refs/tags/{0}', inputs.source_tag) || github.sha }}
+      - name: Verify requested tag
+        if: inputs.source_tag != ''
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+        run: |
+          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$SOURCE_TAG^{commit}")"
       - name: Check toolchain
         run: |
           test "$(uname -m)" = arm64
