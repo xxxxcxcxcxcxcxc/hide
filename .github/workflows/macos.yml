@@ -40,10 +40,14 @@ jobs:
           ditto -x -k Hide-macOS-arm64.zip "$RUNNER_TEMP/verify"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify/Hide.app"
           shasum -a 256 Hide-macOS-arm64.zip > Hide-macOS-arm64.zip.sha256
+      - name: Build and verify drag-and-drop installer
+        run: ./scripts/build-dmg.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Hide-macOS-arm64
-          path: .build/packaged/Hide-macOS-arm64.zip*
+          path: |
+            .build/packaged/Hide-macOS-arm64.zip*
+            .build/packaged/Hide-macOS-arm64.dmg*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -68,10 +72,10 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]] || exit 1
           gh run download "$GITHUB_RUN_ID" --name Hide-macOS-arm64
-          sha256sum --check Hide-macOS-arm64.zip.sha256
+          sha256sum --check Hide-macOS-arm64.zip.sha256 Hide-macOS-arm64.dmg.sha256
           options=()
           if [[ "$TAG" == *-* ]]; then options+=(--prerelease); fi
-          gh release create "$TAG" Hide-macOS-arm64.zip Hide-macOS-arm64.zip.sha256 \
+          gh release create "$TAG" Hide-macOS-arm64.dmg Hide-macOS-arm64.dmg.sha256 Hide-macOS-arm64.zip Hide-macOS-arm64.zip.sha256 \
             --verify-tag --title "Hide! $TAG · macOS Apple Silicon" --generate-notes \
             --notes "Ad hoc signed. Developer ID signing and notarization are pending. Read the recovery instructions before connecting." \
             "${options[@]}"

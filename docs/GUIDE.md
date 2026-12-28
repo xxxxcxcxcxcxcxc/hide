@@ -77,7 +77,7 @@ The script builds and opens the local preview. Use `./scripts/run-preview.sh --p
 
 ### GitHub Actions
 
-The [macOS workflow](../.github/workflows/macos.yml) builds an optimized Apple Silicon preview on pushes to `main`, pull requests and manual runs. It runs offline acceptance, verifies the unpacked app signature and uploads **Hide-macOS-arm64** for 14 days. The artifact contains the app ZIP and its SHA-256 checksum. After extracting the artifact, run `shasum -a 256 -c Hide-macOS-arm64.zip.sha256` in that directory.
+The [macOS workflow](../.github/workflows/macos.yml) builds an optimized Apple Silicon preview on pushes to `main`, pull requests and manual runs. It runs offline acceptance, verifies the unpacked app signature and uploads **Hide-macOS-arm64** for 14 days. The artifact contains a DMG, a ZIP and a SHA-256 checksum for each. Extract the artifact and run `shasum -a 256 -c Hide-macOS-arm64.dmg.sha256` in that directory. Open the DMG, drag Hide.app onto Applications and eject the disk. Launch Hide! from Applications.
 
 The build uses an ad hoc signature. It has no Developer ID signature or notarization. The workflow never installs the privileged helper or changes system routing. To reproduce the checks locally, run `HIDE_CONFIGURATION=release ./scripts/acceptance.sh --offline`.
 

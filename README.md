@@ -20,13 +20,13 @@ Hide! lets you choose where TCP and UDP go on your Mac. For example, you can sen
 
 **macOS 14 or later · Apple Silicon · Administrator access for the network helper**
 
-Download **Hide-macOS-arm64** from a successful [Actions run](https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml). Unzip the artifact, then check the app archive in the extracted folder.
+Download **Hide-macOS-arm64** from a successful [Actions run](https://github.com/xxxxcxcxcxcxcxc/hide/actions/workflows/macos.yml). Unzip the artifact, then check the installer in the extracted folder.
 
 ```sh
-shasum -a 256 -c Hide-macOS-arm64.zip.sha256
+shasum -a 256 -c Hide-macOS-arm64.dmg.sha256
 ```
 
-Open the inner ZIP to get **Hide.app**. The build is ad hoc signed. Developer ID signing and notarization are pending.
+Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. A ZIP of the same app is also included. The build is ad hoc signed. Developer ID signing and notarization are pending.
 
 1. In **Servers**, add an HTTPS subscription or import a server. Skip this step for Tor only.
 2. In **Overview**, select an identity and profile. Hide! checks eligible servers automatically. If another VPN owns the default route, disconnect it before starting the tunnel.
@@ -90,6 +90,8 @@ Run the same offline checks as [GitHub Actions](.github/workflows/macos.yml) wit
 ```sh
 HIDE_CONFIGURATION=release ./scripts/acceptance.sh --offline
 ```
+
+To create and verify the installer, run `./scripts/build-dmg.sh` after packaging. This installs dmgbuild into a local Python environment under `.build`.
 
 Pushes to `main` produce temporary build artifacts. Version tags such as `v0.5.0` publish a GitHub Release after the checks pass. A suffix such as `-beta.1` marks a prerelease.
 
