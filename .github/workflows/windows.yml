@@ -33,13 +33,22 @@ jobs:
         run: dotnet publish windows/Hide/Hide.csproj -c Release -r win-x64 --self-contained true -o .build/windows
       - name: Package pinned components with Inno Setup
         run: ./windows/Installer/Package.ps1
-      - name: Install, test all screens and engines, then uninstall
+      - name: Verify installed UI, Tor, scoped TCP and UDP, WFP denial and uninstall
         run: ./windows/Installer/Test.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Hide-Windows-x64
           path: .build/installer-win/Hide-Setup-x64.exe*
           compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-UI-and-tunnel-checks
+          path: |
+            ${{ runner.temp }}/HideEvidence/Hide-*.png
+            ${{ runner.temp }}/HideEvidence/Hide-lab.txt
           if-no-files-found: error
           retention-days: 14
 
