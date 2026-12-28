@@ -16,6 +16,15 @@ internal sealed partial class Shell : Window
     private Identity Profile => state.Current;
     private int tab;
     private bool udp;
+    private bool editProfile, addIdentity;
+    private int settings;
+    private static readonly string[] Icons = ["Alias","Ink","Ember","Frost","Mono"];
+    private Brush edge = null!;
+    private bool Light => !state.Seasons && state.Theme == Theme.Pearl;
+    private string[] titles => Ru ? ["Главная","Личности","Профили","Серверы","Маршруты","Мосты Tor","Инспектор","Настройки"]
+                                 : ["Overview","Identities","Profiles","Servers","Routing","Tor Bridges","Inspector","Settings"];
+    private readonly string[] glyphs = ["\uE80F","\uE77B","\uE8FD","\uE968","\uE8AB","\uE774","\uE721","\uE713"];
+
     private bool Ru => state.Language == Core.Language.Russian ||
         state.Language == Core.Language.System && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
     private string L(string en, string ru) => Ru ? ru : en;
@@ -31,69 +40,125 @@ internal sealed partial class Shell : Window
         Width = 1080; Height = 780; MinWidth = 850; MinHeight = 610;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        FontSize = 15;
+        FontSize = 14;
+        Closing += (_, e) => { if (Busy) { e.Cancel = true; Go(0); Alert(L("Disconnect before closing Hide!","Перед выходом отключите туннель.")); } };
         UseLayoutRounding = true;
         Draw();
     }
 
     private void Draw()
     {
-        Title = L("Hide!  ·  Windows preview", "Hide!  ·  Предварительная версия для Windows");
-        bool light = !state.Seasons && state.Theme == Theme.Pearl;
-        Background = Ink(light ? "#F7F6F2" : state.Theme == Theme.Midnight && !state.Seasons ? "#0B111C" : "#0D0D0E");
-        Foreground = Ink(light ? "#202027" : "#F2EEE4");
-        panel = Ink(light ? "#FFFFFF" : "#19191C");
-        surface = Ink(light ? "#EBE9E4" : "#2A2A2D");
-        muted = Ink(light ? "#595963" : "#B8B7BC");
+        Title = "Hide!  ·  Windows Beta";
+        Background = Ink(Light ? "#F7F6F2" : state.Theme == Theme.Midnight && !state.Seasons ? "#0B111C" : "#0B0B0D");
+        Foreground = Ink(Light ? "#202027" : "#DEDEDF");
+        panel = Ink(Light ? "#FFFFFF" : "#151517");
+        surface = Ink(Light ? "#EBE9E4" : "#262628");
+        edge = Ink(Light ? "#D9D9DB" : "#303033");
+        muted = Ink(Light ? "#65656B" : "#A1A1A5");
         accent = Ink(state.Seasons ? DateTime.Now.Month switch {
             3 or 4 or 5 => "#7FE3CD", 6 or 7 or 8 => "#CCEA86",
-            9 or 10 or 11 => "#FFAB64", _ => "#9CD6FF" } : "#FF7358");
-
+            9 or 10 or 11 => "#FFAB64", _ => "#9CD6FF" } : "#FF684A");
         var layout = new DockPanel { Background = Background };
-        var side = new StackPanel { Width = 200, Margin = new Thickness(14, 24, 14, 12) };
-        var rail = new Border { Background = panel, Child = new ScrollViewer {
-            Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        var side = new StackPanel { Width = 184, Margin = new Thickness(9, 20, 9, 12) };
+        var rail = new Border { Background = panel, BorderBrush = edge, BorderThickness = new Thickness(0,0,1,0),
+            Child = new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         DockPanel.SetDock(rail, Dock.Left);
         layout.Children.Add(rail);
-        var iconImage = BitmapDecoder.Create(new Uri("pack://application:,,,/Hide.ico"), BitmapCreateOptions.None,
-            BitmapCacheOption.OnLoad).Frames.OrderByDescending(frame => frame.PixelWidth).First();
-        var image = new Image { Source = iconImage, Width = 46, Height = 46 };
-        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-        var logo = Row(image,
-                       Text("hide!", 32, bold: true));
-        logo.Margin = new Thickness(8, 0, 0, 26);
+        var logo = Row(Brand.Image(Icons[state.Icon],34), Brand.Image(Light ? "LightWordmark" : "Wordmark",96));
+        logo.Margin = new Thickness(11, 0, 0, 18);
         side.Children.Add(logo);
-        string[] titles = Ru ? ["Обзор","Личности","Профили","Серверы","Маршруты","Мосты Tor","Инспектор","Настройки"]
-                             : ["Overview","Identities","Profiles","Servers","Routing","Tor Bridges","Inspector","Settings"];
-        string[] glyphs = ["\uE80F","\uE77B","\uE8FD","\uE968","\uE8AB","\uE774","\uE721","\uE713"];
         for (int i = 0; i < titles.Length; i++)
         {
             var index = i;
             var b = Button(titles[i], () => Go(index));
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.HorizontalContentAlignment = HorizontalAlignment.Left;
-            b.Background = tab == i ? surface : Brushes.Transparent;
-            b.Padding = new Thickness(14, 12, 12, 12);
-            var icon = Text(glyphs[i], 17, tab == i ? accent : muted);
+            b.Background = tab == i ? new SolidColorBrush(((SolidColorBrush)accent).Color) {Opacity=0.16} : Brushes.Transparent;
+            b.Padding = new Thickness(13, 6, 10, 6);
+            var icon = Glyph(glyphs[i],18,tab==i ? accent : muted);
             icon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
             b.Content = Row(icon, Text(titles[i], 15, bold: tab == i));
             side.Children.Add(b);
         }
-        var note = Text(L("Windows preview\nTunnel unavailable", "Версия для Windows\nТуннель недоступен"), 13, muted);
-        note.Margin = new Thickness(14, 30, 0, 0);
-        side.Children.Add(note);
-        page = new StackPanel { Margin = new Thickness(30, 25, 30, 30) };
-        layout.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        page = new StackPanel { Margin = new Thickness(27, 18, 27, 30) };
+        var main = new DockPanel();
+        if (Busy || phase == "locked")
+        {
+            var actions = Row();
+            if (phase=="running") {
+                actions.Children.Add(Button(L("Retry checks","Повторить"), CheckInternet));
+                actions.Children.Add(Button(L("Disconnect","Отключить"), Disconnect));
+            }
+            if (phase=="locked") actions.Children.Add(Button(L("Unlock Internet","Разблокировать интернет"),()=>Connect(true)));
+            var bar = new StackPanel();
+            bar.Children.Add(Pair(Text(Status,16,bold:true),actions));
+            bar.Children.Add(Text(Profile.Name + "   ·   " + Summary(),14,muted));
+            bar.Children.Add(Text(Route(false) + (after == null ? "" : "   ·   " + after),13,muted));
+            var top = new Border { Background=panel, Child=bar, Padding=new Thickness(16,8,14,12),BorderBrush=edge,BorderThickness=new Thickness(0,0,0,1) };
+            DockPanel.SetDock(top,Dock.Top);
+            main.Children.Add(top);
+        }
+        main.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        layout.Children.Add(main);
         Content = layout;
-        page.Children.Add(Text(titles[tab], 30, bold: true));
-        page.Children.Add(Text(Profile.Name + "   /   " + Summary(), 14, muted));
+        if (tab != 0)
+        {
+            var headline = new StackPanel();
+            headline.Children.Add(Text(titles[tab],25,bold:true));
+            if (tab!=7) headline.Children.Add(Text(L("Identity","Личность")+" · "+Profile.Name,14,muted));
+            var mark = new Border { Background=panel, CornerRadius=new CornerRadius(13),Width=52,Height=52,
+                Child=Glyph(glyphs[tab],21,accent), VerticalAlignment=VerticalAlignment.Center };
+            FrameworkElement? action = tab switch {
+                1 => Button(L("＋  New identity","＋  Новая личность"),NewIdentity),
+                2 => Button(editProfile ? L("Done","Готово") : L("Edit profile…","Изменить профиль…"),()=>{editProfile=!editProfile; Draw();}),
+                3 => Button(L("＋  Import file…","＋  Импорт файла…"),Import),
+                _ => null };
+            page.Children.Add(Pair(Row(mark,headline),action));
+            page.Children.Add(Line());
+        }
         Action[] views = [Overview, Identities, Profiles, Servers, Routing, Bridges, Inspector, Settings];
         views[tab]();
     }
 
-    private void Go(int index) { tab = index; Draw(); }
+    private void Go(int index) { tab = index; editProfile = addIdentity = false; Draw(); }
+    private void NewIdentity() { tab=1; addIdentity=true; Draw(); }
+
+    private TextBlock Glyph(string glyph, int size, Brush color)
+    {
+        var icon = Text(glyph,size,color);
+        icon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        return icon;
+    }
+
+    private Border Line() => new() { Background=edge,Height=1, Margin=new Thickness(0,12,0,4) };
+    private DockPanel Pair(FrameworkElement label, FrameworkElement? control)
+    {
+        var row = new DockPanel { VerticalAlignment=VerticalAlignment.Center };
+        if (control != null) {
+            control.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(control, Dock.Right); row.Children.Add(control);
+        }
+        label.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(label);
+        return row;
+    }
+    private Button MenuButton(string label, string[] names, Action<int> select)
+    {
+        var button = Button(label+"     ⌄",()=>{});
+        var menu = new ContextMenu { Background=panel,Foreground=Foreground };
+        for(int i=0;i<names.Length;i++) {
+            int index=i;
+            var item = new MenuItem { Header=names[i] };
+            item.Click += (_,_)=>select(index);
+            menu.Items.Add(item);
+        }
+        button.Click += (_,_)=> { menu.PlacementTarget=button;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true; };
+        return button;
+    }
     private void Edit(Action change)
     {
+        if (Busy && tab != 7) { Alert(L("Disconnect before editing a route.","Перед изменением маршрута отключите туннель.")); Draw(); return; }
         try { change(); storage.Save(state); }
         catch (FormatException) { Alert(L("Check the format, length and duplicates.", "Проверьте формат, длину и повторы.")); return; }
         catch (Exception)
@@ -115,7 +180,7 @@ internal sealed partial class Shell : Window
     {
         var button = new Button { Content = text, Template = template, Cursor = System.Windows.Input.Cursors.Hand,
             Background = primary ? accent : surface, Foreground = primary ? Brushes.Black : Foreground,
-            HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 9, 14, 9),
+            HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(13, 5, 13, 5),
             Margin = new Thickness(0, 3, 0, 3), FontWeight = FontWeights.SemiBold };
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => action();
@@ -136,9 +201,9 @@ internal sealed partial class Shell : Window
     private StackPanel Card(string title, params UIElement[] items)
     {
         var stack = new StackPanel();
-        stack.Children.Add(Text(title, 18, bold: true));
+        if (title.Length>0) stack.Children.Add(Text(title, 16, bold: true));
         foreach (var item in items) stack.Children.Add(item);
-        page.Children.Add(new Border { Background = panel, CornerRadius = new CornerRadius(15),
+        page.Children.Add(new Border { Background = panel, BorderBrush=edge,BorderThickness=new Thickness(1), CornerRadius = new CornerRadius(14),
             Padding = new Thickness(20, 14, 20, 16), Margin = new Thickness(0, 16, 0, 0), Child = stack });
         return stack;
     }

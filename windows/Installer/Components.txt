@@ -1,0 +1,13 @@
+Hide! Windows x64 beta
+Mihomo v1.19.35. Unmodified Windows amd64 v1 binary. GNU GPL v3.
+License: Mihomo-LICENSE.txt
+Release: https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35
+Corresponding source: https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz
+Tor Expert Bundle 16.0.4. Licenses: docs/
+https://dist.torproject.org/torbrowser/16.0.4/
+https://gitlab.torproject.org/tpo/applications/tor-browser-build
+IP Geolocation by DB-IP. City Lite, December 2026, unmodified.
+https://db-ip.com/db/download/ip-to-city-lite
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+MaxMind DB Reader for .NET: https://github.com/maxmind/MaxMind-DB-Reader-dotnet

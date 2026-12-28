@@ -31,12 +31,22 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args is ["--tun-lab"]) return TunLab.Run().GetAwaiter().GetResult();
+        if (args is ["--check-tor"])
+        {
+            try { TunnelWorker.TestTor().GetAwaiter().GetResult(); return 0; }
+            catch { return 12; }
+        }
+        string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hide", "Preview");
+        if (args is ["--worker",var token])
+        {
+            try { return TunnelWorker.Run(token,new Storage(home)).GetAwaiter().GetResult(); }
+            catch { return 13; }
+        }
         var app = new Application();
         bool test = args is ["--smoke-test"];
         using var gate = new Mutex(true, @"Local\HidePreview-" + (test ? Guid.NewGuid().ToString() : Environment.UserName), out bool first);
         if (!first) return 1;
-        string folder = test ? Directory.CreateTempSubdirectory("HideSmoke").FullName :
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hide", "Preview");
+        string folder = test ? Directory.CreateTempSubdirectory("HideSmoke").FullName : home;
         try
         {
             var storage = new Storage(folder);

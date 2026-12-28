@@ -1,8 +1,8 @@
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
-    <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
         <Grid>
-            <Border Name="hover" Background="Transparent" CornerRadius="8" Margin="-8,-5"/>
+            <Border Name="hover" Background="Transparent" CornerRadius="6" Margin="-6,-4"/>
             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="Center"/>
         </Grid>

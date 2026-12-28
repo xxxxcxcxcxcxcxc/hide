@@ -18,6 +18,8 @@ public sealed class Workspace
     public Language Language { get; set; }
     public Theme Theme { get; set; }
     public bool Seasons { get; set; }
+    public int Icon { get; set; }
+    public bool Compact { get; set; }
 
     public void AddIdentity(string name)
     {

@@ -17,63 +17,115 @@ internal sealed partial class Shell
         if (datagram && !Profile.UdpVpn) return Block;
         var pin = datagram ? Profile.UdpServer : Profile.TcpServer;
         var vpn = Profile.Servers.FirstOrDefault(s => s.Id == pin)?.Endpoint ??
-            (Profile.Servers.Count > 0 ? L("VPN (automatic)", "VPN (автоматически)") : L("VPN (no servers)", "VPN (нет серверов)"));
+            (Profile.Servers.Count > 0 ? L("VPN (first saved)", "VPN (первый в списке)") : L("VPN (no servers)", "VPN (нет серверов)"));
         var path = datagram ? vpn : Profile.Tcp switch {
             TcpRoute.Tor => "Tor", TcpRoute.TorOverVpn => vpn + "  →  Tor", _ => vpn };
         return "PC  →  " + path + "  →  " + L("Destination", "Адресат");
     }
 
+    private string[] Names => ["VPN", L("Tor only","Только Tor"), Paths[2], L("Hybrid","Гибридный")];
+    private static readonly (TcpRoute Tcp,bool Udp)[] Presets = [(TcpRoute.Vpn,true),(TcpRoute.Tor,false),(TcpRoute.TorOverVpn,false),(TcpRoute.Tor,true)];
+    private int Selected => Array.IndexOf(Presets,(Profile.Tcp,Profile.UdpVpn));
+    private void Choose(int i) => Edit(()=> (Profile.Tcp,Profile.UdpVpn)=Presets[i]);
+
     private void Overview()
     {
-        var globe = new Globe();
-        AutomationProperties.SetName(globe, L("Globe. Rotate with arrow keys.", "Глобус. Вращайте стрелками."));
-        Card(L("Tunnel unavailable", "Туннель недоступен"),
-            Text(L("This preview saves profiles locally. Traffic still uses your current network.",
-                "Эта версия сохраняет профили локально. Трафик идёт через текущую сеть."), 14, muted),
-            Row(Button(L("Choose profile", "Выбрать профиль"), () => Go(2), true),
-                Button(L("Switch identity", "Сменить личность"), () => Go(1))));
-        Card(L("Configured route", "Заданный маршрут"),
-            Options(["TCP", "UDP"], udp ? 1 : 0, i => { udp = i == 1; Draw(); }),
-            Text(Route(udp), 16), globe);
+        var title = Busy ? L("Route overview","Обзор маршрута") : Status;
+        page.Children.Add(Pair(Row(Glyph(Busy ? "\uE774":"\uE7E8",25,muted), Text(title,26,bold:true)),
+            Button(L("＋  New identity","＋  Новая личность"),NewIdentity)));
+        page.Children.Add(Row(Text(L("Identity","Личность"),14,muted),MenuButton(Profile.Name,
+            state.Identities.Select(i=>i.Name).ToArray(),i=>Edit(()=>state.Selected=i))));
+        if (!Busy)
+        {
+            var connect = Button(L("⏻   Connect","⏻   Подключить"),()=>Connect(),true);
+            connect.Padding=new Thickness(17,10,17,10);
+            var pick = MenuButton(Selected<0 ? L("Custom","Свой") : Names[Selected],Names,Choose);
+            var card = Card("", Pair(Row(Text(L("Profile","Профиль"),14,muted),pick,
+                Button("☷",()=>Go(2))),connect), Text("→   "+Summary(),14,muted), Line());
+            card.Children.Add(Text(Profile.Servers.Count==0 && Profile.Tcp!=TcpRoute.Tor ?
+                L("Add a VPN server in Servers.","Добавьте сервер в разделе «Серверы».") :
+                L("Mihomo  ·  gVisor  ·  MTU 1380","Mihomo  ·  gVisor  ·  MTU 1380"),14));
+            card.Children.Add(Text(L("Starting the system tunnel may interrupt existing connections.",
+                "При запуске системного туннеля текущие соединения могут прерваться."),13,muted));
+        }
+        var switches = Options(["TCP","UDP"],udp?1:0,i=>{udp=i==1;Draw();});
+        switches.VerticalAlignment=VerticalAlignment.Top;
+        switches.Margin=new Thickness(14,10,0,0);
+        var map = new Grid { Margin=new Thickness(0,16,0,0),Background=panel };
+        if (!state.Compact)
+        {
+            var server=Profile.Servers.FirstOrDefault(s=>s.Id==(udp?Profile.UdpServer:Profile.TcpServer)) ?? Profile.Servers.FirstOrDefault();
+            var host = server == null || (udp ? !Profile.UdpVpn : Profile.Tcp==TcpRoute.Tor) ? null : new Uri(server.Link).DnsSafeHost;
+            var globe = new Globe(before,host,udp ? null : after);
+            AutomationProperties.SetName(globe,L("Globe. Rotate with arrow keys.","Глобус. Вращайте стрелками."));
+            map.Children.Add(globe);
+        }
+        else map.Height=54;
+        map.Children.Add(switches);
+        page.Children.Add(map);
+        var info=Card("",Text(Route(udp),14,muted),Text("IP Geolocation by DB-IP  ·  2026-12",11,muted));
+        ((Border)info.Parent).Margin=new Thickness(0);
+        var ip = new StackPanel();
+        ip.Children.Add(Text(L("Public IP before connection","Внешний IP до подключения"),12,muted));
+        ip.Children.Add(Text(before ?? "—",14,bold:true));
+        var lookup = Button("↻",OriginalAddress);
+        AutomationProperties.SetName(lookup,L("Check public IP","Проверить внешний IP"));
+        lookup.IsEnabled=!Busy;
+        Card("",Pair(Row(Glyph("\uE774",17,muted),ip,lookup),Button(state.Compact ? L("Show globe","Показать глобус") :
+            L("Compact route","Компактный маршрут"),()=>{state.Compact=!state.Compact;Draw();})));
+        page.Children.Add(Pair(Text(L("Tor bridges","Мосты Tor")),Button(BridgeModes[(int)Profile.Bridges]+"   ›",()=>Go(5))));
+        page.Children.Add(Pair(Text(L("Connection checks","Проверка соединения")),Button(titles[6]+"   ›",()=>Go(6))));
+    }
+
+    private void Choice(StackPanel list, string title, string subtitle, string symbol, bool selected, Action choose, Button? remove=null)
+    {
+        if (list.Children.Count!=0) list.Children.Add(Line());
+        var name=new StackPanel();
+        name.Children.Add(Text(title,15,bold:true));
+        name.Children.Add(Text(subtitle,14,muted));
+        var actions=Row();
+        if (selected) actions.Children.Add(Text("●   "+L("Selected","Выбрано"),14,Light?Foreground:accent,true));
+        else actions.Children.Add(Button(L("Select","Выбрать"),choose));
+        if (remove!=null) actions.Children.Add(remove);
+        list.Children.Add(Pair(Row(Glyph(symbol,19,selected ? accent:muted),name),actions));
     }
 
     private void Identities()
     {
-        var list = Card(L("Choose an identity", "Выберите личность"));
-        for (int i = 0; i < state.Identities.Count; i++)
+        page.Children.Add(Text(L("Each identity has its own servers, routing rules and DNS.","У каждой личности свои серверы, правила маршрутизации и DNS."),14,muted));
+        var list=Card("");
+        for(int i=0;i<state.Identities.Count;i++)
         {
-            int index = i;
-            var identity = state.Identities[index];
-            var select = Button(identity.Name, () => Edit(() => state.Selected = index), index == state.Selected);
-            var row = Row(select, Text($"{identity.Servers.Count}  ·  {Paths[(int)identity.Tcp]}", 14, muted));
-            if (state.Identities.Count > 1)
-                row.Children.Add(Button(L("Remove", "Удалить"), () => {
-                    if (MessageBox.Show(this, L("Remove this identity and its saved servers?", "Удалить личность и её серверы?"),
-                        identity.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                    Edit(() => {
-                        var current = Profile;
-                        state.Identities.RemoveAt(index);
-                        state.Selected = Math.Max(0, state.Identities.IndexOf(current));
-                    });
-                }));
-            list.Children.Add(row);
+            int index=i;
+            var item=state.Identities[i];
+            var remove=Button("⋯",()=>{
+                if(MessageBox.Show(this,L("Remove this identity and its servers?","Удалить личность и её серверы?"),
+                    item.Name,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+                Edit(()=>{var current=Profile;state.Identities.RemoveAt(index);state.Selected=Math.Max(0,state.Identities.IndexOf(current));});
+            });
+            AutomationProperties.SetName(remove,L("Remove identity","Удалить личность"));
+            Choice(list,item.Name,$"TCP · {Paths[(int)item.Tcp]}     UDP · {(item.UdpVpn?"VPN":Block)}","\uE77B",i==state.Selected,
+                ()=>Edit(()=>state.Selected=index),state.Identities.Count>1 ? remove:null);
         }
-        var name = Input(L("Identity name", "Имя личности"));
-        name.MaxLength = 64;
-        Card(L("New identity", "Новая личность"), name,
-            Button(L("Create and select", "Создать и выбрать"), () => Edit(() => state.AddIdentity(name.Text)), true));
+        if(!addIdentity) return;
+        var name=Input(L("Identity name","Имя личности"));name.MaxLength=64;
+        Card(L("New identity","Новая личность"),name,Button(L("Create and select","Создать и выбрать"),()=>
+            Edit(()=>{state.AddIdentity(name.Text);addIdentity=false;}),true));
     }
 
     private void Profiles()
     {
-        (TcpRoute Tcp, bool Udp)[] presets = [(TcpRoute.Vpn,true), (TcpRoute.Tor,false), (TcpRoute.TorOverVpn,false), (TcpRoute.Tor,true)];
-        Card(L("Profile", "Профиль"), Options(["VPN", L("Tor only", "Только Tor"), Paths[2], L("Hybrid", "Гибридный")],
-            Array.IndexOf(presets, (Profile.Tcp, Profile.UdpVpn)), i => Edit(() => (Profile.Tcp, Profile.UdpVpn) = presets[i])));
-        Card("TCP", Options(Paths, (int)Profile.Tcp, i => Edit(() => Profile.Tcp = (TcpRoute)i)),
-            Text(Route(false), 14, muted));
-        Card("UDP", Options([Block, "VPN"], Profile.UdpVpn ? 1 : 0, i => Edit(() => Profile.UdpVpn = i == 1)),
-            Text(Route(true), 14, muted));
-        Card(L("VPN servers", "Серверы VPN"), Button(L("Choose servers", "Выбрать серверы"), () => Go(3)));
+        string[] descriptions = Ru ? ["TCP и UDP через VPN","TCP через Tor · UDP заблокирован","TCP через Tor поверх VPN · UDP заблокирован","TCP через Tor · UDP через VPN"] :
+            ["TCP and UDP through VPN","TCP through Tor · UDP blocked","TCP through Tor via VPN · UDP blocked","TCP through Tor · UDP through VPN"];
+        string[] symbols=["\uEA18","\uE774","\uE774","\uE8AB"];
+        var choices=Card("");
+        for(int i=0;i<4;i++) { int index=i; Choice(choices,Names[i],descriptions[i],symbols[i],Selected==i,()=>Choose(index)); }
+        var footer=Pair(Button(L("Import profile…","Импорт профиля…"),Import),Button(L("Choose servers…","Выбрать серверы…"),()=>Go(3)));
+        footer.Margin=new Thickness(0,14,0,0); page.Children.Add(footer);
+        if (!editProfile) return;
+        Card("TCP",Options(Paths,(int)Profile.Tcp,i=>Edit(()=>Profile.Tcp=(TcpRoute)i)),Text(Route(false),14,muted));
+        Card("UDP",Options([Block,"VPN"],Profile.UdpVpn?1:0,i=>Edit(()=>Profile.UdpVpn=i==1)),Text(Route(true),14,muted));
+        Card(titles[4],Button(L("Edit destination rules…","Правила адресов…"),()=>Go(4)));
     }
 
     private void Servers()
@@ -122,8 +174,8 @@ internal sealed partial class Shell
         string[] labels = [Block, "VPN", Paths[2]];
         var target = Input(L("Destination", "Адрес назначения"));
         Card(L("Domain, IP address or CIDR", "Домен, IP-адрес или CIDR"), target,
-            Text(L("Save a rule for this identity. Rules are inactive in this preview.",
-                "Сохраните правило для этой личности. В этой версии правила не применяются."), 14, muted),
+            Text(L("Save a rule for this identity. Rules apply on the next connection.",
+                "Сохраните правило для этой личности. Правила применятся при подключении."), 14, muted),
             Options(labels, -1, i => Edit(() => Profile.SetRule(target.Text, (ActionKind)i))));
         var rules = Card(L("Saved rules", "Сохранённые правила") + $"  ·  {Profile.Rules.Count}");
         foreach (var rule in Profile.Rules) rules.Children.Add(Row(
@@ -136,8 +188,8 @@ internal sealed partial class Shell
     {
         Card(L("Bridge policy", "Режим мостов"), Options(BridgeModes, (int)Profile.Bridges,
             i => Edit(() => Profile.Bridges = (BridgeMode)i)),
-            Text(L("This preview stores bridge lines locally. Tor is not running.",
-                "Эта версия хранит мосты локально. Tor не запущен."), 14, muted));
+            Text(L("Automatic uses saved bridges first, then bundled obfs4 bridges. Direct Tor requires a numeric bridge.",
+                "Автовыбор использует сохранённые мосты или встроенные obfs4. Для прямого Tor нужен мост с IP."), 14, muted));
         if (Profile.Bridges != BridgeMode.Manual) return;
         var input = Input(L("One bridge per line", "По одному мосту на строку"));
         input.MaxLength = 32768;
@@ -151,27 +203,53 @@ internal sealed partial class Shell
 
     private void Inspector()
     {
-        Card(L("Configured routes", "Заданные маршруты"), Text("TCP    " + Route(false)), Text("UDP    " + Route(true)),
-            Text(L("Bridge policy", "Режим мостов") + "  ·  " + BridgeModes[(int)Profile.Bridges]));
-        Card(L("Local checks", "Локальные проверки"),
-            Text(L("Saved servers", "Сохранённые серверы") + $"  ·  {Profile.Servers.Count}"),
-            Text(L("Saved rules", "Сохранённые правила") + $"  ·  {Profile.Rules.Count}"),
-            Text(L("Saved bridges", "Сохранённые мосты") + $"  ·  {Profile.BridgeLines.Count}"));
-        Card(L("Network protection unavailable", "Защита сети недоступна"),
-            Text(L("No tunnel, traffic blocking or DNS checks are active in this build.",
-                "В этой сборке туннель, блокировка трафика и проверки DNS не работают."), 15, muted));
+        page.Children.Add(Text(L("Protection unverified","Защита не проверена"),18,bold:true));
+        page.Children.Add(Text(Busy ? Status : L("Connect from Overview to check HTTPS and the exit IP.",
+            "Подключитесь на главной для проверки HTTPS и выходного IP."),14,muted));
+        Card(L("Configured policy","Заданные маршруты"),Pair(Text("TCP",14,muted),Text(Route(false))),Line(),
+            Pair(Text("UDP",14,muted),Text(Route(true))),Line(),Pair(Text(L("On route failure","При сбое маршрута"),14,muted),
+            Text(L("Block affected traffic","Блокировать трафик"))));
+        Card(L("Local checks","Локальные проверки"),
+            Pair(Text(L("VPN servers","Серверы VPN")),Button(Profile.Servers.Count+"   ›",()=>Go(3))),Line(),
+            Pair(Text(L("Tor bridges","Мосты Tor")),Button(BridgeModes[(int)Profile.Bridges]+"   ›",()=>Go(5))),Line(),
+            Pair(Text(L("Tunnel configuration","Настройка туннеля")),Text("Mihomo · Wintun · gVisor",14,muted)));
+        if (!Busy) Card(L("Recovery","Восстановление"),Button(L("Unlock Internet","Разблокировать интернет"),()=>Connect(true)));
     }
 
     private void Settings()
     {
-        Card(L("Language","Язык"), Options([L("System","Системный"), "English","Русский"],
-            (int)state.Language, i => Edit(() => state.Language = (Language)i)));
-        Card(L("Appearance","Оформление"), Options(["Alias","Pearl","Midnight"], state.Seasons ? -1 : (int)state.Theme,
-            i => Edit(() => { state.Theme = (Theme)i; state.Seasons = false; })),
-            Text(L("Seasonal accent", "Сезонный цвет"), 15, muted),
-            Options([L("Off","Выкл."), L("Follow the seasons","По времени года")], state.Seasons ? 1 : 0,
-                i => Edit(() => state.Seasons = i == 1)));
-        Card(L("Storage","Хранение данных"), Text(L("Windows protects saved profiles with your user account (DPAPI).",
-            "Windows шифрует профили для вашей учётной записи (DPAPI)."), 14, muted));
+        page.Children.Add(Options([L("General","Основные"),titles[3],L("Network","Сеть"),"Tor"],settings,
+            i=>{settings=i;Draw();}));
+        if(settings==1) { Card(titles[3],Text(Route(false)),Text(Route(true)),Button(L("Choose servers…","Выбрать серверы…"),()=>Go(3)));return; }
+        if(settings==2) { Card("Wintun · gVisor",Text("MTU 1380  ·  DNS over HTTPS  ·  IPv4"),
+            Button(L("Destination rules","Правила адресов"),()=>Go(4)),Button(L("Unlock Internet","Разблокировать интернет"),()=>Connect(true)));return; }
+        if(settings==3) { Bridges();return; }
+        var langs=new[]{L("System","Системный"),"English","Русский"};
+        var box=Card("",Row(Text(L("Language","Язык")),MenuButton(langs[(int)state.Language],langs,i=>Edit(()=>state.Language=(Core.Language)i))),
+            Line(),Pair(Text(L("Theme","Тема"),15,bold:true),Button(L("Follow the seasons","По времени года")+(state.Seasons?"   ✓":"   ○"),
+            ()=>Edit(()=>state.Seasons=!state.Seasons),state.Seasons)));
+        var themes=new System.Windows.Controls.Primitives.UniformGrid { Columns=3,Margin=new Thickness(0,5,0,2) };
+        for(int i=0;i<3;i++) {
+            int index=i;
+            bool selected=!state.Seasons&&(int)state.Theme==i;
+            var button=Button((selected?"✓    ":"●    ")+((Theme)i).ToString(),()=>Edit(()=>{state.Theme=(Theme)index;state.Seasons=false;}));
+            button.Background=Ink(new[]{"#161617","#EAF1EF","#10192D"}[i]);
+            button.Foreground=selected && i!=1 ? accent:Ink(i==1?"#133532":"#E3E5E8");
+            button.HorizontalAlignment=HorizontalAlignment.Stretch;
+            button.Margin=new Thickness(3);
+            themes.Children.Add(button);
+        }
+        box.Children.Add(themes);box.Children.Add(Line());box.Children.Add(Text(L("App icon","Иконка приложения"),15,bold:true));
+        var icons=new System.Windows.Controls.Primitives.UniformGrid { Columns=5 };
+        for(int i=0;i<Icons.Length;i++) {
+            int index=i; var button=Button(Icons[i],()=>Edit(()=>state.Icon=index));
+            var label=new StackPanel();
+            label.Children.Add(Brand.Image(Icons[i],55));
+            var text=Text(Icons[i],13,i==state.Icon?accent:Foreground,true);text.TextAlignment=TextAlignment.Center;label.Children.Add(text);
+            button.Content=label;button.HorizontalAlignment=HorizontalAlignment.Stretch;button.Margin=new Thickness(4);
+            button.Background=i==state.Icon?surface:System.Windows.Media.Brushes.Transparent;icons.Children.Add(button);
+        }
+        box.Children.Add(icons);
+        box.Children.Add(Text(L("Used in the sidebar. The installer keeps the Alias icon.","Используется в боковой панели. В установщике остаётся Alias."),13,muted));
     }
 }

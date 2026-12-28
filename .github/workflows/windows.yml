@@ -1,11 +1,12 @@
-name: Windows preview
+name: Windows
 
 on:
   push:
     branches: [main]
-    paths: ['windows/**', 'Sources/Hide/Resources/world-coast.json', '.github/workflows/windows.yml']
+    tags: ['windows-v*.*.*-beta.*']
+    paths: ['windows/**', 'Sources/Hide/Resources/**', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['windows/**', 'Sources/Hide/Resources/world-coast.json', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'Sources/Hide/Resources/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 permissions:
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   preview:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,25 +28,37 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Check identity isolation, imports and rules
-        run: dotnet run --project windows/Tests -c Release
+        run: dotnet run --project windows/Tests -c Release -- --configs .build/winplans
       - name: Build self-contained Windows x64 preview
-        run: dotnet publish windows/Hide/Hide.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .build/windows
-      - name: Check Windows storage and render every page
-        working-directory: .build/windows
-        run: |
-          $process = Start-Process -FilePath .\Hide.exe -ArgumentList '--smoke-test' -PassThru
-          if (!$process.WaitForExit(90000)) { $process.Kill(); throw "Window test timed out" }
-          if ($process.ExitCode -ne 0) {
-            if (Test-Path Hide-smoke-error.txt) { Get-Content Hide-smoke-error.txt }
-            throw "Window test failed with exit code $($process.ExitCode)"
-          }
-          if ((Get-ChildItem -Filter 'Hide-?.png').Count -ne 8) { throw "Missing screen captures" }
-          (Get-FileHash Hide.exe -Algorithm SHA256).Hash.ToLowerInvariant() + '  Hide.exe' | Set-Content Hide.exe.sha256 -Encoding ascii
+        run: dotnet publish windows/Hide/Hide.csproj -c Release -r win-x64 --self-contained true -o .build/windows
+      - name: Package pinned components with Inno Setup
+        run: ./windows/Installer/Package.ps1
+      - name: Install, test all screens and engines, then uninstall
+        run: ./windows/Installer/Test.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Hide-Windows-x64-preview
-          path: |
-            .build/windows/Hide.exe
-            .build/windows/Hide.exe.sha256
+          name: Hide-Windows-x64
+          path: .build/installer-win/Hide-Setup-x64.exe*
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+  beta:
+    needs: preview
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/windows-v')
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Windows installer and publish a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^windows-v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          gh run download "$GITHUB_RUN_ID" --name Hide-Windows-x64
+          sha256sum --check Hide-Setup-x64.exe.sha256
+          gh release create "$TAG" Hide-Setup-x64.exe Hide-Setup-x64.exe.sha256 --verify-tag --prerelease --title "Hide! · Windows x64 ${TAG#windows-v}" --notes "Unsigned Windows beta. Install Hide-Setup-x64.exe on a local test PC. Connect changes system routing and can interrupt remote sessions. Full leak prevention is unverified. If traffic stays blocked, open Inspector → Unlock Internet or restart Windows. See the Windows guide in the repository."
