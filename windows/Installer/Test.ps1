@@ -26,4 +26,5 @@ try {
 }
 if (Test-Path "$installed/Hide.exe") { throw 'Uninstall failed' }
 Set-Location (Split-Path $setup)
-(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() + '  Hide-Setup-x64.exe' | Set-Content Hide-Setup-x64.exe.sha256 -Encoding ascii
+$digest = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+"$digest  Hide-Setup-x64.exe`n" | Set-Content Hide-Setup-x64.exe.sha256 -NoNewline -Encoding ascii
