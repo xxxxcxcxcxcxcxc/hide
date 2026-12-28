@@ -30,6 +30,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--tun-lab"]) return TunLab.Run().GetAwaiter().GetResult();
         var app = new Application();
         bool test = args is ["--smoke-test"];
         using var gate = new Mutex(true, @"Local\HidePreview-" + (test ? Guid.NewGuid().ToString() : Environment.UserName), out bool first);

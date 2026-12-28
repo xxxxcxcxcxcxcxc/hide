@@ -61,4 +61,31 @@ Check(imported.Import("""
 "realitySettings":{"publicKey":"sample","shortId":"00"}}}]}
 """) == 1);
 Check(imported.Servers[1].Link.Contains("pbk=sample"));
+var vpn = new Identity { Name = "Test" };
+vpn.Import(first + "\nhy2://sample@192.0.2.2:443");
+Task<TunnelPlan> Plan() => TunnelPlan.Create(vpn, 12345, 12346, "sample", [], CancellationToken.None);
+var single = await Plan();
+Check(single.Carriers.Count == 1 && !single.Config.Contains("DIRECT"));
+vpn.UdpServer = vpn.Servers[1].Id;
+var split = await Plan();
+Check(split.Carriers.Count == 2 && split.Config.Contains("NETWORK,UDP,VPN-2"));
+vpn.Tcp = TcpRoute.TorOverVpn;
+vpn.UdpVpn = false;
+vpn.SetRule("example.org",ActionKind.Block);
+var tor = await Plan();
+Check(tor.UseTor && tor.ViaVpn && tor.Config.Contains("NETWORK,UDP,REJECT") && tor.Config.Contains("NETWORK,TCP,Tor"));
+Check(tor.Config.Contains("DOMAIN-SUFFIX,example.org,REJECT") && tor.Config.Contains("MATCH,REJECT"));
+Check(!tor.Config.Contains("DIRECT") && !tor.Config.Contains("external-controller"));
+vpn.Tcp = TcpRoute.Tor;
+try { await Plan(); throw new Exception("Direct Tor must require a pinned bridge."); } catch (FormatException) { passed++; }
+vpn.Tcp = TcpRoute.Vpn;
+vpn.TcpServer = Guid.NewGuid();
+try { await Plan(); throw new Exception("A missing pin must not select another server."); } catch (InvalidOperationException) { passed++; }
+if (args is ["--configs", var folder])
+{
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "vpn.json"), single.Config);
+    File.WriteAllText(Path.Combine(folder, "split.json"), split.Config);
+    File.WriteAllText(Path.Combine(folder, "tor.json"), tor.Config);
+}
 Console.WriteLine($"{passed} offline checks passed.");
