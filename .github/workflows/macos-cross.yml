@@ -44,7 +44,7 @@ jobs:
         run: |
           ./scripts/build-app.sh --package-only
           for binary in MacOS/Hide Helpers/HideTUNWorker Resources/Engines/mihomo Resources/Engines/Tor/tor/tor; do
-            lipo -verify_arch arm64 ".build/packaged/Hide.app/Contents/$binary"
+            lipo ".build/packaged/Hide.app/Contents/$binary" -verify_arch arm64
           done
           ./scripts/build-dmg.sh
           cd .build/packaged
