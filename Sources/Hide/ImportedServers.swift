@@ -8,6 +8,9 @@ struct ImportedServers: View {
     var connection: SystemConnection?
     var originalIP: String?
     var reviewRouting: () -> Void = {}
+    var showRoutes = false
+    var showLists: () -> Void = {}
+    var importManual: (() -> Void)?
     var failedRefreshes: Set<UUID> = []
     @Binding var exitComparisons: [UUID: EgressProbe.Comparison]
 
@@ -38,7 +41,8 @@ struct ImportedServers: View {
 
     init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {},
          failedRefreshes: Set<UUID> = [], exitComparisons: Binding<[UUID: EgressProbe.Comparison]> = .constant([:]),
-         connection: SystemConnection? = nil, originalIP: String? = nil, reviewRouting: @escaping () -> Void = {}) {
+         connection: SystemConnection? = nil, originalIP: String? = nil, reviewRouting: @escaping () -> Void = {},
+         showRoutes: Bool = false, showLists: @escaping () -> Void = {}, importManual: (() -> Void)? = nil) {
         self.identity = identity
         self.prefilledAddress = prefilledAddress
         self.onPrefillUsed = onPrefillUsed
@@ -46,6 +50,9 @@ struct ImportedServers: View {
         self.connection = connection
         self.originalIP = originalIP
         self.reviewRouting = reviewRouting
+        self.showRoutes = showRoutes
+        self.showLists = showLists
+        self.importManual = importManual
         _exitComparisons = exitComparisons
     }
 
@@ -61,14 +68,23 @@ struct ImportedServers: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let library {
-                groupTabs(library)
-                if !library.nodes.isEmpty || library.preferences != VPNPreferences() {
-                    DisclosureGroup(tr("Profile routes")) {
-                        routeChoices(library).padding(.top, 8)
-                    }.padding(14).hidePanel()
-                }
-                if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
-                    subscriptionDetails(subscription, library: library)
+                if showRoutes {
+                    if library.nodes.isEmpty && library.preferences == VPNPreferences() {
+                        ContentUnavailableView {
+                            Label(tr("No saved servers"), systemImage: "server.rack")
+                        } description: {
+                            Text(tr("Add a subscription or import a server to choose a route."))
+                        } actions: {
+                            Button(tr("Open server lists"), action: showLists)
+                        }
+                    } else {
+                        routeChoices(library).padding(16).hidePanel()
+                    }
+                } else {
+                    groupTabs(library)
+                    if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
+                        subscriptionDetails(subscription, library: library)
+                    }
                 }
                 if saving {
                     ProgressView(tr("Saving to Keychain…"))
@@ -82,7 +98,9 @@ struct ImportedServers: View {
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
                 if let error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
-                serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
+                if !showRoutes {
+                    serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
+                }
             } else if let error {
                 Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
                 Button(tr("Retry")) { Task { await load() } }
@@ -185,10 +203,10 @@ struct ImportedServers: View {
     private func groupTabs(_ library: ServerLibrary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(tr("Server lists")).font(.headline)
-                Spacer()
-                Button { editor = Edit() } label: { Label(tr("Subscription"), systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).fixedSize()
+                Button { editor = Edit() } label: { Label(tr("Add subscription…"), systemImage: "plus") }
+                    .buttonStyle(.borderedProminent)
+                if let importManual { Button(tr("Import server…"), action: importManual) }
+                Spacer(minLength: 0)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { tabItems(library) }.fixedSize(horizontal: true, vertical: false)

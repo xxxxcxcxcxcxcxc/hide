@@ -19,22 +19,12 @@ struct CustomDNSSettings: View {
                 Spacer()
                 Text(!loaded ? tr("Unavailable") : saved ? tr("Custom") : tr("Automatic · Cloudflare")).foregroundStyle(.secondary)
             }
-            Text("Connections use this resolver through the active VPN or Tor route. Automatic uses https://1.1.1.1/dns-query. Set a numeric HTTPS endpoint to use your own provider.")
+            Text(tr("Connections use this resolver through the active VPN or Tor route. Automatic uses https://1.1.1.1/dns-query. Set a numeric HTTPS endpoint to use your own provider."))
                 .font(.callout).foregroundStyle(.secondary)
             if loading {
                 ProgressView(tr("Accessing Keychain…"))
             } else if !loaded {
                 Button(tr("Retry Keychain")) { Task { await load() } }
-            } else if editing {
-                SecureField("https://192.0.2.53/dns-query", text: $address)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel(tr("DNS over HTTPS endpoint"))
-                HStack {
-                    Button(tr("Save")) { save() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button(tr("Cancel")) { address = ""; editing = false; error = nil }
-                }
             } else {
                 HStack {
                     Button(saved ? tr("Change resolver…") : tr("Add resolver…")) {
@@ -52,6 +42,23 @@ struct CustomDNSSettings: View {
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
         .task(id: identity.id) {
             await load()
+        }
+        .sheet(isPresented: $editing, onDismiss: { address = ""; error = nil }) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(tr("DNS over HTTPS endpoint")).font(.headline)
+                SecureField("https://192.0.2.53/dns-query", text: $address)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(tr("DNS over HTTPS endpoint"))
+                if let error { Text(tr(error)).foregroundStyle(.red) }
+                HStack {
+                    Spacer()
+                    Button(tr("Cancel")) { editing = false }.keyboardShortcut(.cancelAction)
+                    Button(tr("Save")) { save() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(22).frame(width: 430).disabled(loading).interactiveDismissDisabled(loading)
         }
         .confirmationDialog(tr("Use automatic DNS for this identity?"), isPresented: $removing) {
             Button(tr("Use automatic DNS")) {

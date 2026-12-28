@@ -21,6 +21,25 @@ import Testing
     #expect(restored.seasonalThemes == true && restored.appearance == .summer)
 }
 
+@Test @MainActor func workspaceMenuCoversEveryPageAndTab() async {
+    #expect([Destination.overview] + Destination.groups.flatMap(\.pages) == Destination.allCases)
+    #expect(Destination.allCases.flatMap(\.tabs) == WorkspaceTab.allCases)
+    let model = Workspace(preferences: Preferences())
+    #expect(!model.navigationEnabled)
+    await model.unlockKeychain { _ in }
+    #expect(model.navigationEnabled)
+    for page in Destination.allCases {
+        model.destination = page
+        #expect(model.tab == page.tabs.first)
+        for tab in page.tabs {
+            model.tab = tab
+            #expect(model.destination == page)
+        }
+    }
+    model.sheet = .profile
+    #expect(!model.navigationEnabled)
+}
+
 @Test @MainActor func interfaceLanguagePersistsAndKeepsTheOriginalProfileValues() throws {
     let suite = "hide.tests." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -34,6 +53,8 @@ import Testing
     #expect(settings.text("Settings") == "Настройки")
     #expect(settings.text("Connect") == "Подключить")
     for page in Destination.allCases { #expect(settings.text(page.rawValue) != page.rawValue) }
+    for tab in WorkspaceTab.allCases { #expect(settings.text(tab.rawValue) != tab.rawValue) }
+    for group in Destination.groups { #expect(settings.text(group.title) != group.title) }
     #expect(settings.text("100% example") == "100% example")
     #expect(settings.text("Checking servers · %@ of %@") == "Проверка серверов · %@ из %@")
     settings.choice = .english
@@ -58,6 +79,11 @@ import Testing
         model.destination = page
         let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
         try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + page.rawValue)
+    }
+    for tab in [WorkspaceTab.system, .diagnostics, .bridgeTests] {
+        model.tab = tab
+        let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + String(describing: tab))
     }
     let editor = ProfileEditor(model: model, creatingIdentity: false, identityID: model.identity.id,
                                draft: model.identity.profile)
@@ -224,7 +250,7 @@ import Testing
     preferences.identities[0].profile.policy = Preset.vpn.policy
     let model = Workspace(preferences: preferences, connection: connection)
     await model.unlockKeychain { _ in }
-    model.destination = .inspector
+    model.tab = .system
     let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
     try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 950), directory: directory, name: "127-system-observations")
 }

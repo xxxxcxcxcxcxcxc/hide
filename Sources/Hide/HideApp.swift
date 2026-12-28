@@ -29,22 +29,75 @@ struct HideApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button(tr("Settings…")) {
-                    model.destination = .settings
-                    openWindow(id: "main")
+                    model.navigate(to: .general, using: openWindow)
                 }
                 .keyboardShortcut(",", modifiers: .command)
-                .disabled(model.keychainAccess != .ready || model.removingIdentity ||
-                          model.sheet != nil || model.connectionSheet != nil)
+                .disabled(!model.navigationEnabled)
+            }
+            CommandMenu(tr("Go")) {
+                NavigationMenu(model: model)
             }
             CommandGroup(after: .newItem) {
-                Button(tr("New Identity")) { model.sheet = .identity }
-                    .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
+                Button(tr("New Identity")) {
+                    guard model.canNavigateNow else { return }
+                    model.sheet = .identity
+                    openWindow(id: "main")
+                }
+                    .disabled(!model.navigationEnabled || model.connection.busy)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
         }
 
         MenuBarExtra("Hide!", systemImage: "point.3.connected.trianglepath.dotted") {
             MenuControls(model: model)
+        }
+    }
+}
+
+private extension Workspace {
+    // Nested editors can present their own modal sheets outside Workspace.sheet.
+    var canNavigateNow: Bool {
+        navigationEnabled && !NSApp.windows.contains { $0.attachedSheet != nil }
+    }
+
+    func navigate(to target: WorkspaceTab, using openWindow: OpenWindowAction) {
+        guard canNavigateNow else { return }
+        tab = target
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+private struct NavigationMenu: View {
+    let model: Workspace
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            link(.overview)
+            ForEach(Destination.groups, id: \.title) { group in
+                Divider()
+                ForEach(group.pages) { page in
+                    if page.tabs.count > 1 {
+                        Menu {
+                            ForEach(page.tabs, id: \.self) { tab in link(tab) }
+                        } label: {
+                            Label(tr(page.rawValue), systemImage: page.icon)
+                        }
+                    } else if let tab = page.tabs.first {
+                        link(tab)
+                    }
+                }
+            }
+        }
+        .disabled(!model.navigationEnabled)
+    }
+
+    private func link(_ tab: WorkspaceTab) -> some View {
+        Button {
+            model.navigate(to: tab, using: openWindow)
+        } label: {
+            Label(tr(tab.rawValue), systemImage: model.tab == tab ? "checkmark" : tab.destination.icon)
         }
     }
 }
@@ -62,19 +115,30 @@ private struct MenuControls: View {
         if model.connection.phase == .blocked || model.connection.phase == .failed {
             Button(tr("Unlock Internet")) { model.connection.unlock() }
         }
-        Picker(tr("Identity"), selection: model.identityBinding) {
+        Divider()
+        Picker(tr("Identity · %@", model.identity.name), selection: Binding(
+            get: { model.identity.id },
+            set: { if model.canNavigateNow { model.selectIdentity($0) } }
+        )) {
             ForEach(model.preferences.identities) { identity in
                 Text(identity.name).tag(identity.id)
             }
         }
-        .disabled(model.keychainAccess != .ready || model.removingIdentity || (model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
+        .disabled(!model.navigationEnabled || (model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
+        Button(tr("Profile") + " · " + tr(model.identity.profile.policy.title)) {
+            model.navigate(to: .profiles, using: openWindow)
+        }
+        .disabled(!model.navigationEnabled)
         Button(tr("New Identity…")) {
+            guard model.canNavigateNow else { return }
             model.sheet = .identity
             openMainWindow()
         }
-        .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
+        .disabled(!model.navigationEnabled || model.connection.busy)
         Divider()
         Button(tr("Open Hide!")) { openMainWindow() }
+        Menu(tr("Go to")) { NavigationMenu(model: model) }
+            .disabled(!model.navigationEnabled)
     }
 
     private func openMainWindow() {

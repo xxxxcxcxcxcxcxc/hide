@@ -35,6 +35,14 @@ struct TorBridgeSettings: View {
     }
 
     var body: some View {
+        if model.tab == .bridgeTests {
+            BridgeDiagnosticView(identity: model.identity)
+        } else {
+            bridgeForm
+        }
+    }
+
+    private var bridgeForm: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label(tr("Tor entry"), systemImage: "arrow.triangle.branch").font(.headline)
             Picker(tr("Bridge policy"), selection: mode) {
@@ -104,8 +112,7 @@ struct TorBridgeSettings: View {
             if let error { Text(tr(error)).foregroundStyle(.red) }
         }
         .task(id: identityID) {
-            resetEditor()
-            await load()
+            if !loaded { await load() }
         }
         .confirmationDialog(tr("Remove this identity’s saved bridges?"), isPresented: $removing) {
             Button(tr("Remove bridges"), role: .destructive) {

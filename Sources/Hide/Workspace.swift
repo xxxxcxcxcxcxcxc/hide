@@ -22,6 +22,38 @@ enum Destination: String, Identifiable, CaseIterable {
     }
 }
 
+enum WorkspaceTab: String, CaseIterable {
+    case overview = "Overview", identities = "Identities", profiles = "Profiles"
+    case serverLists = "Server lists", serverRoutes = "Profile routes"
+    case rules = "Destination rules", exits = "Exit IPs"
+    case bridgeSetup = "Bridge settings", bridgeTests = "Route tests"
+    case summary = "Connection", system = "System observations"
+    case general = "General", network = "Network", diagnostics = "Diagnostics"
+
+    var destination: Destination {
+        switch self {
+        case .overview: .overview
+        case .identities: .identities
+        case .profiles: .profiles
+        case .serverLists, .serverRoutes: .servers
+        case .rules, .exits: .routing
+        case .bridgeSetup, .bridgeTests: .bridges
+        case .summary, .system: .inspector
+        case .general, .network, .diagnostics: .settings
+        }
+    }
+}
+
+extension Destination {
+    var tabs: [WorkspaceTab] { WorkspaceTab.allCases.filter { $0.destination == self } }
+
+    static let groups: [(title: String, pages: [Destination])] = [
+        ("My setup", [.identities, .profiles]),
+        ("Network", [.servers, .routing, .bridges]),
+        ("Tools", [.inspector, .settings])
+    ]
+}
+
 enum EditorSheet: String, Identifiable {
     case identity, profile, importProfile
     var id: Self { self }
@@ -42,7 +74,15 @@ final class Workspace {
             }
         }
     }
-    var destination: Destination? = .overview
+    var tab = WorkspaceTab.overview
+    var destination: Destination {
+        get { tab.destination }
+        set { if let first = newValue.tabs.first { tab = first } }
+    }
+
+    var navigationEnabled: Bool {
+        keychainAccess == .ready && !removingIdentity && sheet == nil && connectionSheet == nil
+    }
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
