@@ -5,36 +5,43 @@ import SwiftUI
 import Testing
 @testable import Hide
 
-@Test func seasonalThemesFollowLocalCalendarOnlyWhenEnabled() throws {
+@Test @MainActor func seasonalThemesFollowLocalCalendarOnlyWhenEnabled() throws {
     let months: [Appearance] = [.winter, .winter, .spring, .spring, .spring, .summer,
                                 .summer, .summer, .autumn, .autumn, .autumn, .winter]
-    #expect((1...12).map(Appearance.season(month:)) == months)
+    #expect(Appearance.baseThemes == [.system, .light, .dark])
     let old = try JSONEncoder().encode(Preferences())
     var preferences = try JSONDecoder().decode(Preferences.self, from: old)
-    preferences.updateSeason()
-    #expect(preferences.appearance == .system)
+    #expect(preferences.seasonalThemes == nil)
+    preferences.appearance = .light
     preferences.seasonalThemes = true
-    let june = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 6, day: 2)))
-    preferences.updateSeason(for: june)
-    #expect(preferences.appearance == .summer)
     let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
-    #expect(restored.seasonalThemes == true && restored.appearance == .summer)
+    let model = Workspace(preferences: restored)
+    for (offset, expected) in months.enumerated() {
+        let calendar = Calendar(identifier: .gregorian)
+        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: offset+1, day: 1)))
+        model.refreshSeason(on: date)
+        #expect(model.appearance == expected)
+        #expect(model.preferences.appearance == .light)
+    }
+    var off = model.preferences
+    off.seasonalThemes = nil
+    #expect(Workspace(preferences: off).appearance == .light)
 }
 
-@Test @MainActor func workspaceMenuCoversEveryPageAndTab() async {
-    #expect([Destination.overview] + Destination.groups.flatMap(\.pages) == Destination.allCases)
-    #expect(Destination.allCases.flatMap(\.tabs) == WorkspaceTab.allCases)
-    let model = Workspace(preferences: Preferences())
+@Test @MainActor func workspaceMenuOpensSettingsForTheActiveIdentity() async {
+    let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: nil))
     #expect(!model.navigationEnabled)
     await model.unlockKeychain { _ in }
     #expect(model.navigationEnabled)
     for page in Destination.allCases {
         model.destination = page
-        #expect(model.tab == page.tabs.first)
-        for tab in page.tabs {
-            model.tab = tab
-            #expect(model.destination == page)
-        }
+        #expect(model.destination == page)
+    }
+    for section in SettingsSection.allCases {
+        model.showSettings(section)
+        #expect(model.destination == .settings)
+        #expect(model.settingsSection == section)
+        #expect((model.refreshIdentity == nil) == (section == .servers))
     }
     model.sheet = .profile
     #expect(!model.navigationEnabled)
@@ -53,8 +60,9 @@ import Testing
     #expect(settings.text("Settings") == "Настройки")
     #expect(settings.text("Connect") == "Подключить")
     for page in Destination.allCases { #expect(settings.text(page.rawValue) != page.rawValue) }
-    for tab in WorkspaceTab.allCases { #expect(settings.text(tab.rawValue) != tab.rawValue) }
-    for group in Destination.groups { #expect(settings.text(group.title) != group.title) }
+    for section in SettingsSection.allCases where section != .tor {
+        #expect(settings.text(section.rawValue) != section.rawValue)
+    }
     #expect(settings.text("100% example") == "100% example")
     #expect(settings.text("Checking servers · %@ of %@") == "Проверка серверов · %@ из %@")
     settings.choice = .english
@@ -80,10 +88,18 @@ import Testing
         let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
         try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + page.rawValue)
     }
-    for tab in [WorkspaceTab.system, .diagnostics, .bridgeTests] {
-        model.tab = tab
-        let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
-        try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + String(describing: tab))
+    model.showSettings(.tor)
+    let tor = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+    try saveWorkspaceImage(tor, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-tor-settings")
+    preferences.seasonalThemes = true
+    let seasonal = Workspace(preferences: preferences)
+    await seasonal.unlockKeychain { _ in }
+    seasonal.showSettings(.general)
+    for month in [1, 4, 7, 10] {
+        let calendar = Calendar(identifier: .gregorian)
+        seasonal.refreshSeason(on: try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: 1))))
+        let view = WorkspaceView(model: seasonal).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + seasonal.appearance.rawValue)
     }
     let editor = ProfileEditor(model: model, creatingIdentity: false, identityID: model.identity.id,
                                draft: model.identity.profile)
@@ -197,11 +213,18 @@ import Testing
     ])
     for appearance in Appearance.allCases {
         var preferences = Preferences()
-        preferences.appearance = appearance
+        let month = (1...12).first { Appearance.season(month: $0) == appearance }
+        preferences.appearance = month == nil ? appearance : .system
+        preferences.seasonalThemes = month != nil
         preferences.identities[0].profile.policy.udp = true
         let model = Workspace(preferences: preferences, connection: connection)
         await model.unlockKeychain { _ in }
         let idle = Workspace(preferences: preferences)
+        if let month {
+            let date = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: month, day: 1)))
+            model.refreshSeason(on: date)
+            idle.refreshSeason(on: date)
+        }
         await idle.unlockKeychain { _ in }
         let overview = WorkspaceView(model: idle).environment(\.colorScheme, appearance.scheme ?? .dark)
         try saveWorkspaceImage(overview, size: CGSize(width: 1050, height: 690), directory: directory,
@@ -250,7 +273,7 @@ import Testing
     preferences.identities[0].profile.policy = Preset.vpn.policy
     let model = Workspace(preferences: preferences, connection: connection)
     await model.unlockKeychain { _ in }
-    model.tab = .system
+    model.destination = .inspector
     let content = WorkspaceView(model: model).environment(\.colorScheme, .dark)
     try saveWorkspaceImage(content, size: CGSize(width: 1050, height: 950), directory: directory, name: "127-system-observations")
 }

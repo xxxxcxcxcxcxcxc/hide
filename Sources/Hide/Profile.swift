@@ -153,12 +153,6 @@ struct Preferences: Codable {
     var dockIcon: AppIcon?
     var seasonalThemes: Bool?
 
-    mutating func updateSeason(for date: Date = .now) {
-        guard seasonalThemes == true else { return }
-        let current = Appearance.season(month: Calendar(identifier: .gregorian).component(.month, from: date))
-        if appearance != current { appearance = current }
-    }
-
     var activeIndex: Int? {
         identities.firstIndex { $0.id == activeID } ?? identities.indices.first
     }
@@ -167,6 +161,14 @@ struct Preferences: Codable {
 enum Appearance: String, Codable, CaseIterable {
     case system = "System", light = "Light", dark = "Dark"
     case spring = "Spring", summer = "Summer", autumn = "Autumn", winter = "Winter"
+
+    static let baseThemes: [Self] = [.system, .light, .dark]
+
+    static func season(on date: Date) -> Self {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        return season(month: calendar.component(.month, from: date))
+    }
 
     static func season(month: Int) -> Self {
         switch month {

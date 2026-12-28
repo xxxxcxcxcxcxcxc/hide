@@ -5,8 +5,8 @@ struct GeoRouteSettings: View {
     let identity: Identity
     var exitComparisons: [UUID: EgressProbe.Comparison] = [:]
     var details: [UUID: [EgressObservation]] = [:]
-    enum Scope { case all, rules, exits }
-    var scope = Scope.all
+    var workspace = false
+    var readOnly = false
     var onSave: () -> Void = {}
     @State private var nodes: [ImportedNode] = []
     @State private var subscriptions: [VPNSubscription] = []
@@ -31,8 +31,9 @@ struct GeoRouteSettings: View {
     @State private var message: String?
 
     init(identity: Identity, exitComparisons: [UUID: EgressProbe.Comparison] = [:], details: [UUID: [EgressObservation]] = [:],
-         scope: Scope = .all, onSave: @escaping () -> Void = {}) {
-        self.scope = scope
+         workspace: Bool = false, readOnly: Bool = false, onSave: @escaping () -> Void = {}) {
+        self.workspace = workspace
+        self.readOnly = readOnly
         self.onSave = onSave
         self.details = details
         self.identity = identity
@@ -52,8 +53,17 @@ struct GeoRouteSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if scope != .rules { exitObservations }
-            if scope != .exits { destinationRules }
+            if workspace {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(tr("Exit IPs"), systemImage: "network").font(.headline)
+                    exitObservations
+                }.padding(18).hidePanel()
+                VStack(alignment: .leading, spacing: 12) { destinationRules }
+                    .disabled(readOnly).padding(18).hidePanel()
+            } else {
+                exitObservations
+                destinationRules
+            }
         }
         .disabled(loading)
         .task(id: identity.id) {
@@ -115,7 +125,7 @@ struct GeoRouteSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         let others = nodes.filter { exitComparisons[$0.id]?.warning != true && details[$0.id]?.isEmpty == false }
-        if scope == .exits && flagged.isEmpty && others.isEmpty {
+        if workspace && flagged.isEmpty && others.isEmpty {
             if loading {
                 ProgressView(tr("Loading server library…"))
             } else if let message {
@@ -127,7 +137,7 @@ struct GeoRouteSettings: View {
         }
         if !others.isEmpty {
             let title = tr("Exit IPs by server (%@)", others.count)
-            if scope == .exits {
+            if workspace {
                 Text(title).font(.headline)
                 serverObservations(others)
             } else {

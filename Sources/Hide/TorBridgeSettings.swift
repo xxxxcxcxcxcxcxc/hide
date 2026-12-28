@@ -26,44 +26,9 @@ struct TorBridgeSettings: View {
         return copy
     }
 
-    private var mode: Binding<Bridges> {
-        Binding(get: { model.identity.profile.bridges }, set: { choice in
-            var profile = model.identity.profile
-            profile.bridges = choice
-            model.apply(profile)
-        })
-    }
-
     var body: some View {
-        if model.tab == .bridgeTests {
-            BridgeDiagnosticView(identity: model.identity)
-        } else {
-            bridgeForm
-        }
-    }
-
-    private var bridgeForm: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(tr("Tor entry"), systemImage: "arrow.triangle.branch").font(.headline)
-            Picker(tr("Bridge policy"), selection: mode) {
-                ForEach(Bridges.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-
-            Text(policyDescription).foregroundStyle(.secondary)
-            DisclosureGroup(tr("Transport details")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent(tr("Tor runtime"), value: TorDirectRuntime.embeddedAvailable ? tr("Embedded Tor + Lyrebird") :
-                                   TorDirectRuntime.preferredTor() == nil ? tr("Unavailable") : tr("Local Tor runtime"))
-                    if mode.wrappedValue == .automatic {
-                        LabeledContent(tr("Public bridge catalog"), value: tr("%@ bundled entries", TorBridgeDirectory.bundled().count))
-                    }
-                    if TorDirectRuntime.embeddedAvailable {
-                        Text(tr("Tor over VPN supports WebTunnel and automatic meek fallback. Direct Tor uses numeric vanilla or obfs4 bridges."))
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                }.padding(.top, 6)
-            }
+            LabeledContent(tr("Bridge policy"), value: tr(model.identity.profile.bridges.rawValue))
             Divider()
             LabeledContent(tr("Saved bridges"), value: loaded ? String(saved.count) : tr("Unavailable"))
             if !saved.isEmpty {
@@ -132,14 +97,6 @@ struct TorBridgeSettings: View {
         }
     }
 
-    private var policyDescription: String {
-        switch mode.wrappedValue {
-        case .off: tr("Connect to Tor without bridges.")
-        case .automatic: tr("Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority.")
-        case .manual: tr("Use the bridges saved for this identity when Tor is available.")
-        }
-    }
-
     private var savedTransports: String {
         let counts = Dictionary(grouping: saved, by: \.transport)
         return counts.keys.sorted { $0.rawValue < $1.rawValue }
@@ -200,6 +157,51 @@ struct TorBridgeSettings: View {
             resetEditor()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? VaultError.unavailable.errorDescription
+        }
+    }
+}
+
+struct BridgePolicySettings: View {
+    let model: Workspace
+
+    private var mode: Binding<Bridges> {
+        Binding(get: { model.identity.profile.bridges }, set: { choice in
+            var profile = model.identity.profile
+            profile.bridges = choice
+            model.apply(profile)
+        })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(tr("Tor entry"), systemImage: "arrow.triangle.branch").font(.headline)
+            Picker(tr("Bridge policy"), selection: mode) {
+                ForEach(Bridges.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+
+            Text(policyDescription).foregroundStyle(.secondary)
+            DisclosureGroup(tr("Transport details")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent(tr("Tor runtime"), value: TorDirectRuntime.embeddedAvailable ? tr("Embedded Tor + Lyrebird") :
+                                   TorDirectRuntime.preferredTor() == nil ? tr("Unavailable") : tr("Local Tor runtime"))
+                    if mode.wrappedValue == .automatic {
+                        LabeledContent(tr("Public bridge catalog"), value: tr("%@ bundled entries", TorBridgeDirectory.bundled().count))
+                    }
+                    if TorDirectRuntime.embeddedAvailable {
+                        Text(tr("Tor over VPN supports WebTunnel and automatic meek fallback. Direct Tor uses numeric vanilla or obfs4 bridges."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }.padding(.top, 6)
+            }
+        }
+    }
+
+    private var policyDescription: String {
+        switch mode.wrappedValue {
+        case .off: tr("Connect to Tor without bridges.")
+        case .automatic: tr("Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority.")
+        case .manual: tr("Use the bridges saved for this identity when Tor is available.")
         }
     }
 }

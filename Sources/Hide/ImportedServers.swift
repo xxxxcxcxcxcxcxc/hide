@@ -8,7 +8,7 @@ struct ImportedServers: View {
     var connection: SystemConnection?
     var originalIP: String?
     var reviewRouting: () -> Void = {}
-    var showRoutes = false
+    var showSettings = false
     var showLists: () -> Void = {}
     var importManual: (() -> Void)?
     var failedRefreshes: Set<UUID> = []
@@ -42,7 +42,7 @@ struct ImportedServers: View {
     init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {},
          failedRefreshes: Set<UUID> = [], exitComparisons: Binding<[UUID: EgressProbe.Comparison]> = .constant([:]),
          connection: SystemConnection? = nil, originalIP: String? = nil, reviewRouting: @escaping () -> Void = {},
-         showRoutes: Bool = false, showLists: @escaping () -> Void = {}, importManual: (() -> Void)? = nil) {
+         showSettings: Bool = false, showLists: @escaping () -> Void = {}, importManual: (() -> Void)? = nil) {
         self.identity = identity
         self.prefilledAddress = prefilledAddress
         self.onPrefillUsed = onPrefillUsed
@@ -50,7 +50,7 @@ struct ImportedServers: View {
         self.connection = connection
         self.originalIP = originalIP
         self.reviewRouting = reviewRouting
-        self.showRoutes = showRoutes
+        self.showSettings = showSettings
         self.showLists = showLists
         self.importManual = importManual
         _exitComparisons = exitComparisons
@@ -68,7 +68,7 @@ struct ImportedServers: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let library {
-                if showRoutes {
+                if showSettings {
                     if library.nodes.isEmpty && library.preferences == VPNPreferences() {
                         ContentUnavailableView {
                             Label(tr("No saved servers"), systemImage: "server.rack")
@@ -80,6 +80,10 @@ struct ImportedServers: View {
                     } else {
                         routeChoices(library).padding(16).hidePanel()
                     }
+                    ForEach(library.subscriptionsByName) { subscription in
+                        refreshSettings(subscription, library: library)
+                    }
+                    udpSettings(library)
                 } else {
                     groupTabs(library)
                     if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
@@ -98,7 +102,7 @@ struct ImportedServers: View {
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
                 if let error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
-                if !showRoutes {
+                if !showSettings {
                     serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
                 }
             } else if let error {
@@ -191,8 +195,59 @@ struct ImportedServers: View {
         }
     }
 
+    @ViewBuilder private func udpSettings(_ library: ServerLibrary) -> some View {
+        let nodes = library.nodes.filter { $0.kind == .vless }
+        if !nodes.isEmpty {
+            DisclosureGroup(tr("Allow UDP on VLESS servers")) {
+                Text(tr("The server must support UDP. Reachability is not verified."))
+                    .font(.caption).foregroundStyle(.secondary)
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(nodes) { node in
+                        Toggle(node.displayName, isOn: Binding(get: { node.supportsUDP }, set: { enabled in
+                            Task { await persist { library in
+                                guard let index = library.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+                                library.nodes[index].options["udp"] = .flag(enabled)
+                            } }
+                        }))
+                    }
+                }.toggleStyle(.switch).controlSize(.small)
+            }.padding(16).hidePanel().disabled(saving)
+        }
+    }
+
+    private func refreshSettings(_ subscription: VPNSubscription, library: ServerLibrary) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(subscription.displayName, systemImage: "link").font(.headline).lineLimit(1)
+            Toggle(tr("Happ-compatible device binding"), isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
+                Task { await persist { library in
+                    guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
+                    library.subscriptions[index].deviceBinding = enabled
+                } }
+            })).help(tr("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device."))
+            if !subscription.legacyCandidates.isEmpty {
+                Text(tr("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !library.nodes.isEmpty {
+                Toggle(tr("Refresh daily through VPN"), isOn: Binding(get: { subscription.dailyRefresh == true }, set: { enabled in
+                    Task { await persist { library in
+                        guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }),
+                              library.subscriptions[index].address == subscription.address else { return }
+                        library.subscriptions[index].dailyRefresh = enabled
+                    } }
+                })).disabled(PinnedMihomo.bundled == nil)
+                Text(PinnedMihomo.bundled == nil ? tr("Daily refresh requires the packaged app.") :
+                     tr("While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .padding(16).hidePanel().disabled(saving)
+    }
+
     private func routeChoices(_ library: ServerLibrary) -> some View {
         VStack(alignment: .leading, spacing: 9) {
+            Label(tr("Profile routes"), systemImage: "arrow.triangle.branch").font(.headline)
             ServerChoice(title: tr("TCP · VPN entry"), nodes: library.nodes, selection: choice(.tcp), autoLabel: tr("Auto · compare servers"))
             ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp), autoLabel: tr("Auto · compare servers"))
             Text(tr("Auto compares eligible servers when connecting. Reconnects under a firewall block use the saved order. Manual choices stay fixed."))
@@ -301,34 +356,8 @@ struct ImportedServers: View {
                 Label(tr("Daily VPN refresh failed. Saved servers were kept."), systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange)
             }
-            DisclosureGroup(tr("Refresh settings")) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle(tr("Happ-compatible device binding"), isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
-                        Task { await persist { library in
-                            guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
-                            library.subscriptions[index].deviceBinding = enabled
-                        } }
-                    })).help(tr("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device."))
-                    if !subscription.legacyCandidates.isEmpty {
-                        Text(tr("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual."))
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    if !library.nodes.isEmpty {
-                        Toggle(tr("Refresh daily through VPN"), isOn: Binding(get: { subscription.dailyRefresh == true }, set: { enabled in
-                            Task { await persist { library in
-                                guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }),
-                                      library.subscriptions[index].address == subscription.address else { return }
-                                library.subscriptions[index].dailyRefresh = enabled
-                            } }
-                        })).disabled(PinnedMihomo.bundled == nil)
-                        Text(PinnedMihomo.bundled == nil ? tr("Daily refresh requires the packaged app.") :
-                             tr("While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session."))
-                            .font(.caption).foregroundStyle(.secondary)
-                        ServerChoice(title: tr("Refresh through"), nodes: library.nodes, selection: $refreshServer)
-                        Text(tr("Auto tries servers with matching exit IPs first, then the remaining saved servers. Refresh stays on VPN."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.top, 8)
+            if !library.nodes.isEmpty {
+                ServerChoice(title: tr("Refresh through"), nodes: library.nodes, selection: $refreshServer)
             }
             HStack {
                 if !library.nodes.isEmpty {
@@ -388,14 +417,6 @@ struct ImportedServers: View {
                 if let comparison = exitComparisons[node.id] {
                     Label(tr(comparison.rawValue), systemImage: comparison.warning ? "exclamationmark.triangle" : "arrow.triangle.branch")
                         .font(.caption).foregroundStyle(comparison.warning ? Color.orange : Color.secondary)
-                }
-                if node.kind == .vless {
-                    Toggle(tr("Allow UDP"), isOn: Binding(get: { node.supportsUDP }, set: { enabled in
-                        Task { await persist { library in
-                            guard let index = library.nodes.firstIndex(where: { $0.id == node.id }) else { return }
-                            library.nodes[index].options["udp"] = .flag(enabled)
-                        } }
-                    })).help(tr("The server must support UDP. Reachability is not verified."))
                 }
                 Divider()
             }

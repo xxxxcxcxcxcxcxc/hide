@@ -11,12 +11,12 @@ struct WorkspaceView: View {
         if model.keychainAccess == .ready {
             workspace
         } else {
-            KeychainExplanation(appearance: model.preferences.appearance, access: model.keychainAccess) {
+            KeychainExplanation(appearance: model.appearance, access: model.keychainAccess) {
                 Task { await model.unlockKeychain() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(model.preferences.appearance.surface)
-            .tint(model.preferences.appearance.accent)
+            .background(model.appearance.surface)
+            .tint(model.appearance.accent)
             .frame(minWidth: 720, minHeight: 535)
         }
     }
@@ -29,7 +29,7 @@ struct WorkspaceView: View {
                         Image(nsImage: image).resizable().frame(width: 38, height: 38)
                             .accessibilityHidden(true)
                     }
-                    if let wordmark = model.preferences.appearance == .light ? AppIcon.lightWordmark : AppIcon.wordmark {
+                    if let wordmark = model.appearance == .light ? AppIcon.lightWordmark : AppIcon.wordmark {
                         Image(nsImage: wordmark).resizable().scaledToFit().frame(width: 86)
                             .accessibilityLabel("Hide!")
                     } else {
@@ -41,24 +41,20 @@ struct WorkspaceView: View {
                 .padding(.vertical, 14)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        sidebarButton(.overview)
-                        ForEach(Destination.groups, id: \.title) { group in
-                            Text(tr(group.title))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, 12).padding(.top, 13).padding(.bottom, 3)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(group.pages) { page in sidebarButton(page) }
-                        }
+                        ForEach(Destination.allCases) { page in sidebarButton(page) }
                     }
                     .padding(.horizontal, 8).padding(.bottom, 10)
                 }
                 .frame(maxHeight: .infinity)
+                if model.preferences.seasonalThemes == true && !(model.destination == .settings && model.settingsSection == .general) {
+                    SeasonalLandscape(season: model.season)
+                        .frame(height: 126)
+                }
             }
             .frame(width: 180)
             .frame(maxHeight: .infinity)
-            .background(model.preferences.appearance.sidebarSurface)
-            Rectangle().fill(model.preferences.appearance.sidebarSurface).overlay(.primary.opacity(0.08)).frame(width: 1)
+            .background(model.appearance.sidebarSurface)
+            Rectangle().fill(model.appearance.sidebarSurface).overlay(.primary.opacity(0.08)).frame(width: 1)
             VStack(spacing: 0) {
                 if model.connection.phase != .idle {
                     ConnectionStatusPanel(connection: model.connection)
@@ -85,15 +81,15 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity)
                         .id("page-start")
                     }
-                    .onChange(of: model.tab) { reader.scrollTo("page-start", anchor: .top) }
+                    .onChange(of: model.settingsSection) { reader.scrollTo("page-start", anchor: .top) }
                 }
                 .id(model.destination)
                 .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(model.preferences.appearance.surface)
+            .background(model.appearance.surface)
         }
-        .tint(model.preferences.appearance.accent)
+        .tint(model.appearance.accent)
         .frame(minWidth: 720, maxWidth: .infinity, minHeight: 535, maxHeight: .infinity)
         .disabled(model.removingIdentity)
         .task(id: model.preparationKey) {
@@ -145,7 +141,7 @@ struct WorkspaceView: View {
 
     private func sidebarButton(_ page: Destination) -> some View {
         let selected = model.destination == page
-        let appearance = model.preferences.appearance
+        let appearance = model.appearance
         return Button {
             if !selected { model.destination = page }
         } label: {
@@ -174,7 +170,7 @@ struct WorkspaceView: View {
             HStack(spacing: 14) {
                 Image(systemName: page.icon)
                     .font(.title2)
-                    .foregroundStyle(model.preferences.appearance.accent)
+                    .foregroundStyle(model.appearance.accent)
                     .frame(width: 46, height: 46)
                     .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
@@ -189,6 +185,14 @@ struct WorkspaceView: View {
                 if page == .identities {
                     Button { model.sheet = .identity } label: { Label(tr("New identity"), systemImage: "plus") }
                         .buttonStyle(.borderedProminent).disabled(model.connection.busy)
+                } else if page == .routing && !model.connection.busy {
+                    Button(tr("Open server lists")) { model.destination = .servers }
+                } else if page == .servers || page == .bridges {
+                    Button {
+                        model.showSettings(page == .servers ? .servers : .tor)
+                    } label: {
+                        Label(tr("Settings…"), systemImage: "gearshape")
+                    }.disabled(model.connection.busy)
                 } else if page == .profiles {
                     Button(tr("Edit profile…")) { model.sheet = .profile }.disabled(model.connection.busy)
                 }
@@ -197,9 +201,9 @@ struct WorkspaceView: View {
                 Label(tr("Disconnect to make changes."), systemImage: "lock")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if page.tabs.count > 1 {
-                Picker(tr("Section"), selection: $model.tab) {
-                    ForEach(page.tabs, id: \.self) { tab in Text(tr(tab.rawValue)).tag(tab) }
+            if page == .settings {
+                Picker(tr("Section"), selection: $model.settingsSection) {
+                    ForEach(SettingsSection.allCases, id: \.self) { tab in Text(tr(tab.rawValue)).tag(tab) }
                 }
                 .labelsHidden().pickerStyle(.segmented).controlSize(.large)
                 .accessibilityLabel(tr(page.rawValue))
@@ -223,7 +227,7 @@ struct WorkspaceView: View {
                         HStack(spacing: 14) {
                             Image(systemName: "person.crop.circle.fill")
                                 .font(.title)
-                                .foregroundStyle(identity.id == model.identity.id ? model.preferences.appearance.accent : Color.secondary)
+                                .foregroundStyle(identity.id == model.identity.id ? model.appearance.accent : Color.secondary)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(identity.name).font(.headline)
@@ -232,7 +236,7 @@ struct WorkspaceView: View {
                             Spacer()
                             if identity.id == model.identity.id {
                                 Label(tr("Selected"), systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(model.preferences.appearance.accent)
+                                    .foregroundStyle(model.appearance.accent)
                             } else {
                                 Text(tr("Select")).foregroundStyle(.secondary)
                             }
@@ -275,7 +279,7 @@ struct WorkspaceView: View {
                         Spacer()
                         if model.identity.profile.policy == preset.policy {
                             Label(tr("Selected"), systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(model.preferences.appearance.accent)
+                                .foregroundStyle(model.appearance.accent)
                         } else {
                             Button(tr("Select")) { model.applyPreset(preset) }
                                 .accessibilityLabel(tr("Select %@", tr(preset.rawValue)))
@@ -289,45 +293,33 @@ struct WorkspaceView: View {
             HStack {
                 Button(tr("Import profile…")) { model.sheet = .importProfile }
                 Spacer()
-                Button(tr("Choose servers…")) { model.tab = .serverRoutes }
+                Button(tr("Choose servers…")) { model.showSettings(.servers) }
             }
         case .servers:
             ImportedServers(identity: model.identity,
                 prefilledAddress: model.subscriptionDraft?.identity == model.identity.id ? model.subscriptionDraft?.address : nil,
                 onPrefillUsed: { model.subscriptionDraft = nil }, failedRefreshes: model.subscriptionRefreshErrors,
                 exitComparisons: $model.exitComparisons, connection: model.connection, originalIP: model.connection.originalIP,
-                reviewRouting: { model.tab = .rules }, showRoutes: model.tab == .serverRoutes,
-                showLists: { model.tab = .serverLists }, importManual: { model.sheet = .importProfile })
+                reviewRouting: { model.destination = .routing }, importManual: { model.sheet = .importProfile })
                 .id("\(model.identity.id)-\(model.serverRevision)")
         case .routing:
-            if model.tab == .rules {
-                HStack {
-                    Text(tr("Connection policy")).font(.headline)
-                    Spacer()
-                    Button(tr("Edit routes…")) { model.sheet = .profile }.disabled(model.connection.busy)
-                }
-                PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
-            }
-            GeoRouteSettings(identity: model.identity, exitComparisons: model.exitComparisons, details: model.connection.exitDetails,
-                             scope: model.tab == .exits ? .exits : .rules) {
+            GeoRouteSettings(identity: model.identity, exitComparisons: model.exitComparisons,
+                             details: model.connection.exitDetails, workspace: true, readOnly: model.connection.busy) {
                 model.serverRevision += 1
-            }
-                .disabled(model.connection.busy && model.tab == .rules)
-                .id(model.identity.id).padding(18).hidePanel()
-            if model.tab == .exits && !model.connection.busy {
-                Button(tr("Open server lists")) { model.tab = .serverLists }
-            }
+            }.id(model.identity.id)
         case .bridges:
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
+            BridgeDiagnosticView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
         case .inspector:
-            if model.tab == .system {
+            connectionSummary
+            if !model.connection.busy { diagnostics }
+            if model.connection.busy || model.connection.systemObservation != nil {
+                Text(tr("System observations")).font(.headline)
                 systemObservations
-            } else {
-                connectionSummary
             }
         case .settings:
             @Bindable var language = InterfaceLanguage.shared
-            switch model.tab {
+            switch model.settingsSection {
             case .general:
                 VStack(alignment: .leading, spacing: 12) {
                     Picker(tr("Language"), selection: $language.choice) {
@@ -336,7 +328,7 @@ struct WorkspaceView: View {
                         Text("Русский").tag(AppLanguage.russian)
                     }
                     Divider()
-                    ThemePicker(preferences: $model.preferences)
+                    ThemePicker(preferences: $model.preferences, season: model.season)
                     Divider()
                     AppIconPicker(selection: Binding(
                         get: { model.preferences.dockIcon ?? .alias },
@@ -347,25 +339,38 @@ struct WorkspaceView: View {
                 .hidePanel()
             case .network:
                 connectionSettings.disabled(model.connection.busy)
-            case .diagnostics:
-                Text(tr("Local checks · %@", model.identity.name)).font(.headline)
-                if model.connection.busy {
-                    Label(tr("Disconnect to run local checks."), systemImage: "lock").foregroundStyle(.secondary)
-                } else {
-                    DisclosureGroup(tr("VPN server and HTTPS")) {
-                        VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(.top, 10)
-                    }.padding(16).hidePanel()
-                    DisclosureGroup(tr("Tor offline check")) {
-                        TorOfflineCheckView().padding(.top, 10)
-                    }.padding(16).hidePanel()
-                    DisclosureGroup(tr("Tunnel configuration")) {
-                        NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(.top, 10)
-                    }.padding(16).hidePanel()
-                    Button(tr("Tor route and speed…")) { model.tab = .bridgeTests }
-                }
-            default: EmptyView()
+            case .servers:
+                identitySettingsHeader
+                serverScanning.disabled(model.connection.busy)
+                ImportedServers(identity: model.identity, showSettings: true, showLists: { model.destination = .servers })
+                    .disabled(model.connection.busy).id(model.identity.id)
+            case .tor:
+                identitySettingsHeader
+                BridgePolicySettings(model: model).padding(18).hidePanel().disabled(model.connection.busy)
+                Button(tr("Manage and test bridges…")) { model.destination = .bridges }
             }
         }
+    }
+
+    @ViewBuilder private var identitySettingsHeader: some View {
+        Text(tr("Identity · %@", model.identity.name)).font(.headline)
+        if model.connection.busy {
+            Label(tr("Disconnect to make changes."), systemImage: "lock").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var diagnostics: some View {
+        Text(tr("Local checks · %@", model.identity.name)).font(.headline)
+        DisclosureGroup(tr("VPN server and HTTPS")) {
+            VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(.top, 10)
+        }.padding(16).hidePanel()
+        DisclosureGroup(tr("Tor offline check")) {
+            TorOfflineCheckView().padding(.top, 10)
+        }.padding(16).hidePanel()
+        DisclosureGroup(tr("Tunnel configuration")) {
+            NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(.top, 10)
+        }.padding(16).hidePanel()
+        Button(tr("Tor route and speed…")) { model.destination = .bridges }
     }
 
     @ViewBuilder private var connectionSummary: some View {
@@ -380,9 +385,6 @@ struct WorkspaceView: View {
                 .foregroundStyle(.secondary)
         } else {
             Text(tr("Connect from Overview to check DNS, HTTPS and exit IPs.")).foregroundStyle(.secondary)
-            Button(tr("Open diagnostics…")) {
-                model.tab = .diagnostics
-            }
         }
         Text(tr("Configured policy")).font(.headline)
         PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
@@ -454,6 +456,17 @@ struct WorkspaceView: View {
             Spacer()
             Button(tr("Edit profile…")) { model.sheet = .profile }
         }.padding(16).hidePanel()
+        CustomDNSSettings(identity: model.identity) {
+            model.connection.clearServerEvidence()
+            model.serverRevision += 1
+        }.id(model.identity.id)
+        DisclosureGroup(tr("Advanced tunnel settings")) {
+            TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
+                .id(model.identity.id).padding(.top, 12)
+        }.padding(18).hidePanel()
+    }
+
+    private var serverScanning: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(tr("Server scanning"), systemImage: "waveform.path.ecg").font(.headline)
             Picker(tr("Scan mode"), selection: $model.scanSettings.mode) {
@@ -469,14 +482,6 @@ struct WorkspaceView: View {
             }
             Text(tr("Connect reuses matching results from Servers for two minutes. Changes to DNS or test settings require new checks."))
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(18).hidePanel()
-        CustomDNSSettings(identity: model.identity) {
-            model.connection.clearServerEvidence()
-            model.serverRevision += 1
-        }.id(model.identity.id)
-        DisclosureGroup(tr("Advanced tunnel settings")) {
-            TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
-                .id(model.identity.id).padding(.top, 12)
         }.padding(18).hidePanel()
     }
 
@@ -532,6 +537,7 @@ struct WorkspaceView: View {
 
 private struct ThemePicker: View {
     @Binding var preferences: Preferences
+    let season: Appearance
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -542,15 +548,19 @@ private struct ThemePicker: View {
                     get: { preferences.seasonalThemes == true },
                     set: { enabled in
                         preferences.seasonalThemes = enabled ? true : nil
-                        preferences.updateSeason()
                     }
                 )).toggleStyle(.switch).controlSize(.small)
             }
-            HStack { ForEach([Appearance.system, .light, .dark], id: \.self) { swatch($0) } }
-            HStack { ForEach([Appearance.spring, .summer, .autumn, .winter], id: \.self) { swatch($0) } }
             if preferences.seasonalThemes == true {
-                Text(tr("Changes in March, June, September and December. Choose any theme to stop automatic changes."))
-                    .font(.caption).foregroundStyle(.secondary)
+                SeasonalLandscape(season: season)
+                    .frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(alignment: .topTrailing) {
+                        Text(tr(season.title)).font(.caption.weight(.medium))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule()).padding(6)
+                    }
+            } else {
+                HStack { ForEach(Appearance.baseThemes, id: \.self) { swatch($0) } }
             }
         }
     }
@@ -558,7 +568,6 @@ private struct ThemePicker: View {
     private func swatch(_ theme: Appearance) -> some View {
         let selected = preferences.appearance == theme
         return Button {
-            preferences.seasonalThemes = nil
             preferences.appearance = theme
         } label: {
             HStack(spacing: 5) {
@@ -801,7 +810,7 @@ private struct Overview: View {
     @Bindable var model: Workspace
     @State private var compactRoute = false
     @State private var queued: Workspace.PreparationKey?
-    private var appearance: Appearance { model.preferences.appearance }
+    private var appearance: Appearance { model.appearance }
     private var profile: ConnectionProfile { model.identity.profile }
     private var blocked: Bool { model.forUDP && !profile.policy.udp }
     private var observedRoutes: [String] {
@@ -845,7 +854,7 @@ private struct Overview: View {
                     if model.connection.active {
                         Image(systemName: "network")
                     } else if model.connection.phase == .starting {
-                        RouteIndicator(accent: model.preferences.appearance.accent)
+                        RouteIndicator(accent: model.appearance.accent)
                     } else {
                         Image(systemName: "power.circle").foregroundStyle(.secondary)
                     }
@@ -883,7 +892,7 @@ private struct Overview: View {
             if compactRoute {
                 compactRouteView
             } else {
-                ObservedGlobe(routes: mapRoutes, accent: model.preferences.appearance.accent,
+                ObservedGlobe(routes: mapRoutes, accent: model.appearance.accent,
                               emptyMessage: blocked ? tr("Blocked by profile") : tr("No observed locations"))
             }
         }
@@ -927,7 +936,7 @@ private struct Overview: View {
                 Label(tr("Possible bypass or destination routing · %@ servers", flagged), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange).font(.callout)
                 Spacer()
-                Button(tr("Review exit IPs")) { model.tab = .exits }
+                Button(tr("Review exit IPs")) { model.destination = .routing }
             }
         }
         if profile.policy.tcp.usesTor {
@@ -1080,7 +1089,7 @@ private struct Overview: View {
 
     private func transportButton(_ title: String, udp: Bool) -> some View {
         let selected = model.forUDP == udp
-        let appearance = model.preferences.appearance
+        let appearance = model.appearance
         return Button { model.forUDP = udp } label: {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
@@ -1102,7 +1111,7 @@ private struct Overview: View {
         VStack(spacing: 16) {
             Image(systemName: blocked ? "hand.raised" : "point.3.connected.trianglepath.dotted")
                 .font(.largeTitle)
-                .foregroundStyle(model.preferences.appearance.accent)
+                .foregroundStyle(model.appearance.accent)
             Text(model.connection.active ? (blocked ? tr("Blocked by profile") :
                 !geographicRoutes.isEmpty ? geographicRoutes.map { route in [model.connection.originalPlace?.title, route.summary].compactMap { $0 }.joined(separator: " → ") }.joined(separator: "\n") :
                 observedRoutes.isEmpty ? tr("No active flows for this transport") : observedRoutes.joined(separator: " · ")) :

@@ -22,36 +22,8 @@ enum Destination: String, Identifiable, CaseIterable {
     }
 }
 
-enum WorkspaceTab: String, CaseIterable {
-    case overview = "Overview", identities = "Identities", profiles = "Profiles"
-    case serverLists = "Server lists", serverRoutes = "Profile routes"
-    case rules = "Destination rules", exits = "Exit IPs"
-    case bridgeSetup = "Bridge settings", bridgeTests = "Route tests"
-    case summary = "Connection", system = "System observations"
-    case general = "General", network = "Network", diagnostics = "Diagnostics"
-
-    var destination: Destination {
-        switch self {
-        case .overview: .overview
-        case .identities: .identities
-        case .profiles: .profiles
-        case .serverLists, .serverRoutes: .servers
-        case .rules, .exits: .routing
-        case .bridgeSetup, .bridgeTests: .bridges
-        case .summary, .system: .inspector
-        case .general, .network, .diagnostics: .settings
-        }
-    }
-}
-
-extension Destination {
-    var tabs: [WorkspaceTab] { WorkspaceTab.allCases.filter { $0.destination == self } }
-
-    static let groups: [(title: String, pages: [Destination])] = [
-        ("My setup", [.identities, .profiles]),
-        ("Network", [.servers, .routing, .bridges]),
-        ("Tools", [.inspector, .settings])
-    ]
+enum SettingsSection: String, CaseIterable {
+    case general = "General", servers = "Servers", network = "Network", tor = "Tor"
 }
 
 enum EditorSheet: String, Identifiable {
@@ -74,10 +46,16 @@ final class Workspace {
             }
         }
     }
-    var tab = WorkspaceTab.overview
-    var destination: Destination {
-        get { tab.destination }
-        set { if let first = newValue.tabs.first { tab = first } }
+    var destination = Destination.overview
+    var settingsSection = SettingsSection.general
+    func showSettings(_ section: SettingsSection) {
+        settingsSection = section
+        destination = .settings
+    }
+
+    private(set) var season = Appearance.season(on: .now)
+    var appearance: Appearance {
+        preferences.seasonalThemes == true ? season : preferences.appearance
     }
 
     var navigationEnabled: Bool {
@@ -103,7 +81,10 @@ final class Workspace {
         } else if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Preferences.self, from: data),
            !saved.identities.isEmpty {
-            self.preferences = saved
+            var restored = saved
+            // Older versions also stored a manually selected season as the base palette.
+            if !Appearance.baseThemes.contains(restored.appearance) { restored.appearance = .system }
+            self.preferences = restored
         } else {
             self.preferences = Preferences()
         }
@@ -120,11 +101,9 @@ final class Workspace {
         }
     }
 
-    func refreshSeason() {
-        guard preferences.seasonalThemes == true else { return }
-        var updated = preferences
-        updated.updateSeason()
-        if updated.appearance != preferences.appearance { preferences = updated }
+    func refreshSeason(on date: Date = .now) {
+        let current = Appearance.season(on: date)
+        if current != season { season = current }
     }
 
     var identity: Identity {
@@ -225,7 +204,8 @@ final class Workspace {
     }
 
     var refreshIdentity: UUID? {
-        guard connection.phase == .idle, destination != .servers, sheet == nil, !removingIdentity else { return nil }
+        guard connection.phase == .idle, destination != .servers,
+              !(destination == .settings && settingsSection == .servers), sheet == nil, !removingIdentity else { return nil }
         return identity.id
     }
 

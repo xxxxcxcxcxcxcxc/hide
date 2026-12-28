@@ -48,7 +48,7 @@
 "Advanced connection options" = "Дополнительные параметры подключения";
 "Advanced tunnel settings" = "Дополнительные параметры туннеля";
 "All eligible servers · %@ per server" = "Все доступные серверы · %@ на сервер";
-"Allow UDP" = "Разрешить UDP";
+"Allow UDP on VLESS servers" = "Разрешить UDP на серверах VLESS";
 "Allow access in the macOS dialog to check your saved routes." = "Разрешите доступ в диалоге macOS, чтобы проверить сохранённые маршруты.";
 "Allow encrypted DNS bootstrap for the gateway" = "Разрешить начальный поиск шлюза через шифрованный DNS";
 "Allow encrypted VPN server bootstrap" = "Шифрованный DNS для поиска VPN-сервера";
@@ -85,7 +85,6 @@
 "Blocked by profile" = "Заблокировано профилем";
 "Bridge lines" = "Строки мостов";
 "Bridge policy" = "Режим мостов";
-"Bridge settings" = "Настройка мостов";
 "Bridge · private" = "Мост · скрыт";
 "Bridges" = "Мосты";
 "Built" = "Построена";
@@ -102,7 +101,6 @@
 "Cannot resolve the VPN server through the saved DNS path." = "Не удалось найти VPN-сервер через сохранённый DNS.";
 "Change resolver…" = "Изменить DNS…";
 "Changes apply the next time this identity connects." = "Изменения вступят в силу при следующем подключении этой личности.";
-"Changes in March, June, September and December. Choose any theme to stop automatic changes." = "Тема меняется в марте, июне, сентябре и декабре. Выберите тему вручную, чтобы отключить смену.";
 "Check Snowflake" = "Проверка Snowflake";
 "Check Snowflake…" = "Проверить Snowflake…";
 "Check Tor on the current network. The speed test measures the entire route." = "Tor подключится через текущую сеть. Скорость измеряется для всего маршрута.";
@@ -146,7 +144,7 @@
 "Choose Mihomo binary…" = "Выбрать Mihomo…";
 "Choose Mihomo when connecting" = "Укажите Mihomo при подключении";
 "Choose Mihomo…" = "Выбрать Mihomo…";
-"Choose VPN servers in Servers → Profile routes." = "Выберите VPN в разделе «Серверы» → «Маршруты профиля».";
+"Choose VPN servers in Settings → Servers." = "Выберите VPN-серверы в разделе «Настройки» → «Серверы».";
 "Choose a VPN profile to apply destination rules. Tor profiles already send all TCP through Tor." = "Для правил по адресам выберите профиль VPN. Профили Tor уже направляют весь TCP через Tor.";
 "Choose a nonempty GeoIP or GeoSite text list." = "Выберите непустой список GeoIP или GeoSite.";
 "Choose a numeric HTTPS DNS resolver in Settings." = "Укажите числовой адрес DNS через HTTPS в настройках.";
@@ -182,7 +180,6 @@
 "Connect to Tor without bridges." = "Подключаться к Tor без мостов.";
 "Connect to see observed locations" = "Подключитесь, чтобы увидеть узлы на карте";
 "Connect while blocked" = "Подключить при блокировке";
-"Connection" = "Подключение";
 "Connection cancelled. Use Unlock Internet to restore normal access or retry." = "Подключение отменено. Разблокируйте интернет или повторите попытку.";
 "Connection checks" = "Проверки подключения";
 "Connection policy" = "Политика подключения";
@@ -207,9 +204,7 @@
 "Delete identity" = "Удалить личность";
 "Delete identity and its saved servers, bridges and subscriptions?" = "Удалить личность и её серверы, мосты и подписки?";
 "Delete…" = "Удалить…";
-"Destination rules" = "Правила по адресам";
 "Destination rules · " = "Правила по адресам · ";
-"Diagnostics" = "Диагностика";
 "Different exit IPs" = "Разные выходные IP";
 "Disconnect" = "Отключить";
 "Disconnect the other VPN, then select Retry to connect." = "Отключите другой VPN и нажмите «Повторить».";
@@ -235,7 +230,6 @@
 "Edit profile and routing" = "Изменить профиль и маршруты";
 "Edit profile and routing…" = "Изменить профиль и маршруты…";
 "Edit profile…" = "Изменить профиль…";
-"Edit routes…" = "Изменить маршруты…";
 "Edit saved policy…" = "Изменить правила…";
 "Edit subscription" = "Изменить подписку";
 "Edit…" = "Изменить…";
@@ -263,7 +257,7 @@
 "Fetching public bridges through the VPN…" = "Загрузка мостов через VPN…";
 "Fetching public obfs4 bridges…" = "Загрузка публичных мостов obfs4…";
 "Firewall block retained" = "Блокировка сохранена";
-"Follow the seasons" = "Менять по сезонам";
+"Follow the seasons" = "Сезонная тема";
 "Format" = "Формат";
 "Gateway DNS failed" = "Ошибка DNS шлюза";
 "Gateway DNS failed before any server could be tested. Check the DNS resolver in Settings." = "Ошибка DNS до начала проверки. Проверьте DNS в настройках.";
@@ -274,7 +268,6 @@
 "GeoIP & GeoSite" = "GeoIP и GeoSite";
 "Globe" = "Глобус";
 "Go" = "Переход";
-"Go to" = "Перейти к разделу";
 "Guard" = "Вход";
 "HTTP 204 received" = "Получен HTTP 204";
 "HTTPS 204 · Tor entry" = "HTTPS 204 · вход Tor";
@@ -329,6 +322,7 @@
 "MTU (bytes)" = "MTU (байт)";
 "MTU in bytes" = "MTU в байтах";
 "Manage %@" = "Управление «%@»";
+"Manage and test bridges…" = "Управление и проверка мостов…";
 "Manual" = "Вручную";
 "Manual uses saved numeric vanilla and obfs4 bridges." = "Вручную используются vanilla и obfs4 с IP-адресом.";
 "Manual uses saved vanilla, obfs4 and WebTunnel bridges." = "Вручную используются сохранённые vanilla, obfs4 и WebTunnel.";
@@ -349,7 +343,6 @@
 "Mismatch observed" = "Обнаружено расхождение";
 "Move %@ down" = "Переместить %@ ниже";
 "Move %@ up" = "Переместить %@ выше";
-"My setup" = "Мои подключения";
 "Named lists need local data. Import trusted IP networks or domains above. Provider rules cannot reveal hidden server routing." = "Для именованных списков нужны локальные данные. Импортируйте сети или домены из доверенного источника. Скрытые правила сервера определить нельзя.";
 "Named lists · " = "Именованные списки · ";
 "Network" = "Сеть";
@@ -382,7 +375,7 @@
 "No server passed" = "Нет успешных проверок";
 "No server passed the HTTPS check. Review server availability and DNS." = "Ни один сервер не прошёл проверку HTTPS. Проверьте серверы и DNS.";
 "No servers in this list yet." = "В этом списке пока нет серверов.";
-"No usable bridges. Add one in Tor Bridges or change the policy." = "Нет подходящих мостов. Добавьте мост или смените режим в разделе «Мосты Tor».";
+"No usable bridges. Add one in Tor Bridges or change the policy." = "Добавьте мост в разделе «Мосты Tor» или смените режим в «Настройки» → Tor.";
 "No usable network route" = "Нет доступного маршрута";
 "No usable route to the gateways. Check the current network and other VPN connections." = "Нет маршрута до шлюзов. Проверьте сеть и другие VPN.";
 "No verified reply" = "Нет подтверждённого ответа";
@@ -401,7 +394,6 @@
 "Only the VPN component is checked. This check excludes Tor and its bridges." = "Проверяется только VPN. Tor и мосты в проверку не входят.";
 "Open DB-IP data attribution" = "Открыть сведения об источнике DB-IP";
 "Open Hide!" = "Открыть Hide!";
-"Open diagnostics…" = "Открыть диагностику…";
 "Open server lists" = "Открыть списки серверов";
 "Optional diagnostic only. Connect checks routes automatically. Auto tries up to three servers." = "При подключении проверка идёт автоматически. Здесь автовыбор пробует до трёх серверов.";
 "Optional route test" = "Проверка отдельного маршрута";
@@ -448,7 +440,6 @@
 "Refresh daily through VPN" = "Обновлять ежедневно через VPN";
 "Refresh over your current network?" = "Обновить через текущую сеть?";
 "Refresh public IP" = "Обновить публичный IP";
-"Refresh settings" = "Настройки обновления";
 "Refresh through" = "Обновлять через";
 "Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual." = "Обновите подписку для сопоставления серверов. Остальные останутся в списке «Вручную».";
 "Refresh via VPN" = "Обновить через VPN";
@@ -532,7 +523,6 @@
 "Server" = "Сервер";
 "Server checks" = "Проверка серверов";
 "Server checks use the current VPN." = "Серверы проверяются через текущий VPN.";
-"Server lists" = "Списки серверов";
 "Server scanning" = "Проверка серверов";
 "Server unavailable" = "Сервер недоступен";
 "Servers" = "Серверы";
@@ -633,7 +623,7 @@
 "This subscription link is already saved. Choose its tab to refresh it." = "Ссылка уже сохранена. Откройте вкладку этой подписки для обновления.";
 "Time per server" = "Время на сервер";
 "Timed out" = "Время истекло";
-"Tools" = "Инструменты";
+"Tor" = "Tor";
 "Tor Bridges" = "Мосты Tor";
 "Tor and gVisor are required for this system session." = "Для системного подключения нужны Tor и gVisor.";
 "Tor available · circuit checked on connect" = "Tor доступен · Проверим цепочку при подключении";

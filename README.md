@@ -23,13 +23,13 @@ cd hide
 ./scripts/run-preview.sh
 ```
 
-1. **Import** a subscription or server in **Servers → Server lists**, or choose Tor only. Each identity keeps its own credentials, DNS and bridge policy in Keychain.
+1. **Import** a subscription or server in **Servers**, or choose Tor only. Each identity keeps its own credentials, DNS and bridge policy in Keychain.
 2. **Choose** an identity and profile in Overview. Hide! checks eligible servers automatically. Daily subscription refresh is opt-in and uses a VPN.
 3. **Connect** once. If a scan is running, Hide! waits for the required routes. Changing your selection cancels that request. Open Inspector for DNS, HTTPS and traffic observations.
 
 The app runs under your account. macOS requests administrator approval for the network helper. An existing default VPN can prevent tunnel activation.
 
-Open any tab from the **Go** menu or the Hide! status icon. See the [navigation guide](docs/GUIDE.md#find-a-control) for shortcuts to each task.
+The sidebar, **Go** menu and Hide! status icon give direct access to every page. See the [navigation guide](docs/GUIDE.md#find-a-control) for shortcuts to each task.
 
 ## Pick a route
 
@@ -43,10 +43,10 @@ Open any tab from the **Go** menu or the Hide! status icon. See the [navigation 
 A manual server selection stays pinned. Hybrid can expose different public IPs for TCP and UDP. Use **Profiles → Edit profile…** for custom combinations.
 
 - **Servers** compares eligible routes in parallel or one at a time. Connect reuses matching results for two minutes and verifies the selected packet routes.
-- **Routing → Exit IPs** shows per-destination exit observations. Different IPs can indicate provider routing. They cannot reveal hidden server rules. Use **Destination rules** to choose another VPN, Tor over VPN or Block.
+- **Routing → Exit IPs** shows per-destination exit observations. Different IPs can indicate provider routing. They cannot reveal hidden server rules. Use **GeoIP & GeoSite** to choose another VPN, Tor over VPN or Block.
 - **Tor Bridges** supports automatic discovery and saved entries. The speed test in **Route tests** measures the entire Tor route for up to 10 seconds or 100 MB after bootstrap.
-- **Settings → General** offers English, Russian and the system language, seven themes and five Dock icons. **Follow the seasons** changes the theme in March, June, September and December.
-- **Settings → Network** controls scanning, DNS and tunnel parameters. **Diagnostics** contains optional Tor, VPN and Mihomo checks.
+- **Settings → General** offers English, Russian and the system language, three base themes and five Dock icons. **Follow the seasons** automatically applies a seasonal palette and [animated landscape](docs/GUIDE.md#seasonal-appearance).
+- **Settings → Servers** controls scanning, server selection and subscription preferences. **Network** holds DNS and tunnel options. **Tor** controls bridge policy. Optional checks live in **Inspector**.
 
 <p align="center">
   <img src="Sources/Hide/Resources/AppIcons/Alias.svg" width="92" alt="Alias">

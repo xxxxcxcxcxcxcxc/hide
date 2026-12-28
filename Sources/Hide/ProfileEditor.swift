@@ -72,7 +72,7 @@ struct ProfileEditor: View {
                     Text(tr("UDP uses the VPN and may expose a different exit IP from Tor."))
                 }
                 if draft.policy.tcp != .tor || draft.policy.udp {
-                    Text(tr("Choose VPN servers in Servers → Profile routes."))
+                    Text(tr("Choose VPN servers in Settings → Servers."))
                 }
             }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !creatingIdentity {

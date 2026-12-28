@@ -8,13 +8,16 @@ struct HideApp: App {
     var body: some Scene {
         Window("Hide!", id: "main") {
             WorkspaceView(model: model)
-                .preferredColorScheme(model.preferences.appearance.scheme)
+                .preferredColorScheme(model.appearance.scheme)
                 .environment(\.locale, InterfaceLanguage.shared.locale)
                 .onChange(of: model.preferences.dockIcon, initial: true) {
                     NSApp.applicationIconImage = (model.preferences.dockIcon ?? .alias).image
                 }
                 .onAppear { model.refreshSeason() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                    model.refreshSeason()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
                     model.refreshSeason()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -29,7 +32,7 @@ struct HideApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button(tr("Settings…")) {
-                    model.navigate(to: .general, using: openWindow)
+                    model.navigate(to: .settings, using: openWindow)
                 }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(!model.navigationEnabled)
@@ -60,9 +63,9 @@ private extension Workspace {
         navigationEnabled && !NSApp.windows.contains { $0.attachedSheet != nil }
     }
 
-    func navigate(to target: WorkspaceTab, using openWindow: OpenWindowAction) {
+    func navigate(to target: Destination, using openWindow: OpenWindowAction) {
         guard canNavigateNow else { return }
-        tab = target
+        destination = target
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -73,31 +76,13 @@ private struct NavigationMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Group {
-            link(.overview)
-            ForEach(Destination.groups, id: \.title) { group in
-                Divider()
-                ForEach(group.pages) { page in
-                    if page.tabs.count > 1 {
-                        Menu {
-                            ForEach(page.tabs, id: \.self) { tab in link(tab) }
-                        } label: {
-                            Label(tr(page.rawValue), systemImage: page.icon)
-                        }
-                    } else if let tab = page.tabs.first {
-                        link(tab)
-                    }
-                }
+        ForEach(Destination.allCases) { page in
+            Button {
+                model.navigate(to: page, using: openWindow)
+            } label: {
+                Label(tr(page.rawValue), systemImage: model.destination == page ? "checkmark" : page.icon)
             }
-        }
-        .disabled(!model.navigationEnabled)
-    }
-
-    private func link(_ tab: WorkspaceTab) -> some View {
-        Button {
-            model.navigate(to: tab, using: openWindow)
-        } label: {
-            Label(tr(tab.rawValue), systemImage: model.tab == tab ? "checkmark" : tab.destination.icon)
+            .disabled(!model.navigationEnabled)
         }
     }
 }
@@ -137,8 +122,8 @@ private struct MenuControls: View {
         .disabled(!model.navigationEnabled || model.connection.busy)
         Divider()
         Button(tr("Open Hide!")) { openMainWindow() }
-        Menu(tr("Go to")) { NavigationMenu(model: model) }
-            .disabled(!model.navigationEnabled)
+        Divider()
+        NavigationMenu(model: model)
     }
 
     private func openMainWindow() {
