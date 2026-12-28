@@ -471,7 +471,7 @@ struct ImportedServers: View {
             error = nil
             return true
         } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? tr("Unable to save the server library in Keychain.")
+            self.error = tr((error as? LocalizedError)?.errorDescription ?? "Unable to save the server library in Keychain.")
             return false
         }
     }

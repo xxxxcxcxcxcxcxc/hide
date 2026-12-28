@@ -24,10 +24,10 @@
 "%@ · %@ entries" = "%@ · Записей: %@";
 "%@ · MTU %@ bytes" = "%@ · MTU %@ байт";
 "%@, %@ servers" = "%@, серверов: %@";
-"A manual list can hold up to 128 servers, with 512 servers per identity." = "До 128 серверов в ручном списке и до 512 на одну личность.";
 "A missing site response only limits the IP comparison. Check VPN availability in Servers." = "Неполный ответ мешает только сравнению IP. Доступность VPN проверяется в разделе «Серверы».";
 "A named gateway needs protected DNS bootstrap. Enable bootstrap or choose a numeric server." = "Для поиска шлюза нужен защищённый DNS. Разрешите поиск или выберите сервер с числовым IP.";
 "A previous firewall, DNS or carrier route session needs recovery. Use Unlock Internet before retrying." = "Нужно восстановить состояние межсетевого экрана, DNS или маршрутов. Сначала разблокируйте интернет.";
+"A server list can contain up to 512 entries." = "В одном списке может быть до 512 записей.";
 "A split server matched your original IP or showed different exits. Choose another server, Tor or Block in Routing." = "Один из серверов показал ваш исходный IP или разные выходы. Выберите другой VPN, Tor или блокировку в разделе «Маршруты».";
 "A tunnel already uses Hide!’s reserved local interface addresses." = "Адреса интерфейса Hide! уже используются другим туннелем.";
 "Accessing Keychain…" = "Доступ к Связке ключей…";
@@ -540,7 +540,8 @@
 "Starts and stops a local Tor instance with networking disabled." = "Запуск и остановка локального Tor с отключённой сетью.";
 "Subscription" = "Подписка";
 "Subscription URL" = "Ссылка подписки";
-"Subscription exceeds the supported size or server limit (128 per list, 512 per identity). Saved servers were kept." = "Превышен размер подписки или лимит серверов (128 на список, 512 на личность). Список сохранён.";
+"Subscription exceeds %@ MiB. Ask for a smaller list. Saved servers were kept." = "Размер подписки больше %@ МиБ. Запросите у провайдера список меньшего размера. Сохранённые серверы не изменились.";
+"Subscription exceeds %@ entries. Split it into smaller lists. Saved servers were kept." = "В подписке больше %@ записей. Разделите её на несколько списков. Сохранённые серверы не изменились.";
 "Subscription import or validation failed. Saved servers were kept." = "Ошибка импорта или проверки подписки. Список сохранён.";
 "Subscription name" = "Название подписки";
 "Subscription routing" = "Правила подписки";
@@ -584,7 +585,9 @@
 "The carrier route changed or did not match the physical gateway after installation. Unlock Internet and retry." = "Маршрут изменился или не соответствует физическому шлюзу. Разблокируйте интернет и повторите попытку.";
 "The configuration could not be read." = "Не удалось прочитать конфигурацию.";
 "The device-bound link redirected to another origin. Use the provider’s subscription URL." = "Ссылка с привязкой перенаправляет на другой сайт. Используйте адрес провайдера.";
+"The file must contain a nonempty proxies list." = "В файле нужен непустой список proxies.";
 "The helper could not create or transfer the native tunnel descriptor." = "Помощник не смог создать или передать дескриптор туннеля.";
+"The individual configuration exceeds 128 KiB." = "Размер отдельной конфигурации больше 128 КиБ.";
 "The installed carrier host route did not select the physical interface. Unlock Internet and retry." = "Маршрут не использует физический интерфейс. Разблокируйте интернет и повторите попытку.";
 "The installed firewall rules could not be verified." = "Не удалось проверить установленные правила PF.";
 "The link and server credentials are protected by macOS Keychain." = "Ссылка и данные доступа защищены Связкой ключей macOS.";
@@ -603,6 +606,7 @@
 "The saved server library could not be updated safely." = "Не удалось безопасно обновить сохранённые серверы.";
 "The selected VPN could not reach the subscription server. Saved servers were kept." = "У выбранного VPN нет доступа к серверу подписки. Список сохранён.";
 "The selected transport could not be supervised. Use the bundled Lyrebird." = "Не удалось запустить транспорт под контролем приложения. Используйте встроенный Lyrebird.";
+"The server list exceeds 2 MiB." = "Размер списка серверов больше 2 МиБ.";
 "The server must support UDP. Reachability is not verified." = "Сервер должен поддерживать UDP. Доступность не проверена.";
 "The split VPN server failed a required transport check." = "Сервер для отдельных адресов не прошёл обязательную проверку.";
 "The subscription changed during the request." = "Подписка изменилась во время запроса.";
@@ -619,6 +623,8 @@
 "Theme" = "Тема";
 "This Mac → Tor → Speed test" = "Этот Mac → Tor → Замер";
 "This Mac → VPN → Tor → Speed test" = "Этот Mac → VPN → Tor → Замер";
+"This identity can hold up to 32 subscriptions." = "У одной личности может быть до 32 подписок.";
+"This identity would exceed 1,024 servers. Remove a list or use another identity." = "У этой личности будет больше 1024 серверов. Удалите один из списков или смените личность.";
 "This route needs a new selection. No other server will be tried." = "Выберите сервер заново. Другие серверы автоматически не используются.";
 "This subscription link is already saved. Choose its tab to refresh it." = "Ссылка уже сохранена. Откройте вкладку этой подписки для обновления.";
 "Time per server" = "Время на сервер";

@@ -101,7 +101,7 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
             }
             merged.append(imported)
         }
-        guard merged.count <= 128 else { throw MihomoImportError.tooLarge }
+        guard merged.count <= MihomoImport.maxEntries else { throw MihomoImportError.tooManyEntries }
         return merged
     }
 
@@ -145,7 +145,9 @@ struct ImportedNode: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct MihomoImport {
-    static let maxBytes = 131_072
+    static let maxBytes = 2 * 1024 * 1024
+    static let maxEntries = 512
+    static let smallPayloadBytes = 128 * 1024
     let nodes: [ImportedNode]
     let rejected: Int
     let omittedSections: Int
@@ -162,10 +164,11 @@ struct MihomoImport {
         } catch { throw MihomoImportError.invalidYAML }
 
         let document = try mapping(root)
-        guard case .sequence(let proxies) = document["proxies"], !proxies.isEmpty, proxies.count <= 128 else {
+        guard case .sequence(let proxies) = document["proxies"], !proxies.isEmpty else {
             throw MihomoImportError.missingProxies
         }
 
+        guard proxies.count <= maxEntries else { throw MihomoImportError.tooManyEntries }
         let nodes = proxies.compactMap { try? makeEndpoint($0) }
         guard !nodes.isEmpty else { throw MihomoImportError.noSupportedNodes }
         return Self(nodes: nodes, rejected: proxies.count - nodes.count, omittedSections: document.count - 1,
@@ -182,7 +185,7 @@ struct MihomoImport {
             yaml_parser_set_input_string(&parser, start, bytes.count)
             var depth = 0
             var documents = 0
-            for _ in 0..<12_000 {
+            for _ in 0..<65_536 {
                 var event = yaml_event_t()
                 guard yaml_parser_parse(&parser, &event) != 0 else { throw MihomoImportError.invalidYAML }
                 defer { yaml_event_delete(&event) }
@@ -461,14 +464,16 @@ struct MihomoImport {
 }
 
 enum MihomoImportError: LocalizedError {
-    case tooLarge, invalidYAML, unsupportedStructure, missingProxies, noSupportedNodes, unsupportedNode
+    case tooLarge, smallPayloadTooLarge, tooManyEntries, invalidYAML, unsupportedStructure, missingProxies, noSupportedNodes, unsupportedNode
 
     var errorDescription: String? {
         switch self {
-        case .tooLarge: "The file exceeds the 128 KB import limit."
+        case .tooLarge: "The server list exceeds 2 MiB."
+        case .smallPayloadTooLarge: "The individual configuration exceeds 128 KiB."
+        case .tooManyEntries: "A server list can contain up to 512 entries."
         case .invalidYAML: "The file is not a valid single YAML document."
         case .unsupportedStructure: "Duplicate keys, aliases, anchors and deeply nested configurations are unsupported."
-        case .missingProxies: "The file must contain between 1 and 128 entries in a proxies list."
+        case .missingProxies: "The file must contain a nonempty proxies list."
         case .noSupportedNodes, .unsupportedNode:
             "No supported proxies were found. Check the supported import formats in the README."
         }

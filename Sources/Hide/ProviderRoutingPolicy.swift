@@ -134,7 +134,7 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
     /// or Routing response header. The supported selectors are reviewed locally.
     static func happ(_ link: String) -> Self? {
         let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.utf8.count <= MihomoImport.maxBytes else { return nil }
+        guard value.utf8.count <= MihomoImport.smallPayloadBytes else { return nil }
         if value == "happ://routing/off" {
             var result = Self()
             result.omittedRules = 1
@@ -145,7 +145,7 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
               let raw = String(value.dropFirst(prefix.count)).removingPercentEncoding else { return nil }
         let encoded = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         let padded = encoded + String(repeating: "=", count: (4 - encoded.utf8.count % 4) % 4)
-        guard let data = Data(base64Encoded: padded), data.count <= MihomoImport.maxBytes,
+        guard let data = Data(base64Encoded: padded), data.count <= MihomoImport.smallPayloadBytes,
               let profile = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let defaultOrder = "block-direct-proxy"
         let order = (profile["RouteOrder"] as? String ?? defaultOrder).lowercased()

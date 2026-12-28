@@ -5,7 +5,7 @@ import zlib
 /// credentials, remote commands, DNS settings or other server metadata.
 enum AmneziaLink {
     static func decode(_ source: Data) throws -> MihomoImport {
-        guard source.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+        guard source.count <= MihomoImport.smallPayloadBytes else { throw MihomoImportError.smallPayloadTooLarge }
         do {
             let uri = String(decoding: source, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             guard uri.hasPrefix("vpn://") else { throw WireGuardImportError.invalid }
@@ -44,7 +44,7 @@ enum AmneziaLink {
     private static func decompress(_ bytes: Data) throws -> Data {
         guard bytes.count > 4 else { throw WireGuardImportError.invalid }
         let expected = bytes.prefix(4).reduce(0) { $0 * 256 + Int($1) }
-        guard (1...MihomoImport.maxBytes).contains(expected) else { throw WireGuardImportError.invalid }
+        guard (1...MihomoImport.smallPayloadBytes).contains(expected) else { throw WireGuardImportError.invalid }
         var output = Data(count: expected)
         var written = UInt(expected)
         var consumed = UInt(bytes.count - 4)

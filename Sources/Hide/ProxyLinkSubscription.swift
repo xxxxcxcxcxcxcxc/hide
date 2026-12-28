@@ -2,7 +2,8 @@ import Foundation
 
 enum ProxyLinkSubscription {
     static func decode(_ data: Data) throws -> MihomoImport {
-        guard data.count <= MihomoImport.maxBytes, let source = String(data: data, encoding: .utf8) else {
+        guard data.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+        guard let source = String(data: data, encoding: .utf8) else {
             throw MihomoImportError.invalidYAML
         }
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
@@ -25,7 +26,8 @@ enum ProxyLinkSubscription {
         }.filter { !$0.isEmpty }
         let routingLinks = lines.filter { $0.hasPrefix("happ://routing/") }
         let proxyLines = lines.filter { !$0.hasPrefix("happ://routing/") }
-        guard !proxyLines.isEmpty, proxyLines.count <= 128, routingLinks.count <= 4 else { throw MihomoImportError.missingProxies }
+        guard proxyLines.count <= MihomoImport.maxEntries else { throw MihomoImportError.tooManyEntries }
+        guard !proxyLines.isEmpty, routingLinks.count <= 4 else { throw MihomoImportError.missingProxies }
         let routingPolicies = routingLinks.compactMap(ProviderRoutingPolicy.happ)
         // Independent profiles cannot be merged without changing their rule priorities.
         let routing = routingPolicies.first.flatMap { first in

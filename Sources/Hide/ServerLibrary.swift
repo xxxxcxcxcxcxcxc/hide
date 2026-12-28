@@ -35,7 +35,7 @@ struct VPNSubscription: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct ServerLibrary: Codable, Equatable, Sendable {
-    static let maximumServers = 512
+    static let maximumServers = 1024
     var nodes: [ImportedNode] = []
     var subscriptions: [VPNSubscription] = []
     var preferences = VPNPreferences()
@@ -153,9 +153,11 @@ struct ServerLibrary: Codable, Equatable, Sendable {
     }
 
     func validate() throws {
-        guard nodes.count <= Self.maximumServers, subscriptions.count <= 32,
-              manualNodes.count <= 128, subscriptions.allSatisfy({ $0.nodeIDs.count <= 128 }) else {
-            throw MihomoImportError.tooLarge
+        guard subscriptions.count <= 32 else { throw Failure.tooManySubscriptions }
+        guard nodes.count <= Self.maximumServers else { throw Failure.tooManyServers }
+        guard manualNodes.count <= MihomoImport.maxEntries,
+              subscriptions.allSatisfy({ $0.nodeIDs.count <= MihomoImport.maxEntries }) else {
+            throw MihomoImportError.tooManyEntries
         }
         let ids = Set(nodes.map(\.id))
         let members = subscriptions.flatMap(\.nodeIDs)
@@ -168,9 +170,11 @@ struct ServerLibrary: Codable, Equatable, Sendable {
     }
 
     enum Failure: LocalizedError {
-        case changedSubscription, invalidLibrary, duplicateSubscription
+        case changedSubscription, invalidLibrary, duplicateSubscription, tooManySubscriptions, tooManyServers
         var errorDescription: String? {
             switch self {
+            case .tooManyServers: "This identity would exceed 1,024 servers. Remove a list or use another identity."
+            case .tooManySubscriptions: "This identity can hold up to 32 subscriptions."
             case .changedSubscription: "The subscription changed during the request. Refresh it again."
             case .invalidLibrary: "The saved server library could not be updated safely."
             case .duplicateSubscription: "This subscription link is already saved. Choose its tab to refresh it."

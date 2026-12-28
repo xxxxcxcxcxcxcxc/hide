@@ -214,8 +214,8 @@ proxies:
     #expect(merged.count == 2)
     #expect(merged[0].id == nodes[0].id)
     #expect(merged[1] == repeated[1])
-    let tooMany = Array(repeating: nodes[1], count: 128)
-    #expect(throws: MihomoImportError.tooLarge) {
+    let tooMany = Array(repeating: nodes[1], count: MihomoImport.maxEntries)
+    #expect(throws: MihomoImportError.tooManyEntries) {
         try ImportedNode.merging(tooMany, with: [repeated[0]])
     }
 }
@@ -402,4 +402,73 @@ func amneziaPacketEngineContactsOnlyLocalFixture() async throws {
         _ = await task.result
         #expect(largest >= 100)
     }
+}
+
+@Test func largeSubscriptionImportsYAMLAndRefreshesTheWholeList() throws {
+    let count = MihomoImport.maxEntries
+    let entries = (1...count).map { index in
+        "  - {name: Node \(index), type: vless, server: r\(index).example, port: 443, uuid: 8fa00acf-56a2-42d2-8e90-27720be0f052, tls: true, udp: true}"
+    }
+    let source = "proxies:\n" + entries.joined(separator: "\n") + "\n# " + String(repeating: "x", count: 100_000)
+    #expect(source.utf8.count > 128 * 1024)
+    let result = try SubscriptionDownload.decode(Data(source.utf8))
+    #expect(result.nodes.count == count)
+    let list = VPNSubscription(name: "Large", address: "https://provider.example/list")
+    var library = ServerLibrary(subscriptions: [list])
+    try library.refresh(list, incoming: result.nodes)
+    try library.validate()
+    let ids = library.nodes.map(\.id)
+    library.preferences.tcp = ids.last
+    library.nodes[0].options["udp"] = .flag(false)
+    let next = try SubscriptionDownload.decode(Data(source.utf8))
+    try library.refresh(library.subscriptions[0], incoming: next.nodes)
+    try library.validate()
+    #expect(library.nodes.map(\.id) == ids)
+    #expect(!library.nodes[0].supportsUDP)
+    #expect(library.preferences.tcp == ids.last)
+    #expect(throws: MihomoImportError.tooManyEntries) {
+        try SubscriptionDownload.decode(Data(("proxies:\n" + (entries + [entries[0]]).joined(separator: "\n")).utf8))
+    }
+}
+
+@Test func largeSubscriptionImportsPlainAndEncodedLinks() throws {
+    let lines = (1...MihomoImport.maxEntries).map {
+        "vless://8fa00acf-56a2-42d2-8e90-27720be0f052@r\($0).example:443?security=tls#relay-\($0)"
+    }
+    let plain = Data(lines.joined(separator: "\n").utf8)
+    for payload in [plain, plain.base64EncodedData()] {
+        let list = try SubscriptionDownload.decode(payload)
+        #expect(list.nodes.count == lines.count)
+    }
+    #expect(throws: MihomoImportError.tooManyEntries) {
+        try SubscriptionDownload.decode(Data((lines + [lines[0]]).joined(separator: "\n").utf8))
+    }
+}
+
+@Test func largeSubscriptionImportsXrayBeyondBothOldLimits() throws {
+    let configs = (1...200).map { index in
+        """
+        {"remarks":"Relay \(index)","metadata":"\(String(repeating: "a", count: 600))","outbounds":[
+        {"protocol":"vless","settings":{"address":"r\(index).example","port":443,"id":"8fa00acf-56a2-42d2-8e90-27720be0f052"},
+        "streamSettings":{"network":"tcp","security":"tls"}}]}
+        """
+    }
+    let payload = Data(("[" + configs.joined(separator: ",") + "]").utf8)
+    #expect(payload.count > 128 * 1024)
+    let imported = try SubscriptionDownload.decode(payload)
+    #expect(imported.nodes.count == 200)
+}
+
+@Test @MainActor func subscriptionLimitMessagesIdentifyTheFailingLimit() throws {
+    let errors: [Error] = [MihomoImportError.tooLarge, MihomoImportError.tooManyEntries,
+                           ServerLibrary.Failure.tooManyServers, ServerLibrary.Failure.tooManySubscriptions]
+    let messages = errors.map { SubscriptionImport.message(for: $0) }
+    #expect(Set(messages).count == errors.count)
+    #expect(SubscriptionImport.message(for: SubscriptionDownloadError.tooLarge) == messages[0])
+    #expect(throws: MihomoImportError.tooLarge) {
+        try SubscriptionDownload.decode(Data(count: MihomoImport.maxBytes + 1))
+    }
+    let node = try #require(try MihomoImport.decode(Data(sample.utf8)).nodes.first)
+    let library = ServerLibrary(nodes: Array(repeating: node, count: ServerLibrary.maximumServers + 1))
+    #expect(throws: ServerLibrary.Failure.tooManyServers) { try library.validate() }
 }

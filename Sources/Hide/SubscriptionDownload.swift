@@ -117,6 +117,7 @@ enum SubscriptionDownload {
         }
         if let xray = try XraySubscription.decodeIfPresent(data) { return xray }
         do { return try MihomoImport.decode(data) }
+        catch MihomoImportError.tooManyEntries { throw MihomoImportError.tooManyEntries }
         catch { return try ProxyLinkSubscription.decode(data) }
     }
 
@@ -240,6 +241,7 @@ enum SubscriptionDownload {
         let statusDescriptor = status.fileHandleForReading.fileDescriptor
         guard fcntl(descriptor, F_SETFL, O_NONBLOCK) != -1,
               fcntl(statusDescriptor, F_SETFL, O_NONBLOCK) != -1 else { throw SubscriptionDownloadError.failed }
+        let responseLimit = subscription ? MihomoImport.maxBytes : MihomoImport.smallPayloadBytes
         var body = Data()
         var httpData = Data()
         var buffer = [UInt8](repeating: 0, count: 8192)
@@ -259,7 +261,7 @@ enum SubscriptionDownload {
             try drainStatus()
             let count = read(descriptor, &buffer, buffer.count)
             if count > 0 {
-                guard body.count + count <= MihomoImport.maxBytes else { throw SubscriptionDownloadError.tooLarge }
+                guard body.count + count <= responseLimit else { throw SubscriptionDownloadError.tooLarge }
                 body.append(contentsOf: buffer.prefix(count))
             } else if count == 0 {
                 break

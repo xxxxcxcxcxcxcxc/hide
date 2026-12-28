@@ -131,7 +131,11 @@ struct SubscriptionImport: Identifiable {
         case SubscriptionDownloadError.deviceRedirect:
             return tr("The device-bound link redirected to another origin. Use the provider’s subscription URL.")
         case SubscriptionDownloadError.tooLarge, MihomoImportError.tooLarge:
-            return tr("Subscription exceeds the supported size or server limit (128 per list, 512 per identity). Saved servers were kept.")
+            return tr("Subscription exceeds %@ MiB. Ask for a smaller list. Saved servers were kept.", MihomoImport.maxBytes / 1_048_576)
+        case MihomoImportError.tooManyEntries:
+            return tr("Subscription exceeds %@ entries. Split it into smaller lists. Saved servers were kept.", MihomoImport.maxEntries)
+        case MihomoImportError.smallPayloadTooLarge:
+            return tr("The individual configuration exceeds 128 KiB.")
         case let error as URLError where [.secureConnectionFailed, .serverCertificateHasBadDate,
                                           .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
                                           .serverCertificateNotYetValid, .clientCertificateRejected,
@@ -155,7 +159,7 @@ struct SubscriptionImport: Identifiable {
         case VaultError.unavailable:
             return tr("macOS Keychain access was unavailable. Saved servers were kept.")
         case let error as ServerLibrary.Failure:
-            return error.errorDescription ?? tr("The subscription changed during the request.")
+            return tr(error.errorDescription ?? "The subscription changed during the request.")
         default:
             return tr("Subscription import or validation failed. Saved servers were kept.")
         }

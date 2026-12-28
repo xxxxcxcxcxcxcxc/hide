@@ -3,7 +3,7 @@ import Yams
 
 enum WireGuardImport {
     static func decode(_ source: Data, extra: [String: String] = [:]) throws -> MihomoImport {
-        guard source.count <= MihomoImport.maxBytes else { throw MihomoImportError.tooLarge }
+        guard source.count <= MihomoImport.smallPayloadBytes else { throw MihomoImportError.smallPayloadTooLarge }
         guard let text = String(data: source, encoding: .utf8) else { throw WireGuardImportError.invalid }
         let sections = try parse(text)
         var endpoint = try peer(sections.peer)

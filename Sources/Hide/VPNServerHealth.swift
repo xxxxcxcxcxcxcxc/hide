@@ -191,9 +191,10 @@ enum VPNServerHealth {
             if let check = reused[request.node.id] { await counter.record(check) }
         }
         if requested.isEmpty { return all.compactMap { reused[$0.node.id] } }
-        try prepareDescriptors(for: requested.count, parallel: settings.mode == .parallel)
-        let numeric = requested.filter { TransportRoute.isNumeric($0.node.server) }
-        let named = requested.filter { !TransportRoute.isNumeric($0.node.server) }
+        // A single subscription can still run together. Bound simultaneous
+        // listeners across multiple subscriptions to the previous engine budget.
+        let batchSize = min(requested.count, MihomoImport.maxEntries)
+        try prepareDescriptors(for: batchSize, parallel: settings.mode == .parallel)
 
         @Sendable func run(_ group: [Request]) async throws -> [Check] {
             try await scanGroup(group, candidates: candidates, engine: engine, resolver: resolver,
@@ -201,16 +202,23 @@ enum VPNServerHealth {
                 isRunning: isRunning, progress: counter)
         }
 
-        // A slow hostname must not hold back servers with known addresses.
-        let checks: [Check]
-        if settings.mode == .parallel, !numeric.isEmpty, !named.isEmpty {
-            async let direct = run(numeric)
-            async let resolved = run(named)
-            checks = try await direct + resolved
-        } else {
-            checks = try await run(requested)
+        for start in stride(from: 0, to: requested.count, by: batchSize) {
+            try Task.checkCancellation()
+            guard await isRunning() else { throw CancellationError() }
+            let batch = Array(requested[start..<min(start + batchSize, requested.count)])
+            let numeric = batch.filter { TransportRoute.isNumeric($0.node.server) }
+            let named = batch.filter { !TransportRoute.isNumeric($0.node.server) }
+            // A slow hostname must not hold back servers with known addresses.
+            let checks: [Check]
+            if settings.mode == .parallel, !numeric.isEmpty, !named.isEmpty {
+                async let direct = run(numeric)
+                async let resolved = run(named)
+                checks = try await direct + resolved
+            } else {
+                checks = try await run(batch)
+            }
+            for check in checks { reused[check.id] = check }
         }
-        for check in checks { reused[check.id] = check }
         return all.compactMap { reused[$0.node.id] }
     }
 

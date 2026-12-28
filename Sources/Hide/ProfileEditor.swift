@@ -298,8 +298,10 @@ struct ImportProfile: View {
             model.serverRevision += 1
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()
-        } catch MihomoImportError.tooLarge {
-            self.error = tr("A manual list can hold up to 128 servers, with 512 servers per identity.")
+        } catch let failure as MihomoImportError {
+            self.error = tr(failure.localizedDescription)
+        } catch let failure as ServerLibrary.Failure {
+            self.error = tr(failure.localizedDescription)
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }

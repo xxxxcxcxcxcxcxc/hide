@@ -24,7 +24,7 @@ enum XraySubscription {
         } else {
             return nil
         }
-        guard configs.count <= 128 else { throw MihomoImportError.tooLarge }
+        guard configs.count <= MihomoImport.maxEntries else { throw MihomoImportError.tooManyEntries }
 
         var nodes: [ImportedNode] = []
         var rejected = 0
@@ -73,7 +73,7 @@ enum XraySubscription {
                     }) { continue }
                     node.sourceTag = tag
                     nodes.append(node)
-                    guard nodes.count <= 128 else { throw MihomoImportError.tooLarge }
+                    guard nodes.count <= MihomoImport.maxEntries else { throw MihomoImportError.tooManyEntries }
                 }
             }
             if let remarks, nodes.count - firstNode > 1 {
