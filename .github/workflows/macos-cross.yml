@@ -1,0 +1,63 @@
+name: macOS ARM64 packaging fallback
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing macOS tag to package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Cross-compile for Apple Silicon
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ inputs.tag }}
+      - name: Verify source and target
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$SOURCE_TAG^{commit}")"
+          git log -1 --format='%H %s'
+          swift package resolve --force-resolved-versions
+      - name: Target arm64 in the packaging scripts
+        run: |
+          # Older tags assume host and target CPUs match. Change only the build
+          # target and host check. Keep engine hashes and all app sources intact.
+          sed -i '' 's/swift build -c/swift build --arch arm64 -c/g' scripts/build-app.sh
+          # shellcheck disable=SC2016
+          sed -i '' 's/\[\[ "$(uname -m)" == arm64 \]\]/[[ "$HIDE_TARGET" == arm64 ]]/' scripts/prepare-mihomo.sh
+          git diff -- scripts
+          git diff --exit-code -- Sources Tests Package.swift Package.resolved
+      - name: Build, verify and mount the installer
+        env:
+          HIDE_CONFIGURATION: release
+          HIDE_TARGET: arm64
+        run: |
+          ./scripts/build-app.sh --package-only
+          for binary in MacOS/Hide Helpers/HideTUNWorker Resources/Engines/mihomo Resources/Engines/Tor/tor/tor; do
+            lipo -verify_arch arm64 ".build/packaged/Hide.app/Contents/$binary"
+          done
+          ./scripts/build-dmg.sh
+          cd .build/packaged
+          ditto -c -k --keepParent Hide.app Hide-macOS-arm64.zip
+          ditto -x -k Hide-macOS-arm64.zip "$RUNNER_TEMP/verify"
+          codesign --verify --deep --strict "$RUNNER_TEMP/verify/Hide.app"
+          shasum -a 256 Hide-macOS-arm64.zip > Hide-macOS-arm64.zip.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Hide-macOS-arm64
+          path: |
+            .build/packaged/Hide-macOS-arm64.zip*
+            .build/packaged/Hide-macOS-arm64.dmg*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
