@@ -62,7 +62,7 @@ For selected addresses, you can choose a different VPN, use Tor over VPN or bloc
 
 ### Subscriptions
 
-Hide! accepts Mihomo YAML, Xray/Happ JSON, VLESS and Hysteria2 links, WireGuard and Amnezia configurations. A subscription can be up to **2 MiB** and contain **512 entries**. Each identity can store **1,024 servers** across up to 32 subscriptions and a manual list.
+Hide! accepts Mihomo YAML, Xray/Happ JSON, VLESS and Hysteria2 links, WireGuard and Amnezia configurations. A subscription can be up to **32 MiB** and contain **512 entries**. Each identity can store **1,024 servers** across up to 32 subscriptions and a manual list.
 
 The first download uses the current network after confirmation. Daily refresh is opt-in and uses a saved VPN. If a refresh fails, Hide! keeps the saved servers. [Import formats and refresh behavior](docs/GUIDE.md#preview-import-formats)
 
@@ -104,12 +104,3 @@ Pushes to `main` produce temporary build artifacts. Version tags such as `v0.5.0
 ## Contributing
 
 Use synthetic profiles and reserved addresses in reports. Remove subscription URLs, keys, private bridge lines and real IPs from logs and screenshots. Read the [contributor notes](AGENTS.md), [connection design](docs/connections.md) and [component licenses](docs/GUIDE.md#components-and-licensing). The project license is still undecided.
-
-<details>
-<summary><b>iOS design study</b></summary>
-
-Only the macOS client runs a tunnel. The [interactive iPhone mockup](.design/concepts/Hide-iOS.html) uses sample data. Download the HTML and open it locally to explore the four screens.
-
-![iPhone concept showing the overview, VPN server picker and route details](.design/concepts/Hide-iOS.png)
-
-</details>

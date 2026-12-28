@@ -17,3 +17,7 @@ xcuserdata/
 *.log
 
 /Hide.xcodeproj/
+
+/.design/concepts/Hide-iOS.*
+/windows/**/bin/
+/windows/**/obj/
