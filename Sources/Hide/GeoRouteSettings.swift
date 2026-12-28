@@ -50,19 +50,19 @@ struct GeoRouteSettings: View {
     var body: some View {
         let locations = GeoLocation.lookup(nodes.map(\.server))
         VStack(alignment: .leading, spacing: 12) {
-            Label("GeoIP & GeoSite", systemImage: "globe").font(.headline)
+            Label(tr("GeoIP & GeoSite"), systemImage: "globe").font(.headline)
             let flagged = nodes.filter { exitComparisons[$0.id]?.warning == true }
             if !flagged.isEmpty {
-                Label("Possible destination routing or bypass", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Label(tr("Possible destination routing or bypass"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 ForEach(flagged) { node in evidence(node) }
-                Text("Each site reports the IP it saw through this server. Different exits alone cannot prove a bypass.")
+                Text(tr("Each site reports the IP it saw through this server. Different exits alone cannot prove a bypass."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             let others = nodes.filter { exitComparisons[$0.id]?.warning != true && details[$0.id]?.isEmpty == false }
             if !others.isEmpty {
-                DisclosureGroup("Exit IPs by server (\(others.count))") {
+                DisclosureGroup(tr("Exit IPs by server (%@)", others.count)) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("A missing site response only limits the IP comparison. Check VPN availability in Servers.")
+                        Text(tr("A missing site response only limits the IP comparison. Check VPN availability in Servers."))
                             .font(.callout).foregroundStyle(.secondary)
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(others) { node in
@@ -73,71 +73,71 @@ struct GeoRouteSettings: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
             }
-            Text("Enter addresses or import a list. Choose another VPN, Tor over VPN or Block. Tor blocks matching UDP. Direct access requires Unlock Internet.")
+            Text(tr("Enter addresses or import a list. Choose another VPN, Tor over VPN or Block. Tor blocks matching UDP. Direct access requires Unlock Internet."))
                 .font(.callout).foregroundStyle(.secondary)
             if identity.profile.policy.tcp.usesTor {
-                Text("Choose a VPN profile to apply destination rules. Tor profiles already send all TCP through Tor.").font(.callout)
+                Text(tr("Choose a VPN profile to apply destination rules. Tor profiles already send all TCP through Tor.")).font(.callout)
             }
             if let saved {
                 if saved.provider == nil { entries(saved.domains + saved.networks) }
-                LabeledContent("Saved lists", value: "\(saved.networks.count) networks · \(saved.domains.count) domains")
+                LabeledContent(tr("Saved lists"), value: tr("%@ networks · %@ domains", saved.networks.count, saved.domains.count))
                 if let provider = saved.provider {
-                    LabeledContent("Saved policy", value: provider.name)
-                    LabeledContent("Assigned servers", value: "\(saved.serverIDs.count)")
-                    DisclosureGroup("Saved destination routes") {
+                    LabeledContent(tr("Saved policy"), value: VPNSubscription.safeName(provider.name))
+                    LabeledContent(tr("Assigned servers"), value: "\(saved.serverIDs.count)")
+                    DisclosureGroup(tr("Saved destination routes")) {
                         ForEach(provider.policy.targets, id: \.self) { target in
                             let id = provider.assignments[target]
                             let tor = provider.torTargets?.contains(target) == true
-                            let route = tor ? "Tor over VPN · UDP blocked" : id == nil ? "Block" :
-                                nodes.first { $0.id == id }?.displayName ?? "Unavailable"
+                            let route = tor ? tr("Tor over VPN · UDP blocked") : id == nil ? tr("Block") :
+                                nodes.first { $0.id == id }?.displayName ?? tr("Unavailable")
                             LabeledContent(target, value: route)
                             entries(provider.policy.rules.filter { $0.target == target }.flatMap(\.entries))
                         }
                     }
-                    Button("Edit saved policy…") { review(provider) }
+                    Button(tr("Edit saved policy…")) { review(provider) }
                 } else if saved.usesTor {
-                    LabeledContent("Current route", value: "Tor over VPN · UDP blocked")
+                    LabeledContent(tr("Current route"), value: tr("Tor over VPN · UDP blocked"))
                 } else if let id = saved.serverID {
-                    LabeledContent("Current route", value: nodes.first { $0.id == id }?.presentation(in: locations).summary ?? "Server unavailable")
+                    LabeledContent(tr("Current route"), value: nodes.first { $0.id == id }?.presentation(in: locations).summary ?? tr("Server unavailable"))
                 } else {
-                    LabeledContent("Current route", value: "Block")
+                    LabeledContent(tr("Current route"), value: tr("Block"))
                 }
             }
             if (saved != nil && saved?.provider == nil) || pending != nil {
-                routePicker("Route matches to", selection: $selected, locations: locations)
+                routePicker(tr("Route matches to"), selection: $selected, locations: locations)
                     .frame(maxWidth: 420)
             }
-            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            if let message { Text(tr(message)).font(.callout).foregroundStyle(.secondary) }
             ViewThatFits(in: .horizontal) {
                 HStack { actions }
                 VStack(alignment: .leading) { actions }
             }
             if entering {
-                Text("One IP address, CIDR, domain or +.domain suffix per line. Saving replaces the current list.")
+                Text(tr("One IP address, CIDR, domain or +.domain suffix per line. Saving replaces the current list."))
                     .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $destinations).font(.body.monospaced()).frame(height: 110)
-                    .accessibilityLabel("IP addresses and domains")
+                    .accessibilityLabel(tr("IP addresses and domains"))
                 HStack {
-                    Button("Review addresses") {
+                    Button(tr("Review addresses")) {
                         do {
                             let data = try GeoRoutes.destinationList(destinations)
                             let routes = try GeoRoutes(data: data, serverID: nil)
                             pending = data
                             providerDraft = nil
                             selected = .block
-                            message = "\(routes.networks.count) networks · \(routes.domains.count) domains. Choose a route and save."
+                            message = tr("%@ networks · %@ domains. Choose a route and save.", routes.networks.count, routes.domains.count)
                             destinations = ""
                             entering = false
                         } catch { message = error.localizedDescription }
                     }.disabled(destinations.isEmpty)
-                    Button("Cancel") { entering = false; destinations = ""; message = nil }
+                    Button(tr("Cancel")) { entering = false; destinations = ""; message = nil }
                 }
             }
             if subscriptions.contains(where: { $0.providerRouting != nil }) || providerDraft != nil {
                 Divider()
                 subscriptionRoutes(locations: locations)
             }
-            Text("Domains require DNS visibility. Apps using their own encrypted DNS may match IP rules only.")
+            Text(tr("Domains require DNS visibility. Apps using their own encrypted DNS may match IP rules only."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(loading)
@@ -182,12 +182,12 @@ struct GeoRouteSettings: View {
                     pending = bytes
                     providerDraft = nil
                     if saved?.provider != nil { selected = .block }
-                    message = "\(count) entries ready. Save to replace the current list."
+                    message = tr("%@ entries ready. Save to replace the current list.", count)
                 } catch { pending = nil; message = error.localizedDescription }
             }
         }
-        .confirmationDialog("Clear this identity’s routing lists?", isPresented: $clearing) {
-            Button("Clear lists", role: .destructive) { save(clear: true) }
+        .confirmationDialog(tr("Clear this identity’s routing lists?"), isPresented: $clearing) {
+            Button(tr("Clear lists"), role: .destructive) { save(clear: true) }
         }
     }
 
@@ -197,20 +197,20 @@ struct GeoRouteSettings: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button(saved == nil ? "Import lists…" : "Replace lists…") { importing = true }
-        Button("Enter addresses…") { entering = true }
+        Button(saved == nil ? tr("Import lists…") : tr("Replace lists…")) { importing = true }
+        Button(tr("Enter addresses…")) { entering = true }
         if pending != nil || (saved?.provider == nil && selected != savedChoice) {
-            Button("Save rule") { save() }.buttonStyle(.borderedProminent)
-            Button("Cancel") { pending = nil; selected = savedChoice; message = nil }
+            Button(tr("Save rule")) { save() }.buttonStyle(.borderedProminent)
+            Button(tr("Cancel")) { pending = nil; selected = savedChoice; message = nil }
         }
         if loading { ProgressView().controlSize(.small) }
         if saved != nil || message != nil {
-            Button("Clear…", role: .destructive) { clearing = true }
+            Button(tr("Clear…"), role: .destructive) { clearing = true }
         }
     }
 
     private func entries(_ values: [String]) -> some View {
-        DisclosureGroup("Matched destinations (\(values.count))") {
+        DisclosureGroup(tr("Matched destinations (%@)", values.count)) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(values.indices, id: \.self) { index in
@@ -224,12 +224,12 @@ struct GeoRouteSettings: View {
     private func evidence(_ node: ImportedNode) -> some View {
         let observations = details[node.id] ?? []
         let replies = observations.compactMap(\.address)
-        let summary = exitComparisons[node.id]?.rawValue ??
-            (replies.isEmpty ? "No exit IP reported" : "Only one site replied")
+        let summary = exitComparisons[node.id].map { tr($0.rawValue) } ??
+            (replies.isEmpty ? tr("No exit IP reported") : tr("Only one site replied"))
         return DisclosureGroup {
             ForEach(observations, id: \.target) { reply in
                 LabeledContent(reply.target.domain) {
-                    Text(reply.address ?? "Site unavailable").monospacedDigit().textSelection(.enabled)
+                    Text(reply.address ?? tr("Site unavailable")).monospacedDigit().textSelection(.enabled)
                         .foregroundStyle(reply.address == nil ? Color.secondary : Color.primary)
                 }.font(.callout).padding(.vertical, 3)
             }
@@ -254,15 +254,15 @@ struct GeoRouteSettings: View {
 
     private func routePicker(_ title: String, selection: Binding<Choice>, locations: [String: GeoPlace]) -> some View {
         Picker(title, selection: selection) {
-            Text("Block").tag(Choice.block)
-            Text("Tor over VPN").tag(Choice.tor)
+            Text(tr("Block")).tag(Choice.block)
+            Text(tr("Tor over VPN")).tag(Choice.tor)
             if let id = selection.wrappedValue.server, !nodes.contains(where: { $0.id == id }) {
-                Text("Unavailable").tag(Choice.vpn(id))
+                Text(tr("Unavailable")).tag(Choice.vpn(id))
             }
             ForEach(nodes) { node in
                 let source = subscriptions.first { $0.nodeIDs.contains(node.id) }
-                let sourceLabel = source.map { $0.name + " · " } ?? ""
-                let evidence = exitComparisons[node.id]?.rawValue ?? "Unchecked"
+                let sourceLabel = source.map { $0.displayName + " · " } ?? ""
+                let evidence = exitComparisons[node.id].map { tr($0.rawValue) } ?? tr("Unchecked")
                 Text(node.presentation(in: locations).summary + " · " + sourceLabel + evidence).tag(Choice.vpn(node.id))
                     .disabled((identity.profile.policy.udp && !node.supportsUDP) || exitComparisons[node.id]?.warning == true)
             }
@@ -271,33 +271,33 @@ struct GeoRouteSettings: View {
 
     private func subscriptionRoutes(locations: [String: GeoPlace]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Subscription routing", systemImage: "arrow.triangle.branch").font(.headline)
-            Text("Review supplied domain and IP lists in order. Choose a VPN server, Tor over VPN or Block for each target. Unmatched traffic uses your profile.")
+            Label(tr("Subscription routing"), systemImage: "arrow.triangle.branch").font(.headline)
+            Text(tr("Review supplied domain and IP lists in order. Choose a VPN server, Tor over VPN or Block for each target. Unmatched traffic uses your profile."))
                 .font(.callout).foregroundStyle(.secondary)
             if !exitComparisons.isEmpty {
-                Text("Exit comparisons cover the two sites tested in Servers. Matching IPs cannot rule out other destination rules.")
+                Text(tr("Exit comparisons cover the two sites tested in Servers. Matching IPs cannot rule out other destination rules."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Menu("Choose subscription…") {
+            Menu(tr("Choose subscription…")) {
                 ForEach(subscriptions.filter { $0.providerRouting != nil }) { subscription in
                     if let policy = subscription.providerRouting {
-                        Button("\(subscription.name) · \(policy.ruleCount) entries") { review(subscription, policy: policy) }
+                        Button(tr("%@ · %@ entries", subscription.displayName, policy.ruleCount)) { review(subscription, policy: policy) }
 
                     }
                 }
             }
             if let draft = providerDraft {
-                Text(draft.name).font(.subheadline.bold()).lineLimit(1)
-                Text("\(draft.policy.ruleCount) entries · \(draft.policy.omittedRules) unsupported or default rules skipped")
+                Text(VPNSubscription.safeName(draft.name)).font(.subheadline.bold()).lineLimit(1)
+                Text(tr("%@ entries · %@ unsupported or default rules skipped", draft.policy.ruleCount, draft.policy.omittedRules))
                     .font(.caption).foregroundStyle(.secondary)
                 if let tags = draft.policy.geoTags {
-                    Text("Named lists · " + tags.joined(separator: " · ")).font(.caption)
+                    Text(tr("Named lists · ") + tags.joined(separator: " · ")).font(.caption)
                 }
                 ForEach(draft.policy.targets, id: \.self) { target in
                     HStack(spacing: 12) {
                         Text(target).lineLimit(1).help(target)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        routePicker("Route " + target, selection: Binding(
+                        routePicker(tr("Route ") + target, selection: Binding(
                             get: { choices[target] ?? .block }, set: { choices[target] = $0 }
                         ), locations: locations)
                         .labelsHidden().frame(maxWidth: 360)
@@ -306,14 +306,14 @@ struct GeoRouteSettings: View {
                     entries(draft.policy.rules.filter { $0.target == target }.flatMap(\.entries))
                 }
                 HStack {
-                    Button("Apply routing policy") { saveProvider(draft) }.buttonStyle(.borderedProminent)
+                    Button(tr("Apply routing policy")) { saveProvider(draft) }.buttonStyle(.borderedProminent)
                         .disabled(identity.profile.policy.tcp.usesTor || draft.policy.rules.isEmpty)
-                    Button("Cancel") { providerDraft = nil; choices = [:]; message = nil }
+                    Button(tr("Cancel")) { providerDraft = nil; choices = [:]; message = nil }
                 }
-                Text("Saved rules replace your current GeoIP and GeoSite lists. Refreshes need a new review. Up to two physical VPN carriers are allowed.")
+                Text(tr("Saved rules replace your current GeoIP and GeoSite lists. Refreshes need a new review. Up to two physical VPN carriers are allowed."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("Named lists need local data. Import trusted IP networks or domains above. Provider rules cannot reveal hidden server routing.")
+            Text(tr("Named lists need local data. Import trusted IP networks or domains above. Provider rules cannot reveal hidden server routing."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -336,7 +336,7 @@ struct GeoRouteSettings: View {
                 defaults[target] = node.id
             }
         }
-        review(.init(name: subscription.name, policy: policy, assignments: defaults))
+        review(.init(name: subscription.displayName, policy: policy, assignments: defaults))
     }
 
     private func saveProvider(_ draft: GeoRoutes.ProviderSelection) {
@@ -359,7 +359,7 @@ struct GeoRouteSettings: View {
                 pending = nil
                 providerDraft = nil
                 selected = .block
-                message = "Subscription routing policy saved."
+                message = tr("Subscription routing policy saved.")
             } catch { message = error.localizedDescription }
         }
     }

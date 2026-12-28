@@ -278,8 +278,8 @@ struct Globe: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain).padding(12)
-                .help("Recenter globe")
-                .accessibilityLabel("Recenter globe")
+                .help(tr("Recenter globe"))
+                .accessibilityLabel(tr("Recenter globe"))
             }
         }
         .clipShape(CutPanel())

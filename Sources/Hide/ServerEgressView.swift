@@ -32,18 +32,18 @@ struct ServerEgressView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Exit IPs by destination", systemImage: "globe").font(.title2.bold())
+            Label(tr("Exit IPs by destination"), systemImage: "globe").font(.title2.bold())
             VStack(alignment: .leading, spacing: 4) {
                 ImportedServerLabel(presentation: node.presentation(in: GeoLocation.lookup([node.server])))
-                Text("Gateway: \(node.server)")
+                Text(tr("Gateway: %@", node.server))
                     .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            Text("Compare what Russian and international HTTPS sites see through this server. Each site receives the exit IP for its own request. These checks use a private VPN listener with system routing unchanged.")
+            Text(tr("Compare what Russian and international HTTPS sites see through this server. Each site receives the exit IP for its own request. These checks use a private VPN listener with system routing unchanged."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !TransportRoute.isNumeric(node.server) {
-                Toggle("Allow encrypted DNS bootstrap for the gateway", isOn: $allowBootstrap)
+                Toggle(tr("Allow encrypted DNS bootstrap for the gateway"), isOn: $allowBootstrap)
                     .disabled(engine != nil)
-                Text("Gateway name resolution can use the current network. Destination requests use the selected VPN.")
+                Text(tr("Gateway name resolution can use the current network. Destination requests use the selected VPN."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
@@ -53,16 +53,16 @@ struct ServerEgressView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 16) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(target.domain).font(.callout.weight(.medium))
-                        Text(target.region).font(.caption).foregroundStyle(.secondary)
+                        Text(tr(target.region)).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 3) {
                         if let address = result?.address {
                             Text(address).font(.callout.monospaced()).textSelection(.enabled)
-                            Text(locations[address]?.country ?? "Location unknown")
+                            Text(locations[address]?.country ?? tr("Location unknown"))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text(result != nil ? "No verified reply" : engine == nil ? "Not tested" : "Checking…")
+                            Text(result != nil ? tr("No verified reply") : engine == nil ? tr("Not tested") : tr("Checking…"))
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }.lineLimit(1).truncationMode(.middle)
@@ -71,23 +71,23 @@ struct ServerEgressView: View {
             if let observations {
                 let replies = observations.compactMap(\.address)
                 let evidence = EgressProbe.Comparison.assess(observations, original: originalIP)
-                Text(evidence?.rawValue ?? "Insufficient replies to compare")
+                Text(evidence.map { tr($0.rawValue) } ?? tr("Insufficient replies to compare"))
                     .font(.headline).foregroundStyle(evidence?.warning == true ? Color.orange : Color.primary)
-                Text("\(replies.count) of \(EgressTarget.all.count) sites returned an address. Results apply to these requests only.")
+                Text(tr("%@ of %@ sites returned an address. Results apply to these requests only.", replies.count, EgressTarget.all.count))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if !message.isEmpty { Text(message).font(.callout).fixedSize(horizontal: false, vertical: true) }
+            if !message.isEmpty { Text(tr(message)).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if !locations.isEmpty { Text(GeoLocation.attribution).font(.caption2).foregroundStyle(.secondary) }
             Divider()
             HStack {
                 if engine != nil {
                     ProgressView().controlSize(.small)
                     Spacer()
-                    Button("Cancel") { engine = nil; message = "Cancelled" }.keyboardShortcut(.cancelAction)
+                    Button(tr("Cancel")) { engine = nil; message = tr("Cancelled") }.keyboardShortcut(.cancelAction)
                 } else {
-                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(tr("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check exit IPs") {
+                    Button(PinnedMihomo.bundled == nil ? tr("Choose Mihomo and check…") : tr("Check exit IPs")) {
                         if let bundled = PinnedMihomo.bundled { begin(bundled) } else { choosing = true }
                     }.buttonStyle(.borderedProminent)
                 }
@@ -114,9 +114,9 @@ struct ServerEgressView: View {
                 observations = result
                 onResult(result)
             } catch ServerDNS.Failure.missingBootstrap {
-                if !Task.isCancelled { message = "A named gateway needs protected DNS bootstrap. Enable bootstrap or choose a numeric server." }
+                if !Task.isCancelled { message = tr("A named gateway needs protected DNS bootstrap. Enable bootstrap or choose a numeric server.") }
             } catch {
-                if !Task.isCancelled { message = "Unable to complete the selected server check." }
+                if !Task.isCancelled { message = tr("Unable to complete the selected server check.") }
             }
         }
     }

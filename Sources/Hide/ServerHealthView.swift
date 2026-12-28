@@ -43,18 +43,18 @@ struct ServerHealthView: View {
     }
 
     private var status: String {
-        if run != nil { return "Checking servers" }
-        if !finished { return "Checks paused" }
+        if run != nil { return tr("Checking servers") }
+        if !finished { return tr("Checks paused") }
         let timeouts = results.values.filter(\.timedOut).count
-        return timeouts == 0 ? "Checks complete" : "Checks complete · \(timeouts) timed out"
+        return timeouts == 0 ? tr("Checks complete") : tr("Checks complete · %@ timed out", timeouts)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Server checks", systemImage: "waveform.path.ecg").font(.title2.bold())
+            Label(tr("Server checks"), systemImage: "waveform.path.ecg").font(.title2.bold())
             Text(listName).font(.headline).lineLimit(1).truncationMode(.middle)
             Text(identity.scanSettings.summary).font(.callout.weight(.medium))
-            Text("Checks HTTPS and UDP through each server. Exit IP comparisons are optional. Gateway names may need encrypted DNS on the current network.")
+            Text(tr("Checks HTTPS and UDP through each server. Exit IP comparisons are optional. Gateway names may need encrypted DNS on the current network."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ProgressView(value: Double(results.count), total: Double(max(1, nodes.count))) {
                 HStack {
@@ -64,17 +64,17 @@ struct ServerHealthView: View {
                     }
                 }
             } currentValueLabel: {
-                Text("\(results.count) of \(nodes.count)").monospacedDigit()
+                Text(tr("%@ of %@", results.count, nodes.count)).monospacedDigit()
             }
             if run != nil, results.count == nodes.count - 1,
                let pending = nodes.first(where: { results[$0.id] == nil }) {
-                Text("Waiting for " + pending.displayName).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(tr("Waiting for ") + pending.displayName).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             if finished {
                 VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Best TCP", value: bestTCP?.node.displayName ?? "No verified server")
-                    LabeledContent("Best UDP", value: bestUDP?.node.displayName ?? "No verified server")
-                    Text("Connect reuses these results for two minutes and verifies the selected route. Manual choices stay fixed.")
+                    LabeledContent(tr("Best TCP"), value: bestTCP?.node.displayName ?? tr("No verified server"))
+                    LabeledContent(tr("Best UDP"), value: bestUDP?.node.displayName ?? tr("No verified server"))
+                    Text(tr("Connect reuses these results for two minutes and verifies the selected route. Manual choices stay fixed."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(12)
@@ -91,18 +91,18 @@ struct ServerHealthView: View {
             }
             .frame(minHeight: 140, idealHeight: 300, maxHeight: 360)
             if !message.isEmpty {
-                Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(tr(message)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(tr("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if run != nil {
-                    Button("Cancel checks") {
+                    Button(tr("Cancel checks")) {
                         run = nil
-                        message = "Checks cancelled. Completed results are still visible."
+                        message = tr("Checks cancelled. Completed results are still visible.")
                     }
                 } else {
-                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo…" : "Check again") {
+                    Button(PinnedMihomo.bundled == nil ? tr("Choose Mihomo…") : tr("Check again")) {
                         if let engine = PinnedMihomo.bundled { begin(engine) }
                         else { choosingEngine = true }
                     }.buttonStyle(.borderedProminent)
@@ -141,11 +141,11 @@ struct ServerHealthView: View {
                     connection?.recentScan = .init(checks: checks, engine: current.engine, resolver: resolver, settings: identity.scanSettings)
                     if !results.values.contains(where: \.reachable) {
                         if results.values.allSatisfy({ $0.preparationFailure == .hostname }) {
-                            message = "Gateway DNS failed before any server could be tested. Check the DNS resolver in Settings."
+                            message = tr("Gateway DNS failed before any server could be tested. Check the DNS resolver in Settings.")
                         } else if results.values.allSatisfy({ $0.preparationFailure == .route }) {
-                            message = "No usable route to the gateways. Check the current network and other VPN connections."
+                            message = tr("No usable route to the gateways. Check the current network and other VPN connections.")
                         } else {
-                            message = "No probe succeeded. Check the network, DNS and test endpoints before replacing servers."
+                            message = tr("No probe succeeded. Check the network, DNS and test endpoints before replacing servers.")
                         }
                     }
                     finished = true
@@ -154,14 +154,14 @@ struct ServerHealthView: View {
             } catch {
                 guard !Task.isCancelled, run?.id == current.id else { return }
                 message = switch error {
-                case VPNServerHealth.ScanFailure.insufficientDescriptors: "macOS limited the number of open files. Choose One at a time in Settings."
-                case MihomoTorUpstreamError.listenerUnavailable: "Mihomo could not open all local listeners. Retry the scan."
-                case MihomoTorUpstreamError.processExited: "Mihomo stopped before the checks completed."
-                case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo application binary."
-                case VPNProfileCheck.Failure.invalidDNS: "Choose a numeric HTTPS DNS resolver in Settings."
-                case TransportRoute.Failure.changed: "The network changed. Run the checks again."
-                case is VaultError: "Unable to read this identity’s DNS settings from Keychain."
-                default: "Unable to complete all checks. Completed results are still visible."
+                case VPNServerHealth.ScanFailure.insufficientDescriptors: tr("macOS limited the number of open files. Choose One at a time in Settings.")
+                case MihomoTorUpstreamError.listenerUnavailable: tr("Mihomo could not open all local listeners. Retry the scan.")
+                case MihomoTorUpstreamError.processExited: tr("Mihomo stopped before the checks completed.")
+                case MihomoPreflightError.unverifiedBinary: tr("Choose the pinned Mihomo application binary.")
+                case VPNProfileCheck.Failure.invalidDNS: tr("Choose a numeric HTTPS DNS resolver in Settings.")
+                case TransportRoute.Failure.changed: tr("The network changed. Run the checks again.")
+                case is VaultError: tr("Unable to read this identity’s DNS settings from Keychain.")
+                default: tr("Unable to complete all checks. Completed results are still visible.")
                 }
             }
         }
@@ -181,34 +181,34 @@ struct ServerHealthView: View {
                 Text(node.protocolName).font(.caption).foregroundStyle(.secondary)
                 if let tcp = results[node.id]?.tcp {
                     ForEach(tcp.exits, id: \.target) { result in
-                        Text(result.target.domain + " · " + (result.address ?? "Unavailable"))
+                        Text(result.target.domain + " · " + (result.address ?? tr("Unavailable")))
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     if let evidence = exitComparisons[node.id], evidence.warning {
-                        Label(evidence.rawValue, systemImage: "exclamationmark.triangle")
+                        Label(tr(evidence.rawValue), systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(.orange)
                     }
                 }
             }
             Spacer(minLength: 8)
             if let failure = results[node.id]?.preparationFailure {
-                Text(failure.rawValue).font(.caption).foregroundStyle(.secondary)
+                Text(tr(failure.rawValue)).font(.caption).foregroundStyle(.secondary)
             } else if results[node.id]?.timedOut == true {
-                Text("Timed out").font(.caption).foregroundStyle(.secondary)
+                Text(tr("Timed out")).font(.caption).foregroundStyle(.secondary)
             } else if let result = results[node.id] {
                 VStack(alignment: .trailing, spacing: 3) {
                     if let tcp = result.tcp {
-                        Text("TCP \(tcp.milliseconds) ms · \(tcp.regionalReplies)/2 regions")
+                        Text(tr("TCP %@ ms · %@/2 regions", tcp.milliseconds, tcp.regionalReplies))
                             .foregroundStyle(.primary)
-                    } else { Text("TCP unavailable").foregroundStyle(.secondary) }
+                    } else { Text(tr("TCP unavailable")).foregroundStyle(.secondary) }
                     if let udp = result.udpMilliseconds {
-                        Text("UDP \(udp) ms").foregroundStyle(.primary)
+                        Text(tr("UDP %@ ms", udp)).foregroundStyle(.primary)
                     } else {
-                        Text(result.request.udp ? "UDP unavailable" : "UDP not configured").foregroundStyle(.secondary)
+                        Text(result.request.udp ? tr("UDP unavailable") : tr("UDP not configured")).foregroundStyle(.secondary)
                     }
                 }.font(.caption).monospacedDigit().fixedSize(horizontal: true, vertical: false)
             } else {
-                Text(run == nil ? "Not checked" : identity.scanSettings.mode == .parallel ? "Checking…" : "Queued")
+                Text(run == nil ? tr("Not checked") : identity.scanSettings.mode == .parallel ? tr("Checking…") : tr("Queued"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

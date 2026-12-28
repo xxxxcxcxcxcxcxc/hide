@@ -23,42 +23,42 @@ struct ProfileEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(creatingIdentity ? "New identity" : "Edit profile", systemImage: "slider.horizontal.3")
+            Label(creatingIdentity ? tr("New identity") : tr("Edit profile"), systemImage: "slider.horizontal.3")
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             if creatingIdentity {
-                TextField("Identity name", text: $name).textFieldStyle(.roundedBorder)
-                if duplicateName { Text("An identity with that name already exists.").foregroundStyle(.secondary) }
+                TextField(tr("Identity name"), text: $name).textFieldStyle(.roundedBorder)
+                if duplicateName { Text(tr("An identity with that name already exists.")).foregroundStyle(.secondary) }
             }
             HStack {
-                Text("Profile preset").font(.headline)
+                Text(tr("Profile preset")).font(.headline)
                 Spacer()
-                Menu(draft.policy.title) {
+                Menu(tr(draft.policy.title)) {
                     ForEach(Preset.allCases, id: \.self) { preset in
-                        Button(preset.rawValue) { draft.policy = preset.policy }
+                        Button(tr(preset.rawValue)) { draft.policy = preset.policy }
                     }
-                }.fixedSize().accessibilityLabel("Profile preset")
+                }.fixedSize().accessibilityLabel(tr("Profile preset"))
             }
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 14) {
                 GridRow {
                     Label("TCP", systemImage: "arrow.right")
                     Picker("TCP", selection: $draft.policy.tcp) {
-                        ForEach(TCP.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+                        ForEach(TCP.allCases, id: \.self) { mode in Text(tr(mode.rawValue)).tag(mode) }
                     }
                 }
                 GridRow {
                     Label("UDP", systemImage: "arrow.up.arrow.down")
                     Picker("UDP", selection: $draft.policy.udp) {
-                        Text("Block").tag(false)
+                        Text(tr("Block")).tag(false)
                         Text("VPN").tag(true)
                     }
                 }
                 if draft.policy.tcp.usesTor {
                     Divider()
                     GridRow {
-                        Label("Bridges", systemImage: "point.3.connected.trianglepath.dotted")
-                        Picker("Bridge policy", selection: $draft.bridges) {
-                            ForEach(Bridges.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                        Label(tr("Bridges"), systemImage: "point.3.connected.trianglepath.dotted")
+                        Picker(tr("Bridge policy"), selection: $draft.bridges) {
+                            ForEach(Bridges.allCases, id: \.self) { option in Text(tr(option.rawValue)).tag(option) }
                         }
                     }
                 }
@@ -67,38 +67,38 @@ struct ProfileEditor: View {
             .labelsHidden()
             .padding(16).hidePanel()
             VStack(alignment: .leading, spacing: 6) {
-                Label("Block traffic if its route fails", systemImage: "lock.shield")
+                Label(tr("Block traffic if its route fails"), systemImage: "lock.shield")
                 if draft.policy.tcp.usesTor && draft.policy.udp {
-                    Text("UDP uses the VPN and may expose a different exit IP from Tor.")
+                    Text(tr("UDP uses the VPN and may expose a different exit IP from Tor."))
                 }
                 if draft.policy.tcp != .tor || draft.policy.udp {
-                    Text("Choose VPN servers in Servers → Profile routes.")
+                    Text(tr("Choose VPN servers in Servers → Profile routes."))
                 }
             }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !creatingIdentity {
-                Button("Edit destination rules…") { routing = true }
-                    .help("Configure GeoIP and GeoSite routing")
+                Button(tr("Edit destination rules…")) { routing = true }
+                    .help(tr("Configure GeoIP and GeoSite routing"))
                     .disabled(model.connection.busy)
                     .sheet(isPresented: $routing) {
                         let identity = routingIdentity
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Destination rules · " + identity.name).font(.title2.bold())
-                            Text("Rules save separately for this identity and apply to VPN profiles on the next connection.")
+                            Text(tr("Destination rules · ") + identity.name).font(.title2.bold())
+                            Text(tr("Rules save separately for this identity and apply to VPN profiles on the next connection."))
                                 .foregroundStyle(.secondary)
                             ScrollView {
                                 GeoRouteSettings(identity: identity, exitComparisons: model.exitComparisons,
                                                  details: model.connection.exitDetails).padding(.trailing, 12)
                             }
-                            Button("Done") { routing = false }.keyboardShortcut(.cancelAction)
+                            Button(tr("Done")) { routing = false }.keyboardShortcut(.cancelAction)
                         }.padding(22).frame(width: 590, height: 480)
                     }
             }
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(tr("Cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(creatingIdentity ? "Create identity" : "Save profile") {
+                Button(creatingIdentity ? tr("Create identity") : tr("Save profile")) {
                     if creatingIdentity { model.addIdentity(trimmedName, profile: draft) }
                     else { model.apply(draft, to: identityID) }
                     dismiss()
@@ -117,14 +117,14 @@ struct PolicyRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            row("TCP", policy.tcp.rawValue)
+            row("TCP", tr(policy.tcp.rawValue))
             Divider()
-            row("UDP", policy.udp ? "VPN or blocked" : "Blocked")
+            row("UDP", policy.udp ? tr("VPN or blocked") : tr("Blocked"))
             Divider()
-            row("On route failure", "Block affected traffic")
+            row(tr("On route failure"), tr("Block affected traffic"))
         }
         if policy.tcp.usesTor && policy.udp {
-            Text("TCP and UDP may reach destinations from different public IP addresses.")
+            Text(tr("TCP and UDP may reach destinations from different public IP addresses."))
                 .foregroundStyle(.secondary)
                 .font(.callout)
         }
@@ -164,47 +164,47 @@ struct ImportProfile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import profile").font(.title2.bold())
-            Picker("Format", selection: $format) {
-                ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Text(tr("Import profile")).font(.title2.bold())
+            Picker(tr("Format"), selection: $format) {
+                ForEach(Format.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             .onChange(of: format) { _, _ in resetReview() }
             if profile == nil && nodes == nil {
-                Text("Paste a configuration, HTTPS subscription link, or VLESS, Hysteria2 or Amnezia link.")
+                Text(tr("Paste a configuration, HTTPS subscription link, or VLESS, Hysteria2 or Amnezia link."))
                     .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $text)
                     .font(.system(.body, design: .monospaced))
                     .frame(height: 145)
                     .border(.secondary.opacity(0.25))
-                    .accessibilityLabel("Configuration text")
+                    .accessibilityLabel(tr("Configuration text"))
             }
-            if let error { Text(error).foregroundStyle(.red) }
-            if saving { ProgressView("Accessing Keychain…") }
+            if let error { Text(tr(error)).foregroundStyle(.red) }
+            if saving { ProgressView(tr("Accessing Keychain…")) }
             if let profile { PolicyRows(policy: profile.policy) }
             if let nodes {
-                Text("\(nodes.nodes.count) supported servers · \(nodes.rejected) skipped")
+                Text(tr("%@ supported servers · %@ skipped", nodes.nodes.count, nodes.rejected))
                     .font(.headline)
-                Text("\(nodes.omittedSections) config items ignored. Hide! keeps its own routing and DNS policy.")
+                Text(tr("%@ config items ignored. Hide! keeps its own routing and DNS policy.", nodes.omittedSections))
                     .foregroundStyle(.secondary)
                 ImportedServerPreview(nodes: nodes.nodes)
             }
             HStack {
-                if profile != nil || nodes != nil { Button("Edit input") { resetReview() } }
-                else { Button("Choose file…") { choosing = true } }
+                if profile != nil || nodes != nil { Button(tr("Edit input")) { resetReview() } }
+                else { Button(tr("Choose file…")) { choosing = true } }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(tr("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 if let profile {
-                    Button("Apply to \(identity.name)") {
+                    Button(tr("Apply to %@", identity.name)) {
                         model.apply(profile, to: identity.id)
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
                 } else if let nodes {
-                    Button("Save to \(identity.name)") { Task { await prepareSave(nodes) } }
+                    Button(tr("Save to %@", identity.name)) { Task { await prepareSave(nodes) } }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button("Review") { review() }.disabled(text.isEmpty)
+                    Button(tr("Review")) { review() }.disabled(text.isEmpty)
                 }
             }
         }
@@ -231,15 +231,15 @@ struct ImportProfile: View {
                 text = contents
             } catch {
                 resetReview()
-                self.error = "Unable to open the configuration."
+                self.error = tr("Unable to open the configuration.")
             }
         }
-        .confirmationDialog("Import servers for \(identity.name)", isPresented: $replacing) {
-            Button("Add new servers") { if let nodes { Task { await save(nodes, merge: true) } } }
-            Button("Replace manual servers") { if let nodes { Task { await save(nodes) } } }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(tr("Import servers for %@", identity.name), isPresented: $replacing) {
+            Button(tr("Add new servers")) { if let nodes { Task { await save(nodes, merge: true) } } }
+            Button(tr("Replace manual servers")) { if let nodes { Task { await save(nodes) } } }
+            Button(tr("Cancel"), role: .cancel) {}
         } message: {
-            Text("Add to the manual server list or replace that list. Subscription server lists stay separate.")
+            Text(tr("Add to the manual server list or replace that list. Subscription server lists stay separate."))
         }
     }
 
@@ -271,7 +271,7 @@ struct ImportProfile: View {
             case .profile: profile = try ConnectionProfile.decodeImport(source)
             }
         } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "The configuration could not be read."
+            self.error = (error as? LocalizedError)?.errorDescription ?? tr("The configuration could not be read.")
         }
     }
 
@@ -299,7 +299,7 @@ struct ImportProfile: View {
             if model.identity.id == identity.id { model.destination = .servers }
             dismiss()
         } catch MihomoImportError.tooLarge {
-            self.error = "A manual list can hold up to 128 servers, with 512 servers per identity."
+            self.error = tr("A manual list can hold up to 128 servers, with 512 servers per identity.")
         } catch {
             self.error = VaultError.unavailable.errorDescription
         }

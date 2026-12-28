@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Hide",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     dependencies: [.package(url: "https://github.com/jpsim/Yams.git", exact: "6.3.0")],
     targets: [

@@ -38,12 +38,13 @@ The app runs under your account. macOS requests administrator approval for the n
 | Tor over VPN | Mac → VPN → Tor → destination | Blocked by default |
 | Hybrid | Mac → Tor → destination | Separate VPN |
 
-A manual server selection stays pinned. Hybrid can expose different public IPs for TCP and UDP. Use **Profiles → Edit current profile** for custom combinations.
+A manual server selection stays pinned. Hybrid can expose different public IPs for TCP and UDP. Use **Profiles → Edit profile…** for custom combinations.
 
 - **Servers** compares eligible routes in parallel or one at a time. Connect reuses matching results for two minutes and verifies the selected packet routes.
 - **Routing** shows per-destination exit observations. Different IPs can indicate provider routing. They cannot reveal hidden server rules. Route selected destinations through another VPN, Tor over VPN or Block.
 - **Tor Bridges** supports automatic discovery and saved entries. The optional speed test measures the entire Tor route for up to 10 seconds or 100 MB after bootstrap.
-- **Settings** controls scan deadlines, DNS, tunnel parameters and the Dock icon.
+- **Settings → General** offers English, Russian and the system language, seven themes and five Dock icons. **Follow the seasons** changes the theme in March, June, September and December.
+- **Settings → Network** controls scanning, DNS and tunnel parameters. **Diagnostics** contains optional Tor, VPN and Mihomo checks.
 
 <p align="center">
   <img src="Sources/Hide/Resources/AppIcons/Alias.svg" width="92" alt="Alias">
@@ -54,6 +55,8 @@ A manual server selection stays pinned. Hybrid can expose different public IPs f
 </p>
 
 ## Build and verify
+
+Push a version tag such as `v0.5.0` to publish a GitHub Release after the build passes. A suffix such as `-beta.1` marks a prerelease. The release includes the same ZIP and SHA-256 checksum as the tested build. Ordinary pushes to main only produce temporary Actions artifacts.
 
 [GitHub Actions](.github/workflows/macos.yml) builds on pushes to main, pull requests and manual runs. Download **Hide-macOS-arm64** from a successful run. Extract the artifact and check the enclosed ZIP before opening it.
 

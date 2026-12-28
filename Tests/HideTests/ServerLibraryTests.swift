@@ -7,6 +7,15 @@ private func libraryNode(_ name: String, _ address: String) -> ImportedNode {
     ImportedNode(name: name, kind: .vless, server: address, port: 443, options: ["udp": .flag(true)])
 }
 
+@Test func subscriptionTitleHidesPrivateLinksWithoutMutatingCredentials() {
+    let link = "https://vpn.example/sub/private-token?key=value"
+    let subscription = VPNSubscription(name: link, address: link)
+    #expect(subscription.displayName == "vpn.example")
+    #expect(VPNSubscription.safeName("Import " + link, address: link) == "vpn.example")
+    #expect(subscription.address == link)
+    #expect(VPNSubscription.safeName("My VPN", address: link) == "My VPN")
+}
+
 @Test func dailyRefreshRequiresOptInAndRejectsLateResultsAfterCancellation() throws {
     let date = Date(timeIntervalSince1970: 100000)
     var subscription = VPNSubscription(name: "Example", address: "https://provider.example/sub", lastUpdated: date)

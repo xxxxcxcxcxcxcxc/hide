@@ -36,6 +36,10 @@ struct Policy: Codable, Equatable {
     var tcp: TCP
     var udp: Bool
 
+    @MainActor var summary: String {
+        "TCP · " + tr(tcp.rawValue) + "     UDP · " + (udp ? "VPN" : tr("Blocked"))
+    }
+
     var title: String {
         Preset.allCases.first { $0.policy == self }?.rawValue ?? "Custom"
     }
@@ -116,8 +120,8 @@ struct ServerScanSettings: Codable, Equatable, Sendable {
     enum TimeLimit: Int, Codable, CaseIterable {
         case seconds15 = 15, seconds30 = 30, minute = 60, minutes2 = 120, minutes5 = 300
 
-        var title: String {
-            rawValue < 60 ? "\(rawValue) sec" : "\(rawValue / 60) min"
+        @MainActor var title: String {
+            rawValue < 60 ? tr("%@ sec", rawValue) : tr("%@ min", rawValue / 60)
         }
     }
 
@@ -126,8 +130,8 @@ struct ServerScanSettings: Codable, Equatable, Sendable {
     var concurrency: Int { mode == .parallel ? .max : 1 }
     var timeout: Duration? { mode == .parallel ? .seconds(timeLimit.rawValue) : nil }
 
-    var summary: String {
-        mode == .parallel ? "All eligible servers · \(timeLimit.title) per server" : "One server at a time"
+    @MainActor var summary: String {
+        mode == .parallel ? tr("All eligible servers · %@ per server", timeLimit.title) : tr("One server at a time")
     }
 }
 
@@ -147,6 +151,13 @@ struct Preferences: Codable {
     var activeID: UUID?
     var appearance = Appearance.system
     var dockIcon: AppIcon?
+    var seasonalThemes: Bool?
+
+    mutating func updateSeason(for date: Date = .now) {
+        guard seasonalThemes == true else { return }
+        let current = Appearance.season(month: Calendar(identifier: .gregorian).component(.month, from: date))
+        if appearance != current { appearance = current }
+    }
 
     var activeIndex: Int? {
         identities.firstIndex { $0.id == activeID } ?? identities.indices.first
@@ -155,12 +166,23 @@ struct Preferences: Codable {
 
 enum Appearance: String, Codable, CaseIterable {
     case system = "System", light = "Light", dark = "Dark"
+    case spring = "Spring", summer = "Summer", autumn = "Autumn", winter = "Winter"
+
+    static func season(month: Int) -> Self {
+        switch month {
+        case 3...5: .spring
+        case 6...8: .summer
+        case 9...11: .autumn
+        default: .winter
+        }
+    }
 
     var title: String {
         switch self {
         case .system: "Alias"
         case .light: "Pearl"
         case .dark: "Midnight"
+        case .spring, .summer, .autumn, .winter: rawValue
         }
     }
 }

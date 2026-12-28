@@ -17,12 +17,12 @@ struct ProviderRoutingPolicy: Codable, Equatable, Sendable {
     // Named datasets are display-only. Provider URLs and actions never run.
     private(set) var geoTags: [String]?
 
-    var geoSummary: String {
+    @MainActor var geoSummary: String {
         let entries = rules.flatMap(\.entries)
         let networks = entries.filter { $0.contains("/") }.count
         let labels = geoTags ?? []
-        return "GeoIP \(networks) networks · GeoSite \(entries.count - networks) domains" +
-            (labels.isEmpty ? "" : " · \(labels.count) named lists")
+        return tr("GeoIP %@ networks · GeoSite %@ domains", networks, entries.count - networks) +
+            (labels.isEmpty ? "" : tr(" · %@ named lists", labels.count))
     }
 
     private mutating func recordGeoTag(_ value: String) {

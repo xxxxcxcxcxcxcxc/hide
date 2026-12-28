@@ -26,7 +26,7 @@ struct AppIconPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Dock icon").font(.headline)
+            Text(tr("Dock icon")).font(.headline)
             HStack(spacing: 8) {
                 ForEach(AppIcon.allCases, id: \.self) { icon in
                     if let image = icon.image {
@@ -55,7 +55,7 @@ struct AppIconPicker: View {
                     }
                 }
             }
-            Text("Applies to the Dock and sidebar. Finder keeps the Alias icon.")
+            Text(tr("Applies to the Dock and sidebar. Finder keeps the Alias icon."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

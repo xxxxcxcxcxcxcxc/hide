@@ -16,24 +16,28 @@ struct BridgeDiagnosticView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Bridge connection check", systemImage: "network").font(.headline)
+            Label(tr("Route tests"), systemImage: "network").font(.headline)
             Text(chained
-                 ? "Check automatic discovery and Tor HTTPS through a saved VPN with the embedded Tor runtime."
-                 : "Check automatic discovery and Tor HTTPS over the current network using the embedded Tor runtime.")
+                 ? tr("Check Tor through a saved VPN. The speed test measures the entire route.")
+                 : tr("Check Tor on the current network. The speed test measures the entire route."))
                 .font(.callout).foregroundStyle(.secondary)
-            Button(chained ? "Check Tor over VPN…" : identity.profile.bridges == .automatic ? "Find bridges and check Tor…" : "Check Tor route…") { checking = true }
-                .sheet(isPresented: $checking) { TorProfileCheckView(identity: diagnosticIdentity) }
-            Button("Tor speed test · 10 s…") { speed = true }
-                .sheet(isPresented: $speed) {
-                    TorProfileCheckView(identity: diagnosticIdentity, measureSpeed: true)
-                }
+            HStack {
+                Button(chained ? tr("Check Tor over VPN…") : tr("Check Tor route…")) { checking = true }
+                    .buttonStyle(.borderedProminent)
+                    .sheet(isPresented: $checking) { TorProfileCheckView(identity: diagnosticIdentity) }
+                Button { speed = true } label: { Label(tr("Speed · 10 s…"), systemImage: "speedometer") }
+                    .sheet(isPresented: $speed) {
+                        TorProfileCheckView(identity: diagnosticIdentity, measureSpeed: true)
+                    }
+            }
             if TorDirectRuntime.embeddedAvailable {
-                Button("Check Snowflake…") { snowflake = true }
+                Divider()
+                Button(tr("Check Snowflake…")) { snowflake = true }
                     .sheet(isPresented: $snowflake) {
                         TorProfileCheckView(identity: Identity(name: identity.name, profile: .init(policy: Preset.tor.policy, bridges: .off)),
                                             snowflakeDiagnostic: true)
                     }
-                Text("Snowflake uses WebRTC over the current network. This check runs outside the system tunnel.")
+                Text(tr("Snowflake uses WebRTC over the current network. This check runs outside the system tunnel."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

@@ -8,22 +8,22 @@ struct TorOfflineCheckView: View {
         case passed(Date)
         case failed(Date)
 
-        var title: String {
+        @MainActor var title: String {
             switch self {
-            case .ready: "Not tested"
-            case .running: "Checking"
-            case .unavailable: "Tor unavailable"
-            case .passed: "Passed"
-            case .failed: "Failed"
+            case .ready: tr("Not tested")
+            case .running: tr("Checking")
+            case .unavailable: tr("Tor unavailable")
+            case .passed: tr("Passed")
+            case .failed: tr("Failed")
             }
         }
 
-        var message: String {
+        @MainActor var message: String {
             switch self {
-            case .ready, .running: "Starts and stops a local Tor instance with networking disabled."
-            case .unavailable: "Bundled Tor is unavailable. A standard Homebrew installation also works."
-            case .passed: "Tor reported that networking was disabled and the process shut down."
-            case .failed: "Tor startup or cleanup could not be verified."
+            case .ready, .running: tr("Starts and stops a local Tor instance with networking disabled.")
+            case .unavailable: tr("Bundled Tor is unavailable. A standard Homebrew installation also works.")
+            case .passed: tr("Tor reported that networking was disabled and the process shut down.")
+            case .failed: tr("Tor startup or cleanup could not be verified.")
             }
         }
 
@@ -40,17 +40,17 @@ struct TorOfflineCheckView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            LabeledContent("Tor process", value: status.title)
+            LabeledContent(tr("Tor process"), value: status.title)
                 .font(.headline)
             Text(status.message).font(.callout).foregroundStyle(.secondary)
             HStack {
-                Button("Check offline") {
+                Button(tr("Check offline")) {
                     status = .running
                     request = UUID()
                 }
                 .disabled(request != nil)
                 if request != nil {
-                    ProgressView().controlSize(.small).accessibilityLabel("Checking Tor")
+                    ProgressView().controlSize(.small).accessibilityLabel(tr("Checking Tor"))
                 }
                 Spacer()
                 if let time = status.time {

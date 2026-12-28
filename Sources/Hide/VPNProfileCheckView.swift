@@ -24,7 +24,7 @@ struct VPNProfileCheckView: View {
                     .frame(width: 42, height: 42)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Connect VPN").font(.title2.bold())
+                    Text(tr("Connect VPN")).font(.title2.bold())
                     Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -38,28 +38,28 @@ struct VPNProfileCheckView: View {
                 if connection.phase == .idle {
                     Text(identity.scanSettings.summary).font(.callout.weight(.medium))
                 }
-                Text("Checks from Servers are reused for two minutes. Hide! verifies the selected tunnel before connecting.")
+                Text(tr("Checks from Servers are reused for two minutes. Hide! verifies the selected tunnel before connecting."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if connection.phase == .blocked || connection.phase == .failed {
-                    Label("The retained firewall block stays active. Reconnect uses only permitted carriers.", systemImage: "lock.shield")
+                    Label(tr("The retained firewall block stays active. Reconnect uses only permitted carriers."), systemImage: "lock.shield")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Label("Existing network connections may be interrupted when the system tunnel starts.", systemImage: "info.circle")
+                    Label(tr("Existing network connections may be interrupted when the system tunnel starts."), systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                DisclosureGroup("Advanced connection checks", isExpanded: $advanced) {
+                DisclosureGroup(tr("Advanced connection checks"), isExpanded: $advanced) {
                     ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
                         .padding(.top, 8)
                 }.disabled(engine != nil)
                 if engine != nil && total > 0 {
                     ProgressView(value: Double(checked), total: Double(total)) {
-                        Text("Preparing routes")
+                        Text(tr("Preparing routes"))
                     } currentValueLabel: {
-                        Text("\(checked) of \(total)").monospacedDigit()
+                        Text(tr("%@ of %@", checked, total)).monospacedDigit()
                     }
                 }
                 if !message.isEmpty {
-                    Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(tr(message)).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Divider()
@@ -67,12 +67,12 @@ struct VPNProfileCheckView: View {
                 if engine != nil {
                     ProgressView().controlSize(.small)
                     Spacer()
-                    Button("Cancel") { engine = nil; message = "Cancelled" }
+                    Button(tr("Cancel")) { engine = nil; message = tr("Cancelled") }
                 } else {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(connection.phase == .blocked || connection.phase == .failed ? "Connect while blocked" :
-                           (PinnedMihomo.bundled == nil ? "Choose Mihomo and connect…" : "Connect")) {
+                    Button(connection.phase == .blocked || connection.phase == .failed ? tr("Connect while blocked") :
+                           (PinnedMihomo.bundled == nil ? tr("Choose Mihomo and connect…") : tr("Connect"))) {
                         if let bundled = PinnedMihomo.bundled { chooseEngine(bundled) } else { choosing = true }
                     }
                         .buttonStyle(.borderedProminent)
@@ -99,19 +99,19 @@ struct VPNProfileCheckView: View {
             do {
                 guard let url = URL(string: inputs.endpoint) else { throw VPNReachabilityError.invalidEndpoint }
                 guard identity.tunnelSettings.stack == .gvisor else {
-                    message = "Choose the gVisor stack in Settings to use system routing."
+                    message = tr("Choose the gVisor stack in Settings to use system routing.")
                     return
                 }
                 try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
-                message = "Reading saved credentials from Keychain…"
+                message = tr("Reading saved credentials from Keychain…")
                 let (candidates, dns, geo) = try await IdentityVault.perform { [id = identity.id] in
                     (try VPNCandidates.load(id), try CustomDNS.effective(identity: id), try GeoRouteStore.load(id))
                 }
                 try Task.checkCancellation()
-                guard !candidates.nodes.isEmpty else { message = "Import a VPN server in Servers first."; return }
+                guard !candidates.nodes.isEmpty else { message = tr("Import a VPN server in Servers first."); return }
                 total = VPNServerHealth.requests(candidates: candidates, policy: identity.profile.policy, splitIDs: geo?.serverIDs ?? []).count
                 checked = 0
-                message = "Using recent results and checking any remaining servers…"
+                message = tr("Using recent results and checking any remaining servers…")
                 let plan = try await VPNProfileCheck.prepareRanked(policy: identity.profile.policy,
                     candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url,
                     allowBootstrap: inputs.allowBootstrap, engine: engine, endpoint: url,
@@ -125,11 +125,11 @@ struct VPNProfileCheckView: View {
                         }
                     })
                 if let geo, geo.serverIDs.contains(where: { connection.exitComparisons[$0]?.warning == true }) {
-                    message = "A split server matched your original IP or showed different exits. Choose another server, Tor or Block in Routing."
+                    message = tr("A split server matched your original IP or showed different exits. Choose another server, Tor or Block in Routing.")
                     return
                 }
                 if plan.vpn.geoRoutes?.usesTor != true {
-                    message = "Verifying the selected packet routes and protected DNS…"
+                    message = tr("Verifying the selected packet routes and protected DNS…")
                     let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings, verifyPreparedDNS: true)
                     guard result.startedProfile && result.verifiedPreparedDNS else {
                         throw VPNProfileCheck.Failure.preparedDNSUnavailable
@@ -146,19 +146,19 @@ struct VPNProfileCheckView: View {
                 case let error as VPNCandidates.Unavailable: error.localizedDescription
                 case let error as GeoRoutes.Failure: error.localizedDescription
                 case let route as TransportRoute.Failure: route.localizedDescription
-                case ServerDNS.Failure.missingBootstrap: "Custom DNS needs a saved VPN server with a numeric address."
-                case is ServerDNS.Failure, is SubscriptionDownloadError: "The VPN DNS lookup failed. No system DNS retry."
-                case VPNServerHealth.ScanFailure.insufficientDescriptors: "macOS limited open files. Choose One at a time in Settings."
-                case MihomoTorUpstreamError.listenerUnavailable: "Mihomo could not open the local test ports. Retry Connect."
-                case MihomoTorUpstreamError.processExited: "Mihomo stopped during route checks."
-                case VPNProfileCheck.Failure.noTCP: "No server passed the HTTPS check. Review server availability and DNS."
-                case VPNProfileCheck.Failure.noUDP: "UDP verification failed. Choose a working UDP server or set UDP to Block in the profile."
-                case VPNProfileCheck.Failure.invalidDNS: "Saved DNS requires a numeric HTTPS address."
-                case VPNProfileCheck.Failure.preparedDNSUnavailable: "The prepared packet profile did not return a protected DNS reply. System routing is unchanged."
-                case VPNReachabilityError.invalidEndpoint: "Enter a valid HTTPS endpoint."
-                case MihomoPreflightError.unverifiedBinary: "Choose the pinned Mihomo v1.19.35 Apple Silicon binary."
-                case is VaultError: "Unable to read this identity from Keychain."
-                default: "Unable to verify an eligible route. System routing is unchanged."
+                case ServerDNS.Failure.missingBootstrap: tr("Custom DNS needs a saved VPN server with a numeric address.")
+                case is ServerDNS.Failure, is SubscriptionDownloadError: tr("The VPN DNS lookup failed. No system DNS retry.")
+                case VPNServerHealth.ScanFailure.insufficientDescriptors: tr("macOS limited open files. Choose One at a time in Settings.")
+                case MihomoTorUpstreamError.listenerUnavailable: tr("Mihomo could not open the local test ports. Retry Connect.")
+                case MihomoTorUpstreamError.processExited: tr("Mihomo stopped during route checks.")
+                case VPNProfileCheck.Failure.noTCP: tr("No server passed the HTTPS check. Review server availability and DNS.")
+                case VPNProfileCheck.Failure.noUDP: tr("UDP verification failed. Choose a working UDP server or set UDP to Block in the profile.")
+                case VPNProfileCheck.Failure.invalidDNS: tr("Saved DNS requires a numeric HTTPS address.")
+                case VPNProfileCheck.Failure.preparedDNSUnavailable: tr("The prepared packet profile did not return a protected DNS reply. System routing is unchanged.")
+                case VPNReachabilityError.invalidEndpoint: tr("Enter a valid HTTPS endpoint.")
+                case MihomoPreflightError.unverifiedBinary: tr("Choose the pinned Mihomo v1.19.35 Apple Silicon binary.")
+                case is VaultError: tr("Unable to read this identity from Keychain.")
+                default: tr("Unable to verify an eligible route. System routing is unchanged.")
                 }
             }
         }
@@ -223,19 +223,19 @@ struct ProfileCheckFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("TCP · HTTPS").font(.callout.weight(.semibold))
-            TextField("HTTPS endpoint returning 204", text: $inputs.endpoint)
+            TextField(tr("HTTPS endpoint returning 204"), text: $inputs.endpoint)
             if needsVPN {
-                Toggle("Allow encrypted VPN server bootstrap", isOn: $inputs.allowBootstrap)
-                Text("If no numeric VPN server is available, DNS queries for VPN server names use the selected DoH resolver over your current network before connection.")
+                Toggle(tr("Allow encrypted VPN server bootstrap"), isOn: $inputs.allowBootstrap)
+                Text(tr("If no numeric VPN server is available, DNS queries for VPN server names use the selected DoH resolver over your current network before connection."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if udp {
                 HStack {
-                    Text("UDP · Packet check").font(.callout.weight(.semibold))
+                    Text(tr("UDP · Packet check")).font(.callout.weight(.semibold))
                     Spacer()
-                    Picker("Probe", selection: $inputs.mode) {
+                    Picker(tr("Probe"), selection: $inputs.mode) {
                         ForEach(UDPEchoTarget.Mode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
+                            Text(tr(mode.rawValue)).tag(mode)
                         }
                     }.labelsHidden().frame(maxWidth: 180)
                         .onChange(of: inputs.mode) {
@@ -243,11 +243,11 @@ struct ProfileCheckFields: View {
                             else { inputs.host = ""; inputs.port = "" }
                         }
                 }.padding(.top, 4)
-                Text(inputs.mode == .dns ? "Send an example.com DNS query through the chosen VPN." : "Use an echo server you control.")
+                Text(inputs.mode == .dns ? tr("Send an example.com DNS query through the chosen VPN.") : tr("Use an echo server you control."))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    TextField("IPv4 or IPv6 address", text: $inputs.host)
-                    TextField("Port", text: $inputs.port).frame(width: 85)
+                    TextField(tr("IPv4 or IPv6 address"), text: $inputs.host)
+                    TextField(tr("Port"), text: $inputs.port).frame(width: 85)
                 }
             }
         }

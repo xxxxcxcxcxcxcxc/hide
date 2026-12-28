@@ -80,6 +80,13 @@ final class Workspace {
         }
     }
 
+    func refreshSeason() {
+        guard preferences.seasonalThemes == true else { return }
+        var updated = preferences
+        updated.updateSeason()
+        if updated.appearance != preferences.appearance { preferences = updated }
+    }
+
     var identity: Identity {
         preferences.activeIndex.map { preferences.identities[$0] } ?? Identity(name: "Personal")
     }
@@ -110,7 +117,7 @@ final class Workspace {
     }
 
     enum Preparation: Equatable {
-        case idle, loading, checking(Int, Int), complete(Int, Int), tor, empty, failed(String)
+        case idle, loading, checking(Int, Int), complete(Int, Int), tor, empty, failed(String), noRoute(Int, Int, String)
 
         var running: Bool {
             switch self {
@@ -122,16 +129,15 @@ final class Workspace {
         static func assess(_ checks: [VPNServerHealth.Check], policy: Policy,
                            preferences: VPNPreferences, splitIDs: Set<UUID>) -> Self {
             let passed = checks.filter(\.reachable).count
-            let count = "\(passed) of \(checks.count)"
             if policy.tcp != .tor && !checks.contains(where: {
                 $0.tcp != nil && (preferences.tcp == nil || $0.id == preferences.tcp)
-            }) { return .failed(count + " · No TCP route responded") }
+            }) { return .noRoute(passed, checks.count, "No TCP route responded") }
             if policy.udp && !checks.contains(where: {
                 $0.udpMilliseconds != nil && (preferences.udp == nil || $0.id == preferences.udp)
-            }) { return .failed(count + " · No UDP route responded") }
+            }) { return .noRoute(passed, checks.count, "No UDP route responded") }
             if !splitIDs.allSatisfy({ id in
                 checks.contains { $0.id == id && $0.tcp != nil && (!policy.udp || $0.udpMilliseconds != nil) }
-            }) { return .failed(count + " · Review destination routes") }
+            }) { return .noRoute(passed, checks.count, "Review destination routes") }
             return .complete(passed, checks.count)
         }
 
@@ -143,15 +149,16 @@ final class Workspace {
             }
         }
 
-        var label: String {
+        @MainActor var label: String {
             switch self {
-            case .idle: "Waiting for startup checks"
-            case .loading: "Checking saved routes and subscriptions…"
-            case let .checking(done, total): "Checking servers · \(done) of \(total)"
-            case let .complete(passed, total): "\(passed) of \(total) servers responded"
-            case .tor: "Tor available · circuit checked on connect"
-            case .empty: "Add a VPN server or choose Tor only"
-            case .failed(let reason): reason
+            case .idle: tr("Waiting for startup checks")
+            case .loading: tr("Checking saved routes and subscriptions…")
+            case let .checking(done, total): tr("Checking servers · %@ of %@", done, total)
+            case let .complete(passed, total): tr("%@ of %@ servers responded", passed, total)
+            case .tor: tr("Tor available · circuit checked on connect")
+            case .empty: tr("Add a VPN server or choose Tor only")
+            case .failed(let reason): tr(reason)
+            case let .noRoute(passed, total, reason): tr("%@ of %@", passed, total) + " · " + tr(reason)
             }
         }
     }

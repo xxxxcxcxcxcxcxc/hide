@@ -2,6 +2,10 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @Bindable var model: Workspace
+    private enum SettingsTab: String, CaseIterable {
+        case general = "General", network = "Network", diagnostics = "Diagnostics"
+    }
+    @State private var settingsTab = SettingsTab.general
     @State private var identityToEdit: Identity?
     @State private var identityToDelete: Identity?
     @State private var identityName = ""
@@ -61,7 +65,7 @@ struct WorkspaceView: View {
                     Divider()
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 16) {
                         if model.destination ?? .overview == .overview {
                             Overview(model: model)
                         } else {
@@ -69,7 +73,7 @@ struct WorkspaceView: View {
                         }
                     }
                     .frame(maxWidth: 1050, alignment: .leading)
-                    .padding(28)
+                    .padding(24)
                     .frame(maxWidth: .infinity)
                 }
                 .id(model.destination)
@@ -92,35 +96,35 @@ struct WorkspaceView: View {
                               identityID: model.identity.id, draft: model.identity.profile)
             }
         }
-        .alert("Rename identity", isPresented: Binding(
+        .alert(tr("Rename identity"), isPresented: Binding(
             get: { identityToEdit != nil },
             set: { if !$0 { identityToEdit = nil } }
         )) {
-            TextField("Identity name", text: $identityName)
-            Button("Cancel", role: .cancel) { identityToEdit = nil }
-            Button("Save") {
+            TextField(tr("Identity name"), text: $identityName)
+            Button(tr("Cancel"), role: .cancel) { identityToEdit = nil }
+            Button(tr("Save")) {
                 if let identityToEdit, !model.renameIdentity(identityToEdit.id, to: identityName) {
-                    identityError = "Choose a unique name between 1 and 64 characters."
+                    identityError = tr("Choose a unique name between 1 and 64 characters.")
                 }
                 identityToEdit = nil
             }
         }
-        .confirmationDialog("Delete identity and its saved servers, bridges and subscriptions?",
+        .confirmationDialog(tr("Delete identity and its saved servers, bridges and subscriptions?"),
                             isPresented: Binding(
                                 get: { identityToDelete != nil },
                                 set: { if !$0 { identityToDelete = nil } }
                             )) {
-            Button("Delete identity", role: .destructive) {
+            Button(tr("Delete identity"), role: .destructive) {
                 if let id = identityToDelete?.id {
                     Task {
                         do { try await model.removeIdentity(id) }
-                        catch { identityError = "Unable to remove all Keychain items. Some saved items may already have been removed. Retry to finish." }
+                        catch { identityError = tr("Unable to remove all Keychain items. Some saved items may already have been removed. Retry to finish.") }
                     }
                 }
                 identityToDelete = nil
             }
         }
-        .alert("Identity", isPresented: Binding(
+        .alert(tr("Identity"), isPresented: Binding(
             get: { identityError != nil },
             set: { if !$0 { identityError = nil } }
         )) {
@@ -140,7 +144,7 @@ struct WorkspaceView: View {
                     .foregroundStyle(selected ? appearance.accent : Color.secondary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
-                Text(page.rawValue)
+                Text(tr(page.rawValue))
                     .font(.system(size: 14, weight: selected ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
@@ -162,12 +166,23 @@ struct WorkspaceView: View {
                 .frame(width: 46, height: 46)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
-            Text(page.rawValue).font(.largeTitle.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tr(page.rawValue)).font(.title.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if page != .settings && page != .identities {
+                    Text(model.identity.name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if page == .identities {
+                Button { model.sheet = .identity } label: { Label(tr("New identity"), systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).disabled(model.connection.busy)
+            } else if page == .profiles {
+                Button(tr("Edit profile…")) { model.sheet = .profile }.disabled(model.connection.busy)
+            }
         }
         if model.connection.busy && page != .inspector && page != .settings {
-            Label("Disconnect to make changes.", systemImage: "lock")
+            Label(tr("Disconnect to make changes."), systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary)
         }
         pageControls(page)
@@ -179,8 +194,8 @@ struct WorkspaceView: View {
         case .overview:
             EmptyView()
         case .identities:
-            Text("Each identity keeps its own connection profile.").foregroundStyle(.secondary)
-            if model.removingIdentity { ProgressView("Removing identity from Keychain…") }
+            Text(tr("Each identity has its own servers, routing rules and DNS.")).foregroundStyle(.secondary)
+            if model.removingIdentity { ProgressView(tr("Removing identity from Keychain…")) }
             VStack(spacing: 0) {
                 ForEach(model.preferences.identities) { identity in
                     HStack(spacing: 0) {
@@ -188,20 +203,20 @@ struct WorkspaceView: View {
                         model.selectIdentity(identity.id)
                     } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: "person.crop.circle")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "person.crop.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(identity.id == model.identity.id ? model.preferences.appearance.accent : Color.secondary)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(identity.name).font(.headline)
-                                Text(identity.profile.policy.title).font(.callout).foregroundStyle(.secondary)
+                                Text(identity.profile.policy.summary).font(.callout).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if identity.id == model.identity.id {
-                                Label("Selected", systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.accentColor)
+                                Label(tr("Selected"), systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(model.preferences.appearance.accent)
                             } else {
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                Text(tr("Select")).foregroundStyle(.secondary)
                             }
                         }
                         .padding(16)
@@ -209,23 +224,22 @@ struct WorkspaceView: View {
                     }
                     .buttonStyle(.plain)
                     Menu {
-                        Button("Rename…") { identityName = identity.name; identityToEdit = identity }
-                        Button("Edit profile…") { model.selectIdentity(identity.id); model.sheet = .profile }
-                        Button("Delete…", role: .destructive) { identityToDelete = identity }
+                        Button(tr("Rename…")) { identityName = identity.name; identityToEdit = identity }
+                        Button(tr("Edit profile…")) { model.selectIdentity(identity.id); model.sheet = .profile }
+                        Button(tr("Delete…"), role: .destructive) { identityToDelete = identity }
                             .disabled(model.preferences.identities.count == 1)
                     } label: { Image(systemName: "ellipsis") }
-                        .menuStyle(.borderlessButton)
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
-                        .accessibilityLabel("Manage \(identity.name)")
+                        .accessibilityLabel(tr("Manage %@", identity.name))
                         .padding(.trailing, 16)
                     }
                     if identity.id != model.preferences.identities.last?.id { Divider().padding(.leading, 50) }
                 }
             }
             .hidePanel()
-            Button("New identity") { model.sheet = .identity }.buttonStyle(.borderedProminent)
             if model.preferences.identities.count == 1 {
-                Text("Keep at least one identity.").font(.callout).foregroundStyle(.secondary)
+                Text(tr("Keep at least one identity.")).font(.callout).foregroundStyle(.secondary)
             }
         case .profiles:
             VStack(spacing: 0) {
@@ -237,25 +251,24 @@ struct WorkspaceView: View {
                             .frame(width: 30)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(preset.rawValue).font(.headline)
-                            Text(preset.summary).font(.callout).foregroundStyle(.secondary)
+                            Text(tr(preset.rawValue)).font(.headline)
+                            Text(tr(preset.summary)).font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(model.identity.profile.policy == preset.policy ? "Selected" : "Select") {
-                            model.applyPreset(preset)
+                        if model.identity.profile.policy == preset.policy {
+                            Label(tr("Selected"), systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(model.preferences.appearance.accent)
+                        } else {
+                            Button(tr("Select")) { model.applyPreset(preset) }
+                                .accessibilityLabel(tr("Select %@", tr(preset.rawValue)))
                         }
-                        .disabled(model.identity.profile.policy == preset.policy)
-                        .accessibilityLabel("Select \(preset.rawValue)")
                     }
                     .padding(16)
                     if preset != Preset.allCases.last { Divider().padding(.leading, 60) }
                 }
             }
             .hidePanel()
-            HStack {
-                Button("Edit current profile") { model.sheet = .profile }
-                Button("Import profile…") { model.sheet = .importProfile }
-            }
+            Button(tr("Import profile…")) { model.sheet = .importProfile }
         case .servers:
             ImportedServers(identity: model.identity,
                 prefilledAddress: model.subscriptionDraft?.identity == model.identity.id ? model.subscriptionDraft?.address : nil,
@@ -263,13 +276,12 @@ struct WorkspaceView: View {
                 exitComparisons: $model.exitComparisons, connection: model.connection, originalIP: model.connection.originalIP,
                 reviewRouting: { model.destination = .routing })
                 .id("\(model.identity.id)-\(model.serverRevision)")
-                .padding(18).hidePanel()
-            Button("Import manual server…") { model.sheet = .importProfile }
+            Button(tr("Import manual server…")) { model.sheet = .importProfile }
         case .routing:
             HStack {
-                Text("Connection policy · \(model.identity.name)").font(.headline)
+                Text(tr("Connection policy")).font(.headline)
                 Spacer()
-                Button("Edit routes…") { model.sheet = .profile }.disabled(model.connection.busy)
+                Button(tr("Edit routes…")) { model.sheet = .profile }.disabled(model.connection.busy)
             }
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             GeoRouteSettings(identity: model.identity, exitComparisons: model.exitComparisons, details: model.connection.exitDetails) {
@@ -285,35 +297,33 @@ struct WorkspaceView: View {
             PacketLabView().disabled(model.connection.busy)
             Divider()
             #endif
-            Label("Protection unverified", systemImage: "shield.slash")
+            Label(tr("Protection unverified"), systemImage: "shield.slash")
                 .font(.title3.bold())
             if model.connection.busy {
-                Text("Review the current route above. Disconnect to run local checks.")
+                Text(tr("Review the current route above. Disconnect to run local checks."))
                     .foregroundStyle(.secondary)
             } else {
-                Text("Connect from Overview to check DNS, HTTPS and exit IPs.").foregroundStyle(.secondary)
-                Text("Local checks").font(.headline)
-                TorOfflineCheckView().padding(18).hidePanel()
-                DisclosureGroup("Test a specific server or HTTPS address") {
-                    VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(.top, 10)
-                }.padding(18).hidePanel()
-                NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+                Text(tr("Connect from Overview to check DNS, HTTPS and exit IPs.")).foregroundStyle(.secondary)
+                Button(tr("Open diagnostics…")) {
+                    settingsTab = .diagnostics
+                    model.destination = .settings
+                }
             }
-            Text("Configured policy").font(.headline)
+            Text(tr("Configured policy")).font(.headline)
             PolicyRows(policy: model.identity.profile.policy).padding(18).hidePanel()
             if model.identity.tunnelSettings.auditEnabled {
-                Label("Audit compatibility enabled · real DNS · sniffing off", systemImage: "checkmark.shield")
+                Label(tr("Audit compatibility enabled · real DNS · sniffing off"), systemImage: "checkmark.shield")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.connection.active {
-                Text("Observed exit IPs").font(.headline)
+                Text(tr("Observed exit IPs")).font(.headline)
                 VStack(spacing: 0) {
                     ForEach(Array(EgressTarget.all.enumerated()), id: \.element.id) { index, target in
                         let observation = model.connection.egressObservations.first { $0.target == target }
                         HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(target.domain).font(.subheadline.weight(.medium))
-                                Text(target.region).font(.caption).foregroundStyle(.secondary)
+                                Text(tr(target.region)).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
                             VStack(alignment: .trailing, spacing: 3) {
@@ -324,7 +334,7 @@ struct WorkspaceView: View {
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                 } else {
-                                    Text(model.connection.checkingInternet ? "Checking…" : (observation == nil ? "Not checked" : "Unavailable"))
+                                    Text(model.connection.checkingInternet ? tr("Checking…") : (observation == nil ? tr("Not checked") : tr("Unavailable")))
                                         .foregroundStyle(.secondary)
                                 }
                             }.multilineTextAlignment(.trailing)
@@ -332,13 +342,13 @@ struct WorkspaceView: View {
                         if index < EgressTarget.all.count - 1 { Divider().padding(.leading, 14) }
                     }
                 }.hidePanel()
-                Text("Each HTTPS site reports the public address it sees. The exit can vary by destination.")
+                Text(tr("Each HTTPS site reports the public address it sees. The exit can vary by destination."))
                     .font(.caption).foregroundStyle(.secondary)
                 if !model.connection.egressPlaces.isEmpty {
                     Text(GeoLocation.attribution).font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            Text("System observations").font(.headline)
+            Text(tr("System observations")).font(.headline)
             let observation = model.connection.systemObservation
             let rows = systemObservationRows
             VStack(spacing: 0) {
@@ -353,84 +363,73 @@ struct WorkspaceView: View {
             }
             .hidePanel()
             if let observation {
-                Text("Last kernel observation · " + observation.time.formatted(date: .omitted, time: .standard))
+                Text(tr("Last kernel observation · ") + observation.time.formatted(date: .omitted, time: .standard))
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .settings:
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Theme", selection: $model.preferences.appearance) {
-                    ForEach(Appearance.allCases, id: \.self) { choice in
-                        Text(choice.title).tag(choice)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Divider()
-                AppIconPicker(selection: Binding(
-                    get: { model.preferences.dockIcon ?? .alias },
-                    set: { model.preferences.dockIcon = $0 }
-                ))
+            @Bindable var language = InterfaceLanguage.shared
+            Picker(tr("Settings section"), selection: $settingsTab) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in Text(tr(tab.rawValue)).tag(tab) }
             }
-            .padding(18)
-            .hidePanel()
-            connectionSettings.disabled(model.connection.busy)
+            .labelsHidden().pickerStyle(.segmented)
+            switch settingsTab {
+            case .general:
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker(tr("Language"), selection: $language.choice) {
+                        Text(tr("System default")).tag(AppLanguage.system)
+                        Text("English").tag(AppLanguage.english)
+                        Text("Русский").tag(AppLanguage.russian)
+                    }
+                    Divider()
+                    ThemePicker(preferences: $model.preferences)
+                    Divider()
+                    AppIconPicker(selection: Binding(
+                        get: { model.preferences.dockIcon ?? .alias },
+                        set: { model.preferences.dockIcon = $0 }
+                    ))
+                }
+                .padding(18)
+                .hidePanel()
+            case .network:
+                connectionSettings.disabled(model.connection.busy)
+            case .diagnostics:
+                Text(tr("Local checks · %@", model.identity.name)).font(.headline)
+                if model.connection.busy {
+                    Label(tr("Disconnect to run local checks."), systemImage: "lock").foregroundStyle(.secondary)
+                } else {
+                    TorOfflineCheckView().padding(18).hidePanel()
+                    DisclosureGroup(tr("Test a specific server or HTTPS address")) {
+                        VPNReachabilityView(identity: model.identity).id(model.identity.id).padding(.top, 10)
+                    }.padding(18).hidePanel()
+                    NativeTUNPreflightView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
+                }
+            }
         }
     }
 
     @ViewBuilder private var connectionSettings: some View {
-        Text("Connection · \(model.identity.name)").font(.headline)
-        Text(model.connection.busy ? "Disconnect to change connection settings." : "Changes apply the next time this identity connects.")
+        Text(tr("Connection · %@", model.identity.name)).font(.headline)
+        Text(model.connection.busy ? tr("Disconnect to change connection settings.") : tr("Changes apply the next time this identity connects."))
             .font(.callout).foregroundStyle(.secondary)
-        VStack(alignment: .leading, spacing: 16) {
-            Picker("TCP route", selection: Binding(
-                get: { model.identity.profile.policy.tcp },
-                set: { value in
-                    var profile = model.identity.profile
-                    profile.policy.tcp = value
-                    model.apply(profile)
-                }
-            )) {
-                ForEach(TCP.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            Picker("UDP route", selection: Binding(
-                get: { model.identity.profile.policy.udp },
-                set: { value in
-                    var profile = model.identity.profile
-                    profile.policy.udp = value
-                    model.apply(profile)
-                }
-            )) {
-                Text("Block").tag(false)
-                Text("VPN").tag(true)
-            }
-            .pickerStyle(.segmented)
-            Picker("Tor bridges", selection: Binding(
-                get: { model.identity.profile.bridges },
-                set: { value in
-                    var profile = model.identity.profile
-                    profile.bridges = value
-                    model.apply(profile)
-                }
-            )) {
-                ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .disabled(!model.identity.profile.policy.tcp.usesTor)
-            Button("Edit profile and destination rules…") { model.sheet = .profile }
-        }.padding(18).hidePanel()
+        HStack {
+            Text(model.identity.profile.policy.summary).font(.callout)
+            Spacer()
+            Button(tr("Edit profile…")) { model.sheet = .profile }
+        }.padding(16).hidePanel()
         VStack(alignment: .leading, spacing: 12) {
-            Label("Server scanning", systemImage: "waveform.path.ecg").font(.headline)
-            Picker("Scan mode", selection: $model.scanSettings.mode) {
-                ForEach(ServerScanSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Label(tr("Server scanning"), systemImage: "waveform.path.ecg").font(.headline)
+            Picker(tr("Scan mode"), selection: $model.scanSettings.mode) {
+                ForEach(ServerScanSettings.Mode.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
             }
             .pickerStyle(.segmented)
             if model.scanSettings.mode == .parallel {
-                Picker("Time per server", selection: $model.scanSettings.timeLimit) {
+                Picker(tr("Time per server"), selection: $model.scanSettings.timeLimit) {
                     ForEach(ServerScanSettings.TimeLimit.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Text("Checks start together. The time limit applies to each server.")
+                Text(tr("Checks start together. The time limit applies to each server."))
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Text("Connect reuses matching results from Servers for two minutes. Changes to DNS or test settings require new checks.")
+            Text(tr("Connect reuses matching results from Servers for two minutes. Changes to DNS or test settings require new checks."))
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(18).hidePanel()
         TunnelSettingsPanel(settings: $model.tunnelSettings, tcp: model.identity.profile.policy.tcp)
@@ -443,10 +442,10 @@ struct WorkspaceView: View {
 
     private func observedPath(_ value: Bool?) -> String {
         guard let value else {
-            if !model.connection.active { return "Not tested" }
-            return model.connection.systemObservation == nil ? "Awaiting observation" : "Unavailable"
+            if !model.connection.active { return tr("Not tested") }
+            return model.connection.systemObservation == nil ? tr("Awaiting observation") : tr("Unavailable")
         }
-        return value ? "Matches Hide! tunnel" : "Mismatch observed"
+        return value ? tr("Matches Hide! tunnel") : tr("Mismatch observed")
     }
 
     private var systemObservationRows: [(String, String)] {
@@ -456,39 +455,87 @@ struct WorkspaceView: View {
         let counters = observation?.counters.map { counters in
             let incoming = ByteCountFormatter.string(fromByteCount: Int64(clamping: counters.received), countStyle: .file)
             let outgoing = ByteCountFormatter.string(fromByteCount: Int64(clamping: counters.sent), countStyle: .file)
-            return "In \(incoming) · Out \(outgoing)"
-        } ?? "Unavailable"
-        let udp = model.connection.traffic.map { "\($0.routes.reduce(0) { $0 + $1.udp }) active flows" } ?? "Unavailable"
-        func count(_ value: UInt64?) -> String { value.map { String($0) } ?? "Unavailable" }
+            return tr("In %@ · Out %@", incoming, outgoing)
+        } ?? tr("Unavailable")
+        let udp = model.connection.traffic.map { tr("%@ active flows", $0.routes.reduce(0) { $0 + $1.udp }) } ?? tr("Unavailable")
+        func count(_ value: UInt64?) -> String { value.map { String($0) } ?? tr("Unavailable") }
         return [
-            ("IPv4 sampled routes", observedPath(observation?.ipv4)),
-            ("IPv6 sampled routes", observedPath(observation?.ipv6)),
-            ("System DNS resolver", observedPath(observation?.resolver)),
-            ("Kernel tunnel bytes", counters),
-            ("Core UDP activity", udp),
-            ("Numeric DNS over HTTPS", internetResult(check?.numericHTTPS)),
-            ("Tunnel DNS reply", internetResult(check?.tunnelDNS)),
-            ("Local protected DNS reply", internetResult(check?.loopbackDNS)),
-            ("macOS hostname lookup", internetResult(check?.systemDNS)),
-            ("Ordinary HTTPS 204", internetResult(check?.ordinaryHTTPS)),
-            ("PF carrier packets sent", count(filter?.carrierSent)),
-            ("PF carrier packets received", count(filter?.carrierReceived)),
-            ("PF tunnel packets sent", count(filter?.tunnelSent)),
-            ("PF blocked packets", count(filter?.blockedSent)),
-            ("Kill switch on tunnel loss", "Not tested"),
-            ("Identity transitions", "Not tested")
+            (tr("IPv4 sampled routes"), observedPath(observation?.ipv4)),
+            (tr("IPv6 sampled routes"), observedPath(observation?.ipv6)),
+            (tr("System DNS resolver"), observedPath(observation?.resolver)),
+            (tr("Kernel tunnel bytes"), counters),
+            (tr("Core UDP activity"), udp),
+            (tr("Numeric DNS over HTTPS"), internetResult(check?.numericHTTPS)),
+            (tr("Tunnel DNS reply"), internetResult(check?.tunnelDNS)),
+            (tr("Local protected DNS reply"), internetResult(check?.loopbackDNS)),
+            (tr("macOS hostname lookup"), internetResult(check?.systemDNS)),
+            (tr("Ordinary HTTPS 204"), internetResult(check?.ordinaryHTTPS)),
+            (tr("PF carrier packets sent"), count(filter?.carrierSent)),
+            (tr("PF carrier packets received"), count(filter?.carrierReceived)),
+            (tr("PF tunnel packets sent"), count(filter?.tunnelSent)),
+            (tr("PF blocked packets"), count(filter?.blockedSent)),
+            (tr("Kill switch on tunnel loss"), tr("Not tested")),
+            (tr("Identity transitions"), tr("Not tested"))
         ]
     }
 
     private func internetResult(_ result: SystemInternetCheck.Result?) -> String {
         switch result {
-        case .passed: "Passed"
-        case .failed: "Failed"
-        case .skipped: "Not checked"
-        case nil: model.connection.checkingInternet ? "Checking…" : "Not tested"
+        case .passed: tr("Passed")
+        case .failed: tr("Failed")
+        case .skipped: tr("Not checked")
+        case nil: model.connection.checkingInternet ? tr("Checking…") : tr("Not tested")
         }
     }
 
+}
+
+private struct ThemePicker: View {
+    @Binding var preferences: Preferences
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(tr("Theme")).font(.headline)
+                Spacer()
+                Toggle(tr("Follow the seasons"), isOn: Binding(
+                    get: { preferences.seasonalThemes == true },
+                    set: { enabled in
+                        preferences.seasonalThemes = enabled ? true : nil
+                        preferences.updateSeason()
+                    }
+                )).toggleStyle(.switch).controlSize(.small)
+            }
+            HStack { ForEach([Appearance.system, .light, .dark], id: \.self) { swatch($0) } }
+            HStack { ForEach([Appearance.spring, .summer, .autumn, .winter], id: \.self) { swatch($0) } }
+            if preferences.seasonalThemes == true {
+                Text(tr("Changes in March, June, September and December. Choose any theme to stop automatic changes."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func swatch(_ theme: Appearance) -> some View {
+        let selected = preferences.appearance == theme
+        return Button {
+            preferences.seasonalThemes = nil
+            preferences.appearance = theme
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
+                    .foregroundStyle(theme.accent)
+                Text(tr(theme.title)).font(.callout.weight(.medium))
+                    .foregroundStyle(theme == .light ? Color.black : Color.white)
+            }
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .background(theme.sidebarSurface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(selected ? theme.accent : Color.primary.opacity(0.13), lineWidth: selected ? 2 : 1)
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
 }
 
 struct TunnelSettingsPanel: View {
@@ -500,37 +547,37 @@ struct TunnelSettingsPanel: View {
             HStack {
                 Label("Mihomo TUN", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
                 Spacer()
-                Button("Reset") { settings = TunnelSettings() }
+                Button(tr("Reset")) { settings = TunnelSettings() }
                     .disabled(settings == TunnelSettings())
-                    .accessibilityLabel("Reset tunnel settings")
+                    .accessibilityLabel(tr("Reset tunnel settings"))
             }
-            Toggle("Security Audit compatibility", isOn: $settings.auditEnabled)
+            Toggle(tr("Security Audit compatibility"), isOn: $settings.auditEnabled)
                 .toggleStyle(.switch)
-            Text("Uses real DNS answers, disables sniffing and enforces the profile’s allowed routes.")
+            Text(tr("Uses real DNS answers, disables sniffing and enforces the profile’s allowed routes."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if settings.auditEnabled {
                 let effective = settings.effective(for: tcp)
-                HStack { Text("Network stack"); Spacer(); Text(effective.stack.rawValue) }
-                HStack { Text("MTU (bytes)"); Spacer(); Text(String(effective.mtu.rawValue)) }
-                Text("TCP and VPN-carried UDP follow the configured routes. Raw packets and ICMP require separate support and verification.")
+                HStack { Text(tr("Network stack")); Spacer(); Text(effective.stack.rawValue) }
+                HStack { Text(tr("MTU (bytes)")); Spacer(); Text(String(effective.mtu.rawValue)) }
+                Text(tr("TCP and VPN-carried UDP follow the configured routes. Raw packets and ICMP require separate support and verification."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
                     GridRow {
-                        Text("Network stack")
-                        Picker("Network stack", selection: $settings.stack) {
-                            ForEach(TunnelSettings.Stack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        Text(tr("Network stack"))
+                        Picker(tr("Network stack"), selection: $settings.stack) {
+                            ForEach(TunnelSettings.Stack.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
                         }
                     }
                     GridRow {
-                        Text("MTU (bytes)")
-                        Picker("MTU in bytes", selection: $settings.mtu) {
+                        Text(tr("MTU (bytes)"))
+                        Picker(tr("MTU in bytes"), selection: $settings.mtu) {
                             ForEach(TunnelSettings.MTU.allCases, id: \.self) { Text(String($0.rawValue)).tag($0) }
                         }
                     }
                 }.labelsHidden().pickerStyle(.segmented)
             }
-            Text("System connections use gVisor. Inspector can validate System and Mixed configurations.")
+            Text(tr("System connections use gVisor. Diagnostics can validate System and Mixed configurations."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -545,24 +592,24 @@ struct KeychainExplanation: View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: "lock.shield").font(.system(size: 38, weight: .medium))
                 .foregroundStyle(appearance.accent)
-            Text(access == .denied ? "Keychain access required" : "Preparing Hide!").font(.title.bold())
-            Text("Hide! stores VPN credentials, subscription links, and Tor bridges in macOS Keychain.")
+            Text(access == .denied ? tr("Keychain access required") : tr("Preparing Hide!")).font(.title.bold())
+            Text(tr("Hide! stores VPN credentials, subscription links, and Tor bridges in macOS Keychain."))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Allow access in the macOS dialog to check your saved routes.")
+            Text(tr("Allow access in the macOS dialog to check your saved routes."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Approve the network helper once per app launch for connection, diagnostics and recovery. Before connecting, api64.ipify.org sees your current public IP for the map.")
+            Text(tr("Approve the network helper once per app launch for connection, diagnostics and recovery. Before connecting, api64.ipify.org sees your current public IP for the map."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if access == .checking {
-                ProgressView("Waiting for macOS Keychain…")
+                ProgressView(tr("Waiting for macOS Keychain…"))
             } else if access == .denied {
-                Label("Keychain access was denied or unavailable. Unlock your login keychain and try again. Your saved credentials were kept.", systemImage: "lock.trianglebadge.exclamationmark")
+                Label(tr("Keychain access was denied or unavailable. Unlock your login keychain and try again. Your saved credentials were kept."), systemImage: "lock.trianglebadge.exclamationmark")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 if access == .denied {
-                    Button("Retry Keychain", action: proceed).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    Button(tr("Retry Keychain"), action: proceed).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 }
-                Button("Quit Hide!") { NSApp.terminate(nil) }
+                Button(tr("Quit Hide!")) { NSApp.terminate(nil) }
             }
         }
         .padding(32).frame(maxWidth: 480, alignment: .leading)
@@ -575,7 +622,7 @@ private struct ConnectionStatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
-                Text(connection.title).font(.title3.weight(.semibold))
+                Text(tr(connection.title)).font(.title3.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ViewThatFits(in: .horizontal) {
@@ -583,38 +630,38 @@ private struct ConnectionStatusPanel: View {
                     VStack(alignment: .trailing, spacing: 4) { actions }
                 }
             }
-            Text(connection.detail).font(.callout).foregroundStyle(.secondary)
-                .lineLimit(2).truncationMode(.middle).help(connection.detail)
+            Text(tr(connection.detail)).font(.callout).foregroundStyle(.secondary)
+                .lineLimit(2).truncationMode(.middle).help(tr(connection.detail))
             if connection.active {
                 if let check = connection.internetCheck {
-                    Text("Protection unverified · Numeric HTTPS \(check.numericHTTPS.rawValue) · Tunnel DNS \(check.tunnelDNS.rawValue) · macOS DNS \(check.systemDNS.rawValue) · HTTPS \(check.ordinaryHTTPS.rawValue)")
+                    Text(tr("Protection unverified · Numeric HTTPS %@ · Tunnel DNS %@ · macOS DNS %@ · HTTPS %@", tr(check.numericHTTPS.rawValue), tr(check.tunnelDNS.rawValue), tr(check.systemDNS.rawValue), tr(check.ordinaryHTTPS.rawValue)))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 } else if connection.checkingInternet {
-                    Text("Checking system DNS and HTTPS · Protection unverified")
+                    Text(tr("Checking system DNS and HTTPS · Protection unverified"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let count = connection.torCircuitCount {
-                    Text("Tor · \(count) built · \(connection.torActiveCircuitCount) active").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("Tor · %@ built · %@ active", count, connection.torActiveCircuitCount)).font(.caption).foregroundStyle(.secondary)
                     if !connection.torPath.isEmpty {
-                        let label = connection.torActiveCircuitCount > 0 ? "Active" : count > 0 ? "Built" : "Last observed"
+                        let label = connection.torActiveCircuitCount > 0 ? tr("Active") : count > 0 ? tr("Built") : tr("Last observed")
                         Text(label + " · " + connection.torPath).font(.caption).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if !connection.torMessage.isEmpty {
-                    Text(connection.torMessage).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(2).help(connection.torMessage)
+                    Text(tr(connection.torMessage)).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).help(tr(connection.torMessage))
                 }
                 if let traffic = connection.traffic {
                     HStack(spacing: 14) {
-                        Text("Traffic")
+                        Text(tr("Traffic"))
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.download), countStyle: .file),
                               systemImage: "arrow.down").monospacedDigit()
                         Label(ByteCountFormatter.string(fromByteCount: Int64(clamping: traffic.upload), countStyle: .file),
                               systemImage: "arrow.up").monospacedDigit()
                     }.font(.caption).foregroundStyle(.secondary)
                     if traffic.routes.isEmpty {
-                        Text("No active core flows").font(.caption).foregroundStyle(.secondary)
+                        Text(tr("No active core flows")).font(.caption).foregroundStyle(.secondary)
                     } else {
                         ScrollView {
                             VStack(spacing: 2) {
@@ -623,7 +670,7 @@ private struct ConnectionStatusPanel: View {
                                         Text(connection.routeName(route.outbound)).lineLimit(1)
                                             .help(connection.routeName(route.outbound))
                                         Spacer(minLength: 4)
-                                        Text("TCP \(route.tcp) · UDP \(route.udp)" + (route.other > 0 ? " · Other \(route.other)" : ""))
+                                        Text("TCP \(route.tcp) · UDP \(route.udp)" + (route.other > 0 ? tr(" · Other %@", route.other) : ""))
                                             .monospacedDigit().fixedSize()
                                     }.font(.caption).frame(minHeight: 17)
                                 }
@@ -632,7 +679,7 @@ private struct ConnectionStatusPanel: View {
                         .frame(height: CGFloat(min(traffic.routes.count, 3)) * 19)
                     }
                 } else {
-                    Text("Waiting for core telemetry").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("Waiting for core telemetry")).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -644,16 +691,16 @@ private struct ConnectionStatusPanel: View {
 
     @ViewBuilder private var actions: some View {
         if connection.active && connection.internetCheck != nil {
-            Button("Retry checks") { connection.checkInternet() }.disabled(connection.checkingInternet)
+            Button(tr("Retry checks")) { connection.checkInternet() }.disabled(connection.checkingInternet)
         }
         if connection.canRotateTor {
-            Button("New Tor circuit") { connection.newTorCircuit() }
+            Button(tr("New Tor circuit")) { connection.newTorCircuit() }
         }
         if connection.phase == .blocked || connection.phase == .failed {
-            Button("Unlock Internet") { connection.unlock() }
+            Button(tr("Unlock Internet")) { connection.unlock() }
         }
         if connection.busy {
-            Button("Disconnect") { connection.disconnect() }
+            Button(tr("Disconnect")) { connection.disconnect() }
                 .disabled(connection.phase == .stopping)
         }
     }
@@ -728,10 +775,10 @@ private struct Overview: View {
         if !model.forUDP && (profile.policy.tcp.usesTor || connection.torCircuitCount != nil) {
             var places = connection.torLocations
             if let entry = connection.torEntryLocation { places.insert(entry, at: 0) }
-            let state = connection.torActiveCircuitCount > 0 ? "Active" :
-                (connection.torCircuitCount ?? 0) > 0 ? "Built · idle" : "Last observed"
+            let state = connection.torActiveCircuitCount > 0 ? tr("Active") :
+                (connection.torCircuitCount ?? 0) > 0 ? tr("Built · idle") : tr("Last observed")
             if !places.isEmpty {
-                let title = connection.torLocations.isEmpty ? "VPN entry · awaiting Tor" : state + " Tor circuit · estimated"
+                let title = connection.torLocations.isEmpty ? tr("VPN entry · awaiting Tor") : state + tr(" Tor circuit · estimated")
                 routes.append(.init(title: title, places: places))
             }
             if profile.policy.tcp.usesTor { return routes }
@@ -739,12 +786,12 @@ private struct Overview: View {
         let flows = (connection.traffic?.routes ?? []).filter { model.forUDP ? $0.udp > 0 : $0.tcp > 0 }
         let carriers = flows.compactMap { route -> ObservedRoute? in
             guard let location = connection.vpnLocations[route.outbound] else { return nil }
-            return .init(title: connection.routeName(route.outbound) + " · endpoint estimate", places: [location], kind: .carrier)
+            return .init(title: connection.routeName(route.outbound) + tr(" · endpoint estimate"), places: [location], kind: .carrier)
         }
         routes += carriers
         if carriers.isEmpty, let key = model.forUDP ? connection.primaryUDP : connection.primaryTCP,
            let location = connection.vpnLocations[key] {
-            routes.append(.init(title: "Selected VPN · estimated", places: [location], kind: .carrier))
+            routes.append(.init(title: tr("Selected VPN · estimated"), places: [location], kind: .carrier))
         }
         return routes
     }
@@ -753,7 +800,7 @@ private struct Overview: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 Label {
-                    Text(model.connection.phase == .idle ? model.connection.title : "Route overview")
+                    Text(model.connection.phase == .idle ? tr(model.connection.title) : tr("Route overview"))
                 } icon: {
                     if model.connection.active {
                         Image(systemName: "network")
@@ -766,27 +813,27 @@ private struct Overview: View {
                     .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
-                    Text("Identity").foregroundStyle(.secondary)
+                    Text(tr("Identity")).foregroundStyle(.secondary)
                     identityMenu.disabled((model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
                 }
             }
             Spacer()
             Button { model.sheet = .identity } label: {
-                Label("New identity", systemImage: "plus")
+                Label(tr("New identity"), systemImage: "plus")
             }
             .disabled(model.connection.busy)
-            .help(model.connection.busy ? "Disconnect to create an identity" : "Create an identity")
+            .help(model.connection.busy ? tr("Disconnect to create an identity") : tr("Create an identity"))
         }
         if model.connection.startingAuthorization {
-            ProgressView("Checking administrator access…").controlSize(.small)
+            ProgressView(tr("Checking administrator access…")).controlSize(.small)
         } else if let message = model.connection.startupMessage, model.connection.phase == .idle {
             HStack {
                 Label(model.connection.startupFailure == .conflict
-                      ? "Disconnect the other VPN, then select Retry to connect." : message,
+                      ? tr("Disconnect the other VPN, then select Retry to connect.") : tr(message),
                       systemImage: "exclamationmark.triangle")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Retry") { Task { await model.connection.authorizeStartup(retry: true) } }
+                Button(tr("Retry")) { Task { await model.connection.authorizeStartup(retry: true) } }
             }
         }
         if !model.connection.busy {
@@ -797,7 +844,7 @@ private struct Overview: View {
                 compactRouteView
             } else {
                 ObservedGlobe(routes: mapRoutes, accent: model.preferences.appearance.accent,
-                              emptyMessage: blocked ? "Blocked by profile" : "No observed locations")
+                              emptyMessage: blocked ? tr("Blocked by profile") : tr("No observed locations"))
             }
         }
             .overlay(alignment: .topLeading) {
@@ -808,45 +855,45 @@ private struct Overview: View {
                 .padding(3)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Transport")
+                .accessibilityLabel(tr("Transport"))
                 .padding(12)
             }
         HStack(spacing: 10) {
             Image(systemName: "network").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Public IP before connection").font(.caption).foregroundStyle(.secondary)
+                Text(tr("Public IP before connection")).font(.caption).foregroundStyle(.secondary)
                 if let address = model.connection.originalIP {
                     Text(address).font(.callout.monospaced()).textSelection(.enabled)
                 } else {
                     Text(model.connection.checkingOriginalIP || model.connection.startingAuthorization
-                         ? "Checking…" : "No address recorded").font(.callout)
+                         ? tr("Checking…") : tr("No address recorded")).font(.callout)
                 }
             }
             if model.connection.phase == .idle {
                 Button { Task { await model.connection.checkOriginalIP() } } label: {
                     Image(systemName: "arrow.clockwise")
-                }.buttonStyle(.borderless).help("Refresh public IP").accessibilityLabel("Refresh public IP")
+                }.buttonStyle(.borderless).help(tr("Refresh public IP")).accessibilityLabel(tr("Refresh public IP"))
                     .disabled(model.connection.checkingOriginalIP || model.connection.startingAuthorization)
             }
             Spacer()
             Button { compactRoute.toggle() } label: {
-                Label(compactRoute ? "Globe" : "Compact route", systemImage: compactRoute ? "globe" : "point.3.connected.trianglepath.dotted")
+                Label(compactRoute ? tr("Globe") : tr("Compact route"), systemImage: compactRoute ? "globe" : "point.3.connected.trianglepath.dotted")
             }.controlSize(.small)
         }
         .padding(.horizontal, 12).padding(.vertical, 8).hidePanel()
         let flagged = model.exitComparisons.values.filter(\.warning).count
         if flagged > 0 {
             HStack {
-                Label("Possible bypass or destination routing · \(flagged) servers", systemImage: "exclamationmark.triangle")
+                Label(tr("Possible bypass or destination routing · %@ servers", flagged), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange).font(.callout)
                 Spacer()
-                Button("Review routes…") { model.destination = .routing }
+                Button(tr("Review routes…")) { model.destination = .routing }
             }
         }
         if profile.policy.tcp.usesTor {
-            detail("Tor bridges", profile.bridges.rawValue) { model.destination = .bridges }
+            detail(tr("Tor bridges"), tr(profile.bridges.rawValue)) { model.destination = .bridges }
         }
-        detail("Connection checks", "Inspector") { model.destination = .inspector }
+        detail(tr("Connection checks"), tr("Inspector")) { model.destination = .inspector }
         .sheet(item: $model.connectionSheet) { mode in
             if profile.policy.tcp.usesTor {
                 TorProfileCheckView(identity: model.identity, connection: model.connection, startImmediately: mode == .connect)
@@ -861,38 +908,43 @@ private struct Overview: View {
     private var launchPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("Profile").foregroundStyle(.secondary)
+                Text(tr("Profile")).foregroundStyle(.secondary).fixedSize()
                 Menu {
                     ForEach(Preset.allCases, id: \.self) { preset in
                         Button {
                             model.applyPreset(preset)
                         } label: {
                             if profile.policy == preset.policy {
-                                Label(preset.rawValue, systemImage: "checkmark")
-                            } else { Text(preset.rawValue) }
+                                Label(tr(preset.rawValue), systemImage: "checkmark")
+                            } else { Text(tr(preset.rawValue)) }
                         }
                     }
                     Divider()
-                    Button("Edit profile and routing…") { model.sheet = .profile }
+                    Button(tr("Edit profile and routing…")) { model.sheet = .profile }
                 } label: {
-                    Text(profile.policy.title).font(.headline)
+                    Text(tr(profile.policy.title)).font(.headline).lineLimit(1)
                 }
-                .fixedSize().accessibilityLabel("Connection profile").accessibilityValue(profile.policy.title)
-                Button("Edit…") { model.sheet = .profile }
-                    .help("Edit profile and routing").accessibilityLabel("Edit profile and routing")
+                .fixedSize().accessibilityLabel(tr("Connection profile")).accessibilityValue(tr(profile.policy.title))
+                Button { model.sheet = .profile } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text(tr("Edit…")).fixedSize()
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                }
+                    .help(tr("Edit profile and routing")).accessibilityLabel(tr("Edit profile and routing"))
                 Spacer(minLength: 0)
                 if model.preparation == .empty && model.connection.phase == .idle {
-                    Button("Add server…") { model.destination = .servers }.buttonStyle(.borderedProminent)
+                    Button(tr("Add server…")) { model.destination = .servers }.buttonStyle(.borderedProminent)
                 } else {
                     Button {
                         if queued != nil { queued = nil }
                         else if model.preparation.running, let key = model.preparationKey { queued = key }
                         else { model.connectionSheet = .connect }
                     } label: {
-                        Label(queued != nil ? "Cancel" : model.connection.phase == .idle ? "Connect" : "Reconnect…",
+                        Label(queued != nil ? tr("Cancel") : model.connection.phase == .idle ? tr("Connect") : tr("Reconnect…"),
                               systemImage: queued != nil ? "xmark" : "power")
-                            .font(.headline)
-                            .padding(.horizontal, 16).frame(minHeight: 36)
+                            .font(.headline).fixedSize()
+                            .padding(.horizontal, 12).frame(minHeight: 36)
                             .foregroundStyle(appearance.accentInk)
                             .background(appearance.accent, in: RoundedRectangle(cornerRadius: 9))
                             .contentShape(Rectangle())
@@ -903,13 +955,13 @@ private struct Overview: View {
                 Button {
                     model.connectionSheet = .options
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                    .buttonStyle(.borderless).accessibilityLabel("Advanced connection options")
-                    .help("Advanced connection options")
+                    .buttonStyle(.borderless).accessibilityLabel(tr("Advanced connection options"))
+                    .help(tr("Advanced connection options"))
                     .disabled(queued != nil || model.preparation.running || !model.canOpenConnection)
             }
             HStack(spacing: 18) {
-                Label("TCP · " + profile.policy.tcp.rawValue, systemImage: "arrow.right")
-                Label("UDP · " + (profile.policy.udp ? "VPN" : "Blocked"),
+                Label("TCP · " + tr(profile.policy.tcp.rawValue), systemImage: "arrow.right")
+                Label("UDP · " + (profile.policy.udp ? "VPN" : tr("Blocked")),
                       systemImage: profile.policy.udp ? "arrow.up.arrow.down" : "nosign")
             }
             .font(.callout)
@@ -922,12 +974,12 @@ private struct Overview: View {
                     } else {
                         Image(systemName: "waveform.path.ecg").foregroundStyle(appearance.accent)
                     }
-                    Text(model.connection.checkingOriginalIP ? "Checking public IP…" : model.preparation.label)
+                    Text(model.connection.checkingOriginalIP ? tr("Checking public IP…") : model.preparation.label)
                         .font(.callout).monospacedDigit()
                     Spacer(minLength: 0)
                     if !model.preparation.running && model.preparationKey != nil {
                         Button { model.serverRevision += 1; model.connection.clearServerEvidence() } label: {
-                            Label("Check again", systemImage: "arrow.clockwise")
+                            Label(tr("Check again"), systemImage: "arrow.clockwise")
                         }.controlSize(.small).fixedSize()
                     }
                 }
@@ -935,19 +987,19 @@ private struct Overview: View {
                     ProgressView(value: Double(done), total: Double(total)).controlSize(.small)
                 }
                 if !model.subscriptionRefreshErrors.isEmpty {
-                    Button("Subscription update failed · Review servers") { model.destination = .servers }
+                    Button(tr("Subscription update failed · Review servers")) { model.destination = .servers }
                         .buttonStyle(.link)
                 }
                 if profile.policy.tcp == .tor {
                     Text(profile.bridges == .automatic
-                         ? "Tor entry and public bridge discovery use your current network."
-                         : "Tor connects over your current network.")
+                         ? tr("Tor entry and public bridge discovery use your current network.")
+                         : tr("Tor connects over your current network."))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(model.connection.startupFailure == .conflict
-                     ? "Server checks use the current VPN."
-                     : queued == nil ? "Connect starts a system tunnel and may interrupt existing connections." :
-                        "Hide! will connect when checks finish. Cancel to stay disconnected.")
+                     ? tr("Server checks use the current VPN.")
+                     : queued == nil ? tr("Connect starts a system tunnel and may interrupt existing connections.") :
+                        tr("Hide! will connect when checks finish. Cancel to stay disconnected."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -967,7 +1019,7 @@ private struct Overview: View {
         let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         let nameWidth = ceil((name as NSString).size(withAttributes: [.font: font]).width)
         return Menu {
-            Picker("Active identity", selection: model.identityBinding) {
+            Picker(tr("Active identity"), selection: model.identityBinding) {
                 ForEach(model.preferences.identities) { identity in
                     Text(identity.name).tag(identity.id)
                 }
@@ -981,7 +1033,7 @@ private struct Overview: View {
                 .frame(width: min(nameWidth + 2, 210), alignment: .leading)
         }
         .fixedSize()
-        .accessibilityLabel("Active identity")
+        .accessibilityLabel(tr("Active identity"))
         .accessibilityValue(name)
         .help(name)
     }
@@ -1003,7 +1055,7 @@ private struct Overview: View {
 
     private var mapRoutes: [ObservedRoute] {
         guard let place = model.connection.originalPlace else { return geographicRoutes }
-        return [ObservedRoute(title: "Before connection · estimated", places: [place], kind: .origin)] + geographicRoutes
+        return [ObservedRoute(title: tr("Before connection · estimated"), places: [place], kind: .origin)] + geographicRoutes
     }
 
     private var compactRouteView: some View {
@@ -1011,10 +1063,10 @@ private struct Overview: View {
             Image(systemName: blocked ? "hand.raised" : "point.3.connected.trianglepath.dotted")
                 .font(.largeTitle)
                 .foregroundStyle(model.preferences.appearance.accent)
-            Text(model.connection.active ? (blocked ? "Blocked by profile" :
+            Text(model.connection.active ? (blocked ? tr("Blocked by profile") :
                 !geographicRoutes.isEmpty ? geographicRoutes.map { route in [model.connection.originalPlace?.title, route.summary].compactMap { $0 }.joined(separator: " → ") }.joined(separator: "\n") :
-                observedRoutes.isEmpty ? "No active flows for this transport" : observedRoutes.joined(separator: " · ")) :
-                (blocked ? "Blocked by profile" : model.connection.originalPlace?.title ?? "No observed locations"))
+                observedRoutes.isEmpty ? tr("No active flows for this transport") : observedRoutes.joined(separator: " · ")) :
+                (blocked ? tr("Blocked by profile") : model.connection.originalPlace?.title ?? tr("No observed locations")))
                 .font(.headline)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)

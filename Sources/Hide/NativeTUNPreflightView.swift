@@ -7,12 +7,12 @@ struct NativeTUNPreflightView: View {
     private enum Result {
         case idle, running, passed(MihomoNativeTUNPreflight.FilterCheck, String?), failed(String)
 
-        var description: String {
+        @MainActor var description: String {
             switch self {
-            case .idle: "Choose the pinned Mihomo binary to validate a TUN configuration."
-            case .running: "Checking configuration and local engine shutdown…"
+            case .idle: tr("Choose the pinned Mihomo binary to validate a TUN configuration.")
+            case .running: tr("Checking configuration and local engine shutdown…")
             case .passed(let filter, let warning):
-                ["Mihomo configuration and local shutdown checks passed. \(filter.description) No rules were installed.", warning]
+                [tr("Mihomo configuration and local shutdown checks passed. %@ No rules were installed.", filter.description), warning]
                     .compactMap { $0 }.joined(separator: " ")
             case .failed(let reason): reason
             }
@@ -33,43 +33,43 @@ struct NativeTUNPreflightView: View {
     var body: some View {
         let locations = GeoLocation.lookup(servers.map(\.server))
         VStack(alignment: .leading, spacing: 10) {
-            Label("Mihomo configuration check", systemImage: "checkmark.shield").font(.headline)
-            Text("\(identity.tunnelSettings.stack.rawValue) · MTU \(identity.tunnelSettings.mtu.rawValue) bytes")
+            Label(tr("Mihomo configuration check"), systemImage: "checkmark.shield").font(.headline)
+            Text(tr("%@ · MTU %@ bytes", identity.tunnelSettings.stack.rawValue, identity.tunnelSettings.mtu.rawValue))
                 .font(.callout.monospacedDigit())
             Text(result.description).font(.callout).foregroundStyle(.secondary)
             if loading {
-                ProgressView("Reading Keychain…")
+                ProgressView(tr("Reading Keychain…"))
             } else if loadError {
-                Text("Unable to load saved servers from Keychain.").foregroundStyle(.secondary)
+                Text(tr("Unable to load saved servers from Keychain.")).foregroundStyle(.secondary)
             } else if !servers.isEmpty {
-                Toggle("Check a saved VPN server configuration", isOn: $useServer)
+                Toggle(tr("Check a saved VPN server configuration"), isOn: $useServer)
                     .disabled(binary != nil)
                 if useServer {
-                    Picker("Server", selection: $selected) {
+                    Picker(tr("Server"), selection: $selected) {
                         ForEach(servers) { server in Text(server.presentation(in: locations).summary).tag(Optional(server.id)) }
                     }
                     .disabled(binary != nil)
                     if identity.profile.policy.tcp.usesTor {
-                        Text("Only the VPN component is checked. This check excludes Tor and its bridges.")
+                        Text(tr("Only the VPN component is checked. This check excludes Tor and its bridges."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("Tests engine shutdown on a local socket. No VPN connection or route changes.")
+                    Text(tr("Tests engine shutdown on a local socket. No VPN connection or route changes."))
                         .font(.callout).foregroundStyle(.secondary)
                     if resolver != nil {
-                        Toggle("Include saved DNS (numeric address only)", isOn: $useDNS)
+                        Toggle(tr("Include saved DNS (numeric address only)"), isOn: $useDNS)
                             .disabled(binary != nil)
-                        Text("System DNS and resolver reachability remain untested.")
+                        Text(tr("System DNS and resolver reachability remain untested."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
             if case .running = result {
-                Button("Cancel") {
+                Button(tr("Cancel")) {
                     binary = nil
                     result = .idle
                 }
             } else {
-                Button(PinnedMihomo.bundled == nil ? "Choose Mihomo binary…" : "Check packet engine") {
+                Button(PinnedMihomo.bundled == nil ? tr("Choose Mihomo binary…") : tr("Check packet engine")) {
                     if let bundled = PinnedMihomo.bundled { binary = bundled; result = .running }
                     else { choosingBinary = true }
                 }.disabled(loading)
@@ -147,13 +147,13 @@ struct NativeTUNPreflightView: View {
         switch error {
         case let route as TransportRoute.Failure: route.localizedDescription
         case MihomoPreflightError.unverifiedBinary:
-            "Select the pinned Mihomo v1.19.35 Apple Silicon binary."
+            tr("Select the pinned Mihomo v1.19.35 Apple Silicon binary.")
         case MihomoPreflightError.timedOut:
-            "Mihomo did not finish the configuration check in time."
+            tr("Mihomo did not finish the configuration check in time.")
         case MihomoPreflightError.configurationRejected:
-            "Mihomo or PF rejected the configuration."
+            tr("Mihomo or PF rejected the configuration.")
         default:
-            "The binary could not be opened or checked."
+            tr("The binary could not be opened or checked.")
         }
     }
 }

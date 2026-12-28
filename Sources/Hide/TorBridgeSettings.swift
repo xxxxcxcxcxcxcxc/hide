@@ -36,81 +36,86 @@ struct TorBridgeSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Bridge policy", selection: mode) {
-                ForEach(Bridges.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Label(tr("Tor entry"), systemImage: "arrow.triangle.branch").font(.headline)
+            Picker(tr("Bridge policy"), selection: mode) {
+                ForEach(Bridges.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).labelsHidden()
 
             Text(policyDescription).foregroundStyle(.secondary)
-            LabeledContent("Tor runtime", value: TorDirectRuntime.embeddedAvailable ? "Embedded Tor + Lyrebird" :
-                           TorDirectRuntime.preferredTor() == nil ? "Unavailable" : "Local Tor runtime")
-            if mode.wrappedValue == .automatic {
-                LabeledContent("Public bridge catalog", value: "\(TorBridgeDirectory.bundled().count) bundled entries")
-            }
-            if TorDirectRuntime.embeddedAvailable {
-                Text("Tor over VPN supports WebTunnel and automatic meek fallback. Direct Tor uses numeric vanilla or obfs4 bridges.")
-                    .font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup(tr("Transport details")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent(tr("Tor runtime"), value: TorDirectRuntime.embeddedAvailable ? tr("Embedded Tor + Lyrebird") :
+                                   TorDirectRuntime.preferredTor() == nil ? tr("Unavailable") : tr("Local Tor runtime"))
+                    if mode.wrappedValue == .automatic {
+                        LabeledContent(tr("Public bridge catalog"), value: tr("%@ bundled entries", TorBridgeDirectory.bundled().count))
+                    }
+                    if TorDirectRuntime.embeddedAvailable {
+                        Text(tr("Tor over VPN supports WebTunnel and automatic meek fallback. Direct Tor uses numeric vanilla or obfs4 bridges."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }.padding(.top, 6)
             }
             Divider()
-            LabeledContent("Saved bridges", value: loaded ? String(saved.count) : "Unavailable")
+            LabeledContent(tr("Saved bridges"), value: loaded ? String(saved.count) : tr("Unavailable"))
             if !saved.isEmpty {
                 Text(savedTransports).font(.callout).foregroundStyle(.secondary)
                 ForEach(Array(saved.enumerated()), id: \.offset) { index, bridge in
                     HStack {
-                        Text("\(bridge.transport.rawValue) bridge \(index + 1)")
+                        Text(tr("%@ bridge %@", bridge.transport.rawValue, index + 1))
                         Spacer()
-                        Button("Speed test · 10 s…") { speedIndex = index }
+                        Button(tr("Speed test · 10 s…")) { speedIndex = index }
                             .disabled(editing || loading || model.connection.busy)
                             .sheet(isPresented: Binding(get: { speedIndex == index }, set: { if !$0 { speedIndex = nil } })) {
                                 TorProfileCheckView(identity: speedIdentity, singleBridge: bridge, measureSpeed: true)
                             }
-                        Button("Remove…") { bridgeToRemove = index }
+                        Button(tr("Remove…")) { bridgeToRemove = index }
                             .disabled(editing || loading)
                     }
                 }
             }
             if loading {
-                ProgressView("Accessing Keychain…")
+                ProgressView(tr("Accessing Keychain…"))
             } else if !loaded {
-                Button("Retry Keychain") { Task { await load() } }
+                Button(tr("Retry Keychain")) { Task { await load() } }
             } else if editing {
-                Text("Paste one bridge per line.")
+                Text(tr("Paste one bridge per line."))
                     .foregroundStyle(.secondary)
                 if !saved.isEmpty {
-                    Toggle("Replace saved bridges", isOn: $replaceSaved)
+                    Toggle(tr("Replace saved bridges"), isOn: $replaceSaved)
                 }
                 TextEditor(text: $paste)
                     .font(.system(.body, design: .monospaced))
                     .frame(height: 130)
                     .border(.secondary.opacity(0.25))
-                    .accessibilityLabel("Bridge lines")
+                    .accessibilityLabel(tr("Bridge lines"))
                 HStack {
-                    Button("Save bridges") { save() }.buttonStyle(.borderedProminent)
+                    Button(tr("Save bridges")) { save() }.buttonStyle(.borderedProminent)
                         .disabled(paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") { resetEditor() }
+                    Button(tr("Cancel")) { resetEditor() }
                 }
             } else {
                 HStack {
-                    Button("Add bridges…") { editing = true }
-                    if !saved.isEmpty { Button("Remove saved bridges…") { removing = true } }
-                    Link("Request from Tor Project", destination: URL(string: "https://bridges.torproject.org/")!)
+                    Button(tr("Add bridges…")) { editing = true }.buttonStyle(.borderedProminent)
+                    Link(tr("Request from Tor Project"), destination: URL(string: "https://bridges.torproject.org/")!)
                 }
+                if !saved.isEmpty { Button(tr("Remove saved bridges…"), role: .destructive) { removing = true } }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(tr(error)).foregroundStyle(.red) }
         }
         .task(id: identityID) {
             resetEditor()
             await load()
         }
-        .confirmationDialog("Remove this identity’s saved bridges?", isPresented: $removing) {
-            Button("Remove bridges", role: .destructive) {
+        .confirmationDialog(tr("Remove this identity’s saved bridges?"), isPresented: $removing) {
+            Button(tr("Remove bridges"), role: .destructive) {
                 Task { await store([]) }
             }
         }
-        .confirmationDialog("Remove this bridge?", isPresented: Binding(
+        .confirmationDialog(tr("Remove this bridge?"), isPresented: Binding(
             get: { bridgeToRemove != nil }, set: { if !$0 { bridgeToRemove = nil } }
         )) {
-            Button("Remove bridge", role: .destructive) {
+            Button(tr("Remove bridge"), role: .destructive) {
                 guard let index = bridgeToRemove, saved.indices.contains(index) else { return }
                 var remaining = saved
                 remaining.remove(at: index)
@@ -122,9 +127,9 @@ struct TorBridgeSettings: View {
 
     private var policyDescription: String {
         switch mode.wrappedValue {
-        case .off: "Connect to Tor without bridges."
-        case .automatic: "Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority."
-        case .manual: "Use the bridges saved for this identity when Tor is available."
+        case .off: tr("Connect to Tor without bridges.")
+        case .automatic: tr("Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority.")
+        case .manual: tr("Use the bridges saved for this identity when Tor is available.")
         }
     }
 

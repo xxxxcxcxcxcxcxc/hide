@@ -30,6 +30,7 @@ struct ImportedServers: View {
     @State private var removingNode: ImportedNode?
     @State private var checkingEgress: ImportedNode?
     @State private var checkingServers = false
+    @State private var search = ""
     @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
@@ -62,29 +63,31 @@ struct ImportedServers: View {
             if let library {
                 groupTabs(library)
                 if !library.nodes.isEmpty || library.preferences != VPNPreferences() {
-                    routeChoices(library)
+                    DisclosureGroup(tr("Profile routes")) {
+                        routeChoices(library).padding(.top, 8)
+                    }.padding(14).hidePanel()
                 }
                 if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
                     subscriptionDetails(subscription, library: library)
                 }
                 if saving {
-                    ProgressView("Saving to Keychain…")
+                    ProgressView(tr("Saving to Keychain…"))
                 } else if let request {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Downloading “\(request.subscription.name)”…").foregroundStyle(.secondary)
+                        Text(tr("Downloading “%@”…", request.subscription.displayName)).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Cancel") { self.request = nil; status = "Download cancelled. Saved servers were kept." }
+                        Button(tr("Cancel")) { self.request = nil; status = tr("Download cancelled. Saved servers were kept.") }
                     }
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
-                if let error { Text(error).font(.callout).foregroundStyle(.red) }
-                serverList(library).disabled(request != nil || saving)
+                if let error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
+                serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
             } else if let error {
                 Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
-                Button("Retry") { Task { await load() } }
+                Button(tr("Retry")) { Task { await load() } }
             } else {
-                ProgressView("Loading server library…")
+                ProgressView(tr("Loading server library…"))
             }
         }
         .task(id: identity.id) {
@@ -105,7 +108,7 @@ struct ImportedServers: View {
         }
         .sheet(isPresented: $checkingServers) {
             if let library {
-                let name = library.subscriptions.first { Group.subscription($0.id) == group }?.name ?? "Manual"
+                let name = library.subscriptions.first { Group.subscription($0.id) == group }?.displayName ?? tr("Manual")
                 ServerHealthView(identity: identity, listName: name, nodes: visibleNodes(library),
                                  exitComparisons: $exitComparisons, originalIP: originalIP, connection: connection)
             }
@@ -132,61 +135,59 @@ struct ImportedServers: View {
                     self.refreshServer = nil
                 }
                 connection?.clearServerEvidence()
-                status = "\(imported.configuration.nodes.count) supported servers saved · \(imported.configuration.rejected) skipped."
+                status = tr("%@ supported servers saved · %@ skipped.", imported.configuration.nodes.count, imported.configuration.rejected)
                 error = nil
             } catch {
                 if !Task.isCancelled && request?.id == current.id { self.error = SubscriptionImport.message(for: error) }
             }
         }
-        .confirmationDialog("Refresh over your current network?", isPresented: Binding(
+        .confirmationDialog(tr("Refresh over your current network?"), isPresented: Binding(
             get: { directRefresh != nil }, set: { if !$0 { directRefresh = nil } }
         ), presenting: directRefresh) { subscription in
-            Button("Refresh") { startImport(subscription, path: .currentNetwork) }
+            Button(tr("Refresh")) { startImport(subscription, path: .currentNetwork) }
         } message: { subscription in
-            Text(subscription.deviceBinding ? "The provider receives your current IP address and persistent Hide! device ID." : "The provider receives your current IP address.")
+            Text(subscription.deviceBinding ? tr("The provider receives your current IP address and persistent Hide! device ID.") : tr("The provider receives your current IP address."))
         }
-        .confirmationDialog("Remove this subscription and its servers?", isPresented: Binding(
+        .confirmationDialog(tr("Remove this subscription and its servers?"), isPresented: Binding(
             get: { removingSubscription != nil }, set: { if !$0 { removingSubscription = nil } }
         ), presenting: removingSubscription) { subscription in
-            Button("Remove subscription", role: .destructive) {
+            Button(tr("Remove subscription"), role: .destructive) {
                 Task { if await persist({ $0.removeSubscription(subscription.id) }) { selectFirstGroup() } }
             }
         } message: { subscription in
-            Text("Remove “\(subscription.name)” and its server list from this identity?")
+            Text(tr("Remove “%@” and its server list from this identity?", subscription.displayName))
         }
-        .confirmationDialog("Remove this server?", isPresented: Binding(
+        .confirmationDialog(tr("Remove this server?"), isPresented: Binding(
             get: { removingNode != nil }, set: { if !$0 { removingNode = nil } }
         ), presenting: removingNode) { node in
-            Button("Remove server", role: .destructive) { Task { await persist { $0.removeNode(node.id) } } }
+            Button(tr("Remove server"), role: .destructive) { Task { await persist { $0.removeNode(node.id) } } }
         } message: { node in
-            Text("Remove \(node.name) from this identity?")
+            Text(tr("Remove %@ from this identity?", node.name))
         }
-        .confirmationDialog("Remove all manual servers?", isPresented: $removingManualServers) {
-            Button("Remove all manual servers", role: .destructive) {
+        .confirmationDialog(tr("Remove all manual servers?"), isPresented: $removingManualServers) {
+            Button(tr("Remove all manual servers"), role: .destructive) {
                 Task { if await persist({ $0.removeManualServers() }) { group = .manual } }
             }
         } message: {
-            Text("Remove \(library?.manualNodes.count ?? 0) servers from Manual. Subscription lists are preserved.")
+            Text(tr("Remove %@ servers from Manual. Subscription lists are preserved.", library?.manualNodes.count ?? 0))
         }
     }
 
     private func routeChoices(_ library: ServerLibrary) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label("Profile routes", systemImage: "arrow.triangle.branch").font(.headline)
-            ServerChoice(title: "TCP · VPN entry", nodes: library.nodes, selection: choice(.tcp), autoLabel: "Auto · compare servers")
-            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp), autoLabel: "Auto · compare servers")
-            Text("Auto compares eligible servers when connecting. Reconnects under a firewall block use the saved order. Manual choices stay fixed.")
+            ServerChoice(title: tr("TCP · VPN entry"), nodes: library.nodes, selection: choice(.tcp), autoLabel: tr("Auto · compare servers"))
+            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp), autoLabel: tr("Auto · compare servers"))
+            Text(tr("Auto compares eligible servers when connecting. Reconnects under a firewall block use the saved order. Manual choices stay fixed."))
                 .font(.callout).foregroundStyle(.secondary)
-        }.padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            .disabled(request != nil || saving)
+        }.disabled(request != nil || saving)
     }
 
     private func groupTabs(_ library: ServerLibrary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Server lists").font(.headline)
+                Text(tr("Server lists")).font(.headline)
                 Spacer()
-                Button { editor = Edit() } label: { Label("Subscription", systemImage: "plus") }
+                Button { editor = Edit() } label: { Label(tr("Subscription"), systemImage: "plus") }
                     .buttonStyle(.borderedProminent).fixedSize()
             }
             ViewThatFits(in: .horizontal) {
@@ -200,12 +201,12 @@ struct ImportedServers: View {
 
     @ViewBuilder private func tabItems(_ library: ServerLibrary) -> some View {
         ForEach(library.subscriptionsByName) { subscription in
-            tab(subscription.name, icon: "link", count: subscription.nodeIDs.count,
+            tab(subscription.displayName, icon: "link", count: subscription.nodeIDs.count,
                 selection: .subscription(subscription.id))
         }
-        tab("Manual", icon: "tray", count: library.manualNodes.count, selection: .manual)
+        tab(tr("Manual"), icon: "tray", count: library.manualNodes.count, selection: .manual)
             .contextMenu {
-                Button("Remove all manual servers…", role: .destructive) { removingManualServers = true }
+                Button(tr("Remove all manual servers…"), role: .destructive) { removingManualServers = true }
                     .disabled(library.manualNodes.isEmpty || request != nil)
             }
     }
@@ -213,6 +214,7 @@ struct ImportedServers: View {
     private func tab(_ title: String, icon: String, count: Int, selection: Group) -> some View {
         Button {
             group = selection
+            search = ""
             status = nil
             error = nil
         } label: {
@@ -231,7 +233,7 @@ struct ImportedServers: View {
         }
         .buttonStyle(.plain)
         .help(title)
-        .accessibilityLabel("\(title), \(count) servers")
+        .accessibilityLabel(tr("%@, %@ servers", title, count))
         .accessibilityAddTraits(group == selection ? .isSelected : [])
     }
 
@@ -239,125 +241,143 @@ struct ImportedServers: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(subscription.name, systemImage: "link").font(.headline).lineLimit(1)
+                    Label(subscription.displayName, systemImage: "link").font(.headline).lineLimit(1)
                     if let date = subscription.lastUpdated {
-                        Text("Updated " + date.formatted(date: .abbreviated, time: .shortened))
+                        Text(tr("Updated ") + date.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text(subscription.nodeIDs.isEmpty ? "Subscription · awaiting first download" : "Subscription · awaiting refresh of the changed link")
+                        Text(subscription.nodeIDs.isEmpty ? tr("Subscription · awaiting first download") : tr("Subscription · awaiting refresh of the changed link"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Button("Edit…") { editor = Edit(subscription: subscription) }
+                Button(tr("Edit…")) { editor = Edit(subscription: subscription) }
                 Button(role: .destructive) { removingSubscription = subscription } label: { Image(systemName: "trash") }
-                    .help("Remove subscription and its servers").accessibilityLabel("Remove subscription")
+                    .help(tr("Remove subscription and its servers")).accessibilityLabel(tr("Remove subscription"))
             }
             SubscriptionAllowance(usage: subscription.usage)
             let observations = subscription.nodeIDs.compactMap { exitComparisons[$0] }
             let warnings = observations.filter(\.warning).count
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Label("Provider routing", systemImage: "arrow.triangle.branch").font(.headline)
+                    Label(tr("Provider routing"), systemImage: "arrow.triangle.branch").font(.headline)
                     Spacer()
-                    Button("Review routes…", action: reviewRouting)
+                    Button(tr("Review routes…"), action: reviewRouting)
                 }
                 if let routing = subscription.providerRouting {
-                    Text(routing.geoSummary + " · \(routing.omittedRules) omitted")
+                    Text(routing.geoSummary + tr(" · %@ omitted", routing.omittedRules))
                     if let tags = routing.geoTags { Text(tags.joined(separator: " · ")) }
                 } else {
-                    Text("No GeoIP or GeoSite lists found in the subscription.")
+                    Text(tr("No GeoIP or GeoSite lists found in the subscription."))
                 }
                 if warnings > 0 {
-                    Label("Possible bypass or destination routing on \(warnings) servers", systemImage: "exclamationmark.triangle")
+                    Label(tr("Possible bypass or destination routing on %@ servers", warnings), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
-                Text("Check servers to compare exit IPs with your pre-connection address. Hidden rules cannot be confirmed from a subscription.")
+                Text(tr("Exit IPs can reveal differences, but cannot prove hidden rules."))
                     .foregroundStyle(.secondary)
             }
             .font(.callout).fixedSize(horizontal: false, vertical: true)
-            .padding(12).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-            Toggle("Happ-compatible device binding", isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
-                Task { await persist { library in
-                    guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
-                    library.subscriptions[index].deviceBinding = enabled
-                } }
-            })).help("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device.")
-            if !subscription.legacyCandidates.isEmpty {
-                Text("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual.")
-                    .font(.callout).foregroundStyle(.secondary)
+            Divider()
+            if failedRefreshes.contains(subscription.id), subscription.isDue(at: .now) {
+                Label(tr("Daily VPN refresh failed. Saved servers were kept."), systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange)
             }
-            if !library.nodes.isEmpty {
-                if failedRefreshes.contains(subscription.id), subscription.isDue(at: .now) {
-                    Label("Daily VPN refresh failed. Saved servers were kept.", systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Toggle("Refresh daily through VPN", isOn: Binding(get: { subscription.dailyRefresh == true }, set: { enabled in
-                    Task { await persist { library in
-                        guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }),
-                              library.subscriptions[index].address == subscription.address else { return }
-                        library.subscriptions[index].dailyRefresh = enabled
-                    } }
-                })).disabled(PinnedMihomo.bundled == nil)
-                Text(PinnedMihomo.bundled == nil ? "Daily refresh requires the packaged app." :
-                     "While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session.")
-                    .font(.caption).foregroundStyle(.secondary)
-                ServerChoice(title: "Refresh through", nodes: library.nodes, selection: $refreshServer)
-                Text("Auto tries servers with matching exit IPs first, then the remaining saved servers. Refresh stays on VPN.")
-                    .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup(tr("Refresh settings")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(tr("Happ-compatible device binding"), isOn: Binding(get: { subscription.deviceBinding }, set: { enabled in
+                        Task { await persist { library in
+                            guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }) else { return }
+                            library.subscriptions[index].deviceBinding = enabled
+                        } }
+                    })).help(tr("Sends the persistent Hide! installation ID and macOS information during subscription requests. The provider may count it as a device."))
+                    if !subscription.legacyCandidates.isEmpty {
+                        Text(tr("Refresh to match previously imported servers to this subscription. Unmatched servers remain in Manual."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    if !library.nodes.isEmpty {
+                        Toggle(tr("Refresh daily through VPN"), isOn: Binding(get: { subscription.dailyRefresh == true }, set: { enabled in
+                            Task { await persist { library in
+                                guard let index = library.subscriptions.firstIndex(where: { $0.id == subscription.id }),
+                                      library.subscriptions[index].address == subscription.address else { return }
+                                library.subscriptions[index].dailyRefresh = enabled
+                            } }
+                        })).disabled(PinnedMihomo.bundled == nil)
+                        Text(PinnedMihomo.bundled == nil ? tr("Daily refresh requires the packaged app.") :
+                             tr("While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        ServerChoice(title: tr("Refresh through"), nodes: library.nodes, selection: $refreshServer)
+                        Text(tr("Auto tries servers with matching exit IPs first, then the remaining saved servers. Refresh stays on VPN."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.top, 8)
             }
             HStack {
                 if !library.nodes.isEmpty {
-                    Button("Refresh subscription") {
+                    Button(tr("Refresh via VPN")) {
                         if let engine = PinnedMihomo.bundled { startImport(subscription, path: .vpn(engine, refreshServer)) }
                         else { protectedTarget = subscription; choosingEngine = true }
                     }.buttonStyle(.borderedProminent)
                         .disabled(refreshServer != nil && !library.nodes.contains { $0.id == refreshServer })
                 }
-                Button("Refresh using current network…") { directRefresh = subscription }
+                Button(tr("Use current network…")) { directRefresh = subscription }
             }
         }
-        .padding(12).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .padding(16).hidePanel()
         .disabled(request != nil || saving)
     }
 
     private func serverList(_ library: ServerLibrary) -> some View {
-        let nodes = visibleNodes(library)
+        let all = visibleNodes(library)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nodes = query.isEmpty ? all : all.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.protocolName.localizedCaseInsensitiveContains(query)
+        }
         let locations = GeoLocation.lookup(nodes.map(\.server))
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("\(nodes.count) servers · \(nodes.filter(\.supportsUDP).count) with UDP configured")
+                Text(tr("%@ servers · %@ with UDP configured", all.count, all.filter(\.supportsUDP).count))
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Check servers…") { checkingServers = true }.disabled(nodes.isEmpty)
+                Button(tr("Check servers…")) { checkingServers = true }.disabled(all.isEmpty)
+            }
+            if !all.isEmpty {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField(tr("Search by name or protocol"), text: $search).textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel(tr("Clear search"))
+                    }
+                }.padding(9).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
             }
             if nodes.isEmpty {
-                Text("No servers in this list yet.").foregroundStyle(.secondary)
+                Text(all.isEmpty ? tr("No servers in this list yet.") : tr("No matching servers")).foregroundStyle(.secondary)
             }
             ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                 HStack {
                     ImportedServerLabel(presentation: node.presentation(in: locations))
                     Spacer(minLength: 8)
                     Button { checkingEgress = node } label: { Image(systemName: "globe") }
-                        .help("Check exit IPs by destination").accessibilityLabel("Check exit IPs for \(node.name)")
+                        .help(tr("Check exit IPs by destination")).accessibilityLabel(tr("Check exit IPs for %@", node.name))
                     Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
-                        .accessibilityLabel("Move \(node.name) up").disabled(index == 0)
+                        .accessibilityLabel(tr("Move %@ up", node.name)).disabled(!query.isEmpty || index == 0)
                     Button { if index + 1 < nodes.count { move(node.id, next: nodes[index + 1].id) } } label: { Image(systemName: "chevron.down") }
-                        .accessibilityLabel("Move \(node.name) down").disabled(index == nodes.count - 1)
+                        .accessibilityLabel(tr("Move %@ down", node.name)).disabled(!query.isEmpty || index == nodes.count - 1)
                     Button { removingNode = node } label: { Image(systemName: "trash") }
-                        .accessibilityLabel("Remove \(node.name)")
+                        .accessibilityLabel(tr("Remove %@", node.name))
                 }
                 if let comparison = exitComparisons[node.id] {
-                    Label(comparison.rawValue, systemImage: comparison.warning ? "exclamationmark.triangle" : "arrow.triangle.branch")
+                    Label(tr(comparison.rawValue), systemImage: comparison.warning ? "exclamationmark.triangle" : "arrow.triangle.branch")
                         .font(.caption).foregroundStyle(comparison.warning ? Color.orange : Color.secondary)
                 }
                 if node.kind == .vless {
-                    Toggle("Allow UDP", isOn: Binding(get: { node.supportsUDP }, set: { enabled in
+                    Toggle(tr("Allow UDP"), isOn: Binding(get: { node.supportsUDP }, set: { enabled in
                         Task { await persist { library in
                             guard let index = library.nodes.firstIndex(where: { $0.id == node.id }) else { return }
                             library.nodes[index].options["udp"] = .flag(enabled)
                         } }
-                    })).help("The server must support UDP. Reachability is not verified.")
+                    })).help(tr("The server must support UDP. Reachability is not verified."))
                 }
                 Divider()
             }
@@ -389,7 +409,7 @@ struct ImportedServers: View {
         } catch {
             guard !Task.isCancelled else { return }
             library = nil
-            self.error = "Unable to unlock the saved server library in macOS Keychain."
+            self.error = tr("Unable to unlock the saved server library in macOS Keychain.")
         }
     }
 
@@ -412,7 +432,7 @@ struct ImportedServers: View {
             error = nil
             return true
         } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "Unable to save the server library in Keychain."
+            self.error = (error as? LocalizedError)?.errorDescription ?? tr("Unable to save the server library in Keychain.")
             return false
         }
     }
@@ -430,7 +450,7 @@ struct ImportedServers: View {
     private func saveSubscription(_ previous: VPNSubscription?, name: String, address: String, binding: Bool) async -> String? {
         let id = previous?.id ?? UUID()
         if library?.subscriptions.contains(where: { $0.id != id && $0.address == address }) == true {
-            return "This subscription link is already saved. Choose its tab to refresh it."
+            return tr("This subscription link is already saved. Choose its tab to refresh it.")
         }
         guard await persist({ library in
             var title = name
@@ -453,7 +473,7 @@ struct ImportedServers: View {
             } else {
                 library.subscriptions.append(.init(id: id, name: title, address: address, deviceBinding: binding))
             }
-        }) else { return error ?? "Unable to save subscription." }
+        }) else { return error ?? tr("Unable to save subscription.") }
         group = .subscription(id)
         if previous?.address != address, let subscription = library?.subscriptions.first(where: { $0.id == id }) {
             startImport(subscription, path: .currentNetwork)
@@ -474,22 +494,22 @@ private struct SubscriptionAllowance: View {
 
     private var allowance: String {
         if let remaining = usage?.remaining, let total = usage?.total {
-            return "\(ByteCountFormatter.string(fromByteCount: remaining, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)) left"
+            return tr("%@ of %@ left", ByteCountFormatter.string(fromByteCount: remaining, countStyle: .file), ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
         }
-        if usage?.total == 0 { return "No limit reported" }
-        return "Not reported"
+        if usage?.total == 0 { return tr("No limit reported") }
+        return tr("Not reported")
     }
 
     private var expiration: String {
         if let date = usage?.expiresAt {
-            return (date <= .now ? "Expired · " : "") + date.formatted(date: .abbreviated, time: .shortened)
+            return (date <= .now ? tr("Expired · ") : "") + date.formatted(date: .abbreviated, time: .shortened)
         }
-        return usage?.expire == 0 ? "No expiry reported" : "Not reported"
+        return usage?.expire == 0 ? tr("No expiry reported") : tr("Not reported")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            metric("Traffic remaining", icon: "chart.bar", value: allowance)
+            metric(tr("Traffic remaining"), icon: "chart.bar", value: allowance)
             if let remaining = usage?.remaining, let total = usage?.total {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
@@ -500,10 +520,10 @@ private struct SubscriptionAllowance: View {
                 }
                     .frame(height: 5)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Remaining subscription traffic")
+                    .accessibilityLabel(tr("Remaining subscription traffic"))
                     .accessibilityValue(allowance)
             }
-            metric("Expiration", icon: "calendar", value: expiration)
+            metric(tr("Expiration"), icon: "calendar", value: expiration)
         }
         .padding(10).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
     }
@@ -529,7 +549,7 @@ struct ServerChoice: View {
     let title: String
     let nodes: [ImportedNode]
     @Binding var selection: UUID?
-    var autoLabel = "Auto · server order"
+    var autoLabel = tr("Auto · server order")
 
     private var missing: Bool {
         selection != nil && !nodes.contains { $0.id == selection }
@@ -542,7 +562,7 @@ struct ServerChoice: View {
             Spacer(minLength: 0)
             Picker(title, selection: $selection) {
                 Text(autoLabel).tag(nil as UUID?)
-                if missing { Text("Unavailable · choose again").tag(selection) }
+                if missing { Text(tr("Unavailable · choose again")).tag(selection) }
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     Text("\(index + 1) · \(node.presentation(in: locations).summary) · \(node.protocolName)").tag(Optional(node.id))
                 }
@@ -553,7 +573,7 @@ struct ServerChoice: View {
             .help(nodes.first { $0.id == selection }?.presentation(in: locations).summary ?? autoLabel)
         }
         if missing {
-            Text("This route needs a new selection. No other server will be tried.")
+            Text(tr("This route needs a new selection. No other server will be tried."))
                 .font(.callout).foregroundStyle(.orange)
         }
     }

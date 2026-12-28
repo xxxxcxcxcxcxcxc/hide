@@ -14,7 +14,7 @@ struct SubscriptionEditor: View {
     init(subscription: VPNSubscription? = nil, address: String = "", save: @escaping (String, String, Bool) async -> String?) {
         self.subscription = subscription
         self.save = save
-        _name = State(initialValue: subscription?.name ?? "")
+        _name = State(initialValue: subscription?.displayName ?? "")
         _address = State(initialValue: subscription?.address ?? address)
         _deviceBinding = State(initialValue: subscription?.deviceBinding ?? true)
     }
@@ -23,35 +23,35 @@ struct SubscriptionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(subscription == nil ? "Add subscription" : "Edit subscription", systemImage: "link")
+            Label(subscription == nil ? tr("Add subscription") : tr("Edit subscription"), systemImage: "link")
                 .font(.title2.bold())
             VStack(alignment: .leading, spacing: 5) {
-                Text("Subscription name").font(.callout.weight(.medium))
-                TextField("Optional · provider host by default", text: $name).textFieldStyle(.roundedBorder)
-                Text("Subscription URL").font(.callout.weight(.medium))
+                Text(tr("Subscription name")).font(.callout.weight(.medium))
+                TextField(tr("Optional · provider host by default"), text: $name).textFieldStyle(.roundedBorder)
+                Text(tr("Subscription URL")).font(.callout.weight(.medium))
                 SecureField("https://…", text: $address).textFieldStyle(.roundedBorder)
             }
-            Toggle("Happ-compatible device binding", isOn: $deviceBinding)
-            Text("Happ compatibility sends a persistent Hide! device ID and macOS information to the provider. It may count as a registered device.")
+            Toggle(tr("Happ-compatible device binding"), isOn: $deviceBinding)
+            Text(tr("Happ compatibility sends a persistent Hide! device ID and macOS information to the provider. It may count as a registered device."))
                 .font(.callout).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 10) {
-                notice("The link and server credentials are protected by macOS Keychain.", icon: "lock.shield")
+                notice(tr("The link and server credentials are protected by macOS Keychain."), icon: "lock.shield")
                 if downloads {
-                    notice("The subscription will be downloaded over your current network and its supported servers saved automatically. The provider receives your current IP address.", icon: "network")
+                    notice(tr("The subscription will be downloaded over your current network and its supported servers saved automatically. The provider receives your current IP address."), icon: "network")
                 }
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
-            if saving { ProgressView("Saving to Keychain…") }
+            if let error { Text(tr(error)).foregroundStyle(.red).font(.callout) }
+            if saving { ProgressView(tr("Saving to Keychain…")) }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(downloads ? "Save & import" : "Save") {
+                Button(tr("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(downloads ? tr("Save & import") : tr("Save")) {
                     let link = address.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard (try? SubscriptionDownload.validatedURL(link)) != nil else {
-                        error = "Enter a valid HTTPS subscription link."
+                        error = tr("Enter a valid HTTPS subscription link.")
                         return
                     }
-                    let title = ImportedNode.normalizedName(name) ?? VPNSubscription.defaultName(for: link)
+                    let title = VPNSubscription.safeName(name, address: link)
                     saving = true
                     Task {
                         defer { saving = false }
@@ -71,7 +71,7 @@ struct SubscriptionEditor: View {
     private func notice(_ message: String, icon: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: icon).frame(width: 20).accessibilityHidden(true)
-            Text(message).frame(maxWidth: .infinity, alignment: .leading)
+            Text(tr(message)).frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.callout).foregroundStyle(.secondary)
@@ -122,42 +122,42 @@ struct SubscriptionImport: Identifiable {
         }
     }
 
-    static func message(for failure: Error) -> String {
+    @MainActor static func message(for failure: Error) -> String {
         switch failure {
         case XraySubscription.Failure.deviceBindingRequired:
-            return "The provider requires a device ID. Enable Happ-compatible device binding and refresh again."
+            return tr("The provider requires a device ID. Enable Happ-compatible device binding and refresh again.")
         case SubscriptionDownloadError.httpStatus(let code):
-            return "Subscription server returned HTTP \(code). Check the link or device binding. Saved servers were kept."
+            return tr("Subscription server returned HTTP %@. Check the link or device binding. Saved servers were kept.", code)
         case SubscriptionDownloadError.deviceRedirect:
-            return "The device-bound link redirected to another origin. Use the provider’s subscription URL."
+            return tr("The device-bound link redirected to another origin. Use the provider’s subscription URL.")
         case SubscriptionDownloadError.tooLarge, MihomoImportError.tooLarge:
-            return "Subscription exceeds the supported size or server limit (128 per list, 512 per identity). Saved servers were kept."
+            return tr("Subscription exceeds the supported size or server limit (128 per list, 512 per identity). Saved servers were kept.")
         case let error as URLError where [.secureConnectionFailed, .serverCertificateHasBadDate,
                                           .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
                                           .serverCertificateNotYetValid, .clientCertificateRejected,
                                           .clientCertificateRequired].contains(error.code):
-            return "Could not establish a trusted HTTPS connection to the subscription server. Saved servers were kept."
+            return tr("Could not establish a trusted HTTPS connection to the subscription server. Saved servers were kept.")
         case let error as URLError where error.code == .timedOut:
-            return "The subscription request timed out. Check your network or refresh through a saved VPN. Saved servers were kept."
+            return tr("The subscription request timed out. Check your network or refresh through a saved VPN. Saved servers were kept.")
         case let error as URLError where [.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
                                           .notConnectedToInternet, .networkConnectionLost].contains(error.code):
-            return "Cannot reach the subscription server. Check your network or refresh through a saved VPN. Saved servers were kept."
+            return tr("Cannot reach the subscription server. Check your network or refresh through a saved VPN. Saved servers were kept.")
         case SubscriptionDownloadError.upstreamUnavailable:
-            return "The selected VPN could not reach the subscription server. Saved servers were kept."
+            return tr("The selected VPN could not reach the subscription server. Saved servers were kept.")
         case ServerDNS.Failure.missingBootstrap:
-            return "Custom DNS needs a VPN server with a numeric address. Choose one or use Auto."
+            return tr("Custom DNS needs a VPN server with a numeric address. Choose one or use Auto.")
         case is ServerDNS.Failure:
-            return "The protected DNS lookup failed. Check the DNS resolver in Settings."
+            return tr("The protected DNS lookup failed. Check the DNS resolver in Settings.")
         case is TransportRoute.Failure:
-            return "The network route changed. Retry the subscription refresh."
+            return tr("The network route changed. Retry the subscription refresh.")
         case MihomoPreflightError.unverifiedBinary:
-            return "Choose the pinned Mihomo binary to refresh through VPN."
+            return tr("Choose the pinned Mihomo binary to refresh through VPN.")
         case VaultError.unavailable:
-            return "macOS Keychain access was unavailable. Saved servers were kept."
+            return tr("macOS Keychain access was unavailable. Saved servers were kept.")
         case let error as ServerLibrary.Failure:
-            return error.errorDescription ?? "The subscription changed during the request."
+            return error.errorDescription ?? tr("The subscription changed during the request.")
         default:
-            return "Subscription import or validation failed. Saved servers were kept."
+            return tr("Subscription import or validation failed. Saved servers were kept.")
         }
     }
 }

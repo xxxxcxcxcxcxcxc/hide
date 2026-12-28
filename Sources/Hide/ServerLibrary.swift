@@ -18,6 +18,17 @@ struct VPNSubscription: Codable, Identifiable, Equatable, Sendable {
         dailyRefresh == true && (lastUpdated.map { date.timeIntervalSince($0) >= 86400 } ?? true)
     }
 
+    var displayName: String { Self.safeName(name, address: address) }
+
+    // Some older subscriptions used the entire secret URL as the list title.
+    static func safeName(_ name: String, address: String = "") -> String {
+        guard let title = ImportedNode.normalizedName(name), !title.contains("://"),
+              !title.contains("/"), !title.contains("?"), title != address else {
+            return defaultName(for: address)
+        }
+        return title
+    }
+
     static func defaultName(for address: String) -> String {
         (try? SubscriptionDownload.validatedURL(address).host).flatMap { ImportedNode.normalizedName($0) } ?? "Subscription"
     }
@@ -33,7 +44,7 @@ struct ServerLibrary: Codable, Equatable, Sendable {
     private static let legacySecrets: [IdentitySecret] = [.nodes, .subscription, .subscriptionDeviceBinding, .vpnPreferences]
 
     var subscriptionsByName: [VPNSubscription] {
-        subscriptions.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        subscriptions.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     var manualNodes: [ImportedNode] {

@@ -6,8 +6,8 @@ struct ObservedRoute: Equatable {
     let places: [GeoPlace?]
     var kind: Kind = .circuit
 
-    var summary: String {
-        places.map { $0?.title ?? "Unknown" }.joined(separator: kind == .circuit ? " → " : " · ")
+    @MainActor var summary: String {
+        places.map { $0?.title ?? tr("Unknown") }.joined(separator: kind == .circuit ? " → " : " · ")
     }
 }
 
@@ -15,7 +15,7 @@ struct ObservedRoute: Equatable {
 struct ObservedGlobe: View {
     let routes: [ObservedRoute]
     let accent: Color
-    var emptyMessage = "Connect to see observed locations"
+    var emptyMessage = tr("Connect to see observed locations")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -52,6 +52,6 @@ struct GeolocationAttribution: View {
             Text(GeoLocation.attribution).font(.caption2).foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .help("Open DB-IP data attribution")
+        .help(tr("Open DB-IP data attribution"))
     }
 }

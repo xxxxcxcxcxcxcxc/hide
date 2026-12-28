@@ -24,61 +24,61 @@ struct VPNReachabilityView: View {
 
     @State private var choosing = false
     @State private var request: URL?
-    @State private var status = "Not tested"
+    @State private var status = tr("Not tested")
     @State private var loadError = false
     @State private var loading = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LabeledContent("Optional route test") {
+            LabeledContent(tr("Optional route test")) {
                 Text(status).lineLimit(1).truncationMode(.middle).help(status)
             }.font(.headline)
             Text(selected == nil
-                 ? "Optional diagnostic only. Connect checks routes automatically. Auto tries up to three servers."
-                 : "Test only the selected server. This does not start the tunnel or change the profile.")
+                 ? tr("Optional diagnostic only. Connect checks routes automatically. Auto tries up to three servers.")
+                 : tr("Test only the selected server. This does not start the tunnel or change the profile."))
                 .font(.callout).foregroundStyle(.secondary)
             if loading {
-                ProgressView("Reading Keychain…")
+                ProgressView(tr("Reading Keychain…"))
             } else if loadError {
-                Text("Unable to load saved servers from Keychain.").foregroundStyle(.secondary)
+                Text(tr("Unable to load saved servers from Keychain.")).foregroundStyle(.secondary)
             } else if servers.isEmpty {
-                Text("Import a server first.").foregroundStyle(.secondary)
+                Text(tr("Import a server first.")).foregroundStyle(.secondary)
             } else {
                 Group {
-                    ServerChoice(title: "Server", nodes: udp ? servers.filter(\.supportsUDP) : servers, selection: $selected)
-                    Picker("Protocol", selection: $udp) {
+                    ServerChoice(title: tr("Server"), nodes: udp ? servers.filter(\.supportsUDP) : servers, selection: $selected)
+                    Picker(tr("Protocol"), selection: $udp) {
                         Text("TCP · HTTPS").tag(false)
-                        Text("UDP · Echo").tag(true)
+                        Text(tr("UDP · Echo")).tag(true)
                     }
                     .pickerStyle(.segmented)
                     if udp {
                         if !attempts.isEmpty {
-                            Text("Use an IPv4 or IPv6 echo server you control. It must return the same random message.")
+                            Text(tr("Use an IPv4 or IPv6 echo server you control. It must return the same random message."))
                                 .font(.callout).foregroundStyle(.secondary)
                             HStack {
-                                TextField("IPv4 or IPv6 address", text: $host)
-                                TextField("Port", text: $echoPort).frame(width: 82)
+                                TextField(tr("IPv4 or IPv6 address"), text: $host)
+                                TextField(tr("Port"), text: $echoPort).frame(width: 82)
                             }
                         } else {
-                            Text("Choose a server with UDP enabled.").foregroundStyle(.secondary)
+                            Text(tr("Choose a server with UDP enabled.")).foregroundStyle(.secondary)
                         }
                     } else {
-                        TextField("HTTPS endpoint returning 204", text: $endpoint)
+                        TextField(tr("HTTPS endpoint returning 204"), text: $endpoint)
                     }
-                    Button(PinnedMihomo.bundled == nil ? "Choose Mihomo and check…" : "Check route") {
-                        if let bundled = PinnedMihomo.bundled { status = "Checking"; request = bundled } else { choosing = true }
+                    Button(PinnedMihomo.bundled == nil ? tr("Choose Mihomo and check…") : tr("Check route")) {
+                        if let bundled = PinnedMihomo.bundled { status = tr("Checking"); request = bundled } else { choosing = true }
                     }
                         .disabled(attempts.isEmpty || (udp ? target == nil : endpoint.isEmpty))
                 }
                 .disabled(request != nil)
                 if request != nil {
-                    Button("Cancel") { request = nil; status = "Cancelled" }
+                    Button(tr("Cancel")) { request = nil; status = tr("Cancelled") }
                 }
             }
         }
-        .onChange(of: selected) { status = "Not tested" }
-        .onChange(of: udp) { selected = preferences[udp ? .udp : .tcp]; status = "Not tested" }
-        .onChange(of: [endpoint, host, echoPort]) { status = "Not tested" }
+        .onChange(of: selected) { status = tr("Not tested") }
+        .onChange(of: udp) { selected = preferences[udp ? .udp : .tcp]; status = tr("Not tested") }
+        .onChange(of: [endpoint, host, echoPort]) { status = tr("Not tested") }
         .task(id: identity.id) {
             defer { loading = false }
             do {
@@ -96,7 +96,7 @@ struct VPNReachabilityView: View {
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { result in
-            if case .success(let url) = result { status = "Checking"; request = url }
+            if case .success(let url) = result { status = tr("Checking"); request = url }
         }
         .task(id: request) {
             guard let binary = request else { return }
@@ -128,14 +128,14 @@ struct VPNReachabilityView: View {
                 }
                 try Task.checkCancellation()
                 if let result {
-                    status = (udp ? "Echo received" : "HTTP 204 received") + " · " + result.node.displayName
+                    status = (udp ? tr("Echo received") : tr("HTTP 204 received")) + " · " + result.node.displayName
                 } else {
-                    status = "No server passed"
+                    status = tr("No server passed")
                 }
             } catch ServerDNS.Failure.missingBootstrap {
-                if !Task.isCancelled { status = "Custom DNS needs a numeric VPN server or Auto." }
+                if !Task.isCancelled { status = tr("Custom DNS needs a numeric VPN server or Auto.") }
             } catch {
-                if !Task.isCancelled { status = "Failed" }
+                if !Task.isCancelled { status = tr("Failed") }
             }
         }
     }

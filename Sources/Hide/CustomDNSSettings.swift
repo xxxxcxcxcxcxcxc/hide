@@ -14,37 +14,37 @@ struct CustomDNSSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("DNS over HTTPS", systemImage: "network")
+                Label(tr("DNS over HTTPS"), systemImage: "network")
                     .font(.headline)
                 Spacer()
-                Text(!loaded ? "Unavailable" : saved ? "Custom" : "Automatic · Cloudflare").foregroundStyle(.secondary)
+                Text(!loaded ? tr("Unavailable") : saved ? tr("Custom") : tr("Automatic · Cloudflare")).foregroundStyle(.secondary)
             }
             Text("Connections use this resolver through the active VPN or Tor route. Automatic uses https://1.1.1.1/dns-query. Set a numeric HTTPS endpoint to use your own provider.")
                 .font(.callout).foregroundStyle(.secondary)
             if loading {
-                ProgressView("Accessing Keychain…")
+                ProgressView(tr("Accessing Keychain…"))
             } else if !loaded {
-                Button("Retry Keychain") { Task { await load() } }
+                Button(tr("Retry Keychain")) { Task { await load() } }
             } else if editing {
                 SecureField("https://192.0.2.53/dns-query", text: $address)
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("DNS over HTTPS endpoint")
+                    .accessibilityLabel(tr("DNS over HTTPS endpoint"))
                 HStack {
-                    Button("Save") { save() }
+                    Button(tr("Save")) { save() }
                         .buttonStyle(.borderedProminent)
                         .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") { address = ""; editing = false; error = nil }
+                    Button(tr("Cancel")) { address = ""; editing = false; error = nil }
                 }
             } else {
                 HStack {
-                    Button(saved ? "Change resolver…" : "Add resolver…") {
+                    Button(saved ? tr("Change resolver…") : tr("Add resolver…")) {
                         address = ""
                         editing = true
                     }
-                    if saved { Button("Use automatic DNS…") { removing = true } }
+                    if saved { Button(tr("Use automatic DNS…")) { removing = true } }
                 }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(tr(error)).foregroundStyle(.red) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,8 +53,8 @@ struct CustomDNSSettings: View {
         .task(id: identity.id) {
             await load()
         }
-        .confirmationDialog("Use automatic DNS for this identity?", isPresented: $removing) {
-            Button("Use automatic DNS") {
+        .confirmationDialog(tr("Use automatic DNS for this identity?"), isPresented: $removing) {
+            Button(tr("Use automatic DNS")) {
                 Task { await store(nil) }
             }
         }
@@ -81,7 +81,7 @@ struct CustomDNSSettings: View {
         do {
             let resolver = try CustomDNS(address)
             guard ProtectedDNS.supports(resolver.address) else {
-                error = "Use an HTTPS address with an IP instead of a hostname and no dns query parameter."
+                error = tr("Use an HTTPS address with an IP instead of a hostname and no dns query parameter.")
                 return
             }
             Task { await store(resolver) }

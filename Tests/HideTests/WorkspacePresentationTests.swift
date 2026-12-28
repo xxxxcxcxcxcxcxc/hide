@@ -5,6 +5,66 @@ import SwiftUI
 import Testing
 @testable import Hide
 
+@Test func seasonalThemesFollowLocalCalendarOnlyWhenEnabled() throws {
+    let months: [Appearance] = [.winter, .winter, .spring, .spring, .spring, .summer,
+                                .summer, .summer, .autumn, .autumn, .autumn, .winter]
+    #expect((1...12).map(Appearance.season(month:)) == months)
+    let old = try JSONEncoder().encode(Preferences())
+    var preferences = try JSONDecoder().decode(Preferences.self, from: old)
+    preferences.updateSeason()
+    #expect(preferences.appearance == .system)
+    preferences.seasonalThemes = true
+    let june = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 6, day: 2)))
+    preferences.updateSeason(for: june)
+    #expect(preferences.appearance == .summer)
+    let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
+    #expect(restored.seasonalThemes == true && restored.appearance == .summer)
+}
+
+@Test @MainActor func interfaceLanguagePersistsAndKeepsTheOriginalProfileValues() throws {
+    let suite = "hide.tests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = InterfaceLanguage(defaults: defaults)
+    #expect(settings.choice == .system)
+    #expect(settings.choice.code(preferred: ["ru-RU", "en"]) == "ru")
+    #expect(settings.choice.code(preferred: ["de-DE"]) == "en")
+    settings.choice = .russian
+    #expect(InterfaceLanguage(defaults: defaults).choice == .russian)
+    #expect(settings.text("Settings") == "Настройки")
+    #expect(settings.text("Connect") == "Подключить")
+    for page in Destination.allCases { #expect(settings.text(page.rawValue) != page.rawValue) }
+    #expect(settings.text("100% example") == "100% example")
+    #expect(settings.text("Checking servers · %@ of %@") == "Проверка серверов · %@ из %@")
+    settings.choice = .english
+    #expect(settings.text("Settings") == "Settings")
+    #expect(try JSONDecoder().decode(TCP.self, from: Data(#""Tor over VPN""#.utf8)) == .chained)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"] != nil))
+@MainActor func renderRussianWorkspace() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var preferences = Preferences()
+    preferences.identities.append(Identity(name: "Travel"))
+    let model = Workspace(preferences: preferences)
+    await model.unlockKeychain { _ in }
+    let language = InterfaceLanguage.shared
+    let previous = language.choice
+    defer { language.choice = previous }
+    language.choice = .russian
+    #expect(tr("Checking servers · %@ of %@", 87, 88) == "Проверка серверов · 87 из 88")
+    for page in [Destination.overview, .settings, .identities, .profiles, .inspector] {
+        model.destination = page
+        let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + page.rawValue)
+    }
+    let editor = ProfileEditor(model: model, creatingIdentity: false, identityID: model.identity.id,
+                               draft: model.identity.profile)
+        .background(Appearance.system.surface).environment(\.colorScheme, .dark)
+    try saveWorkspaceImage(editor, size: CGSize(width: 500, height: 455), directory: directory, name: "ru-editor")
+}
+
 @Test @MainActor func conflictingVPNAllowsIsolatedChecksButPreventsSystemLaunch() async {
     for failure: SystemHelper.Failure? in [nil, .conflict, .unauthorized, .recoveryRequired] {
         let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: failure))

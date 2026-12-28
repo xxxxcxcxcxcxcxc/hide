@@ -67,11 +67,11 @@ final class SystemConnection {
         if let entry = torVPNEntry { hops.append("VPN · " + (vpnLocations[entry]?.title ?? routeName(entry))) }
         for (index, place) in torLocations.enumerated() {
             if index == 0 && hideTorEntryLocation {
-                hops.append("Bridge · private")
+                hops.append(tr("Bridge · private"))
                 continue
             }
             let role = index == 0 ? "Guard" : index == torLocations.count - 1 ? "Exit" : "Relay"
-            hops.append(role + " · " + (place?.title ?? "Unknown"))
+            hops.append(tr(role) + " · " + (place?.title ?? tr("Unknown")))
         }
         return hops.joined(separator: " → ")
     }

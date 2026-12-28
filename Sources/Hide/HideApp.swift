@@ -9,8 +9,16 @@ struct HideApp: App {
         Window("Hide!", id: "main") {
             WorkspaceView(model: model)
                 .preferredColorScheme(model.preferences.appearance.scheme)
+                .environment(\.locale, InterfaceLanguage.shared.locale)
                 .onChange(of: model.preferences.dockIcon, initial: true) {
                     NSApp.applicationIconImage = (model.preferences.dockIcon ?? .alias).image
+                }
+                .onAppear { model.refreshSeason() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                    model.refreshSeason()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    model.refreshSeason()
                 }
                 .task { await model.unlockKeychain() }
                 .task(id: model.keychainAccess) {
@@ -20,7 +28,7 @@ struct HideApp: App {
         .defaultSize(width: 1050, height: 690)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
+                Button(tr("Settings…")) {
                     model.destination = .settings
                     openWindow(id: "main")
                 }
@@ -29,7 +37,7 @@ struct HideApp: App {
                           model.sheet != nil || model.connectionSheet != nil)
             }
             CommandGroup(after: .newItem) {
-                Button("New Identity") { model.sheet = .identity }
+                Button(tr("New Identity")) { model.sheet = .identity }
                     .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
@@ -46,27 +54,27 @@ private struct MenuControls: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text(model.connection.title)
+        Text(tr(model.connection.title))
         if model.connection.busy {
-            Button("Disconnect") { model.connection.disconnect() }
+            Button(tr("Disconnect")) { model.connection.disconnect() }
                 .disabled(model.connection.phase == .stopping)
         }
         if model.connection.phase == .blocked || model.connection.phase == .failed {
-            Button("Unlock Internet") { model.connection.unlock() }
+            Button(tr("Unlock Internet")) { model.connection.unlock() }
         }
-        Picker("Identity", selection: model.identityBinding) {
+        Picker(tr("Identity"), selection: model.identityBinding) {
             ForEach(model.preferences.identities) { identity in
                 Text(identity.name).tag(identity.id)
             }
         }
         .disabled(model.keychainAccess != .ready || model.removingIdentity || (model.connection.busy && !model.connection.active) || model.connection.switchingIdentity)
-        Button("New Identity…") {
+        Button(tr("New Identity…")) {
             model.sheet = .identity
             openMainWindow()
         }
         .disabled(model.keychainAccess != .ready || model.connection.busy || model.removingIdentity)
         Divider()
-        Button("Open Hide!") { openMainWindow() }
+        Button(tr("Open Hide!")) { openMainWindow() }
     }
 
     private func openMainWindow() {
@@ -76,36 +84,27 @@ private struct MenuControls: View {
 }
 
 extension Appearance {
-    var scheme: ColorScheme? {
+    var scheme: ColorScheme? { self == .light ? .light : .dark }
+
+    private var palette: (accent: Color, sidebar: Color, surface: Color) {
+        func tone(_ rgb: Int) -> Color {
+            Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+                  blue: Double(rgb & 255) / 255)
+        }
         switch self {
-        case .system: .dark
-        case .light: .light
-        case .dark: .dark
+        case .system: return (tone(0xFF6B52), tone(0x141414), tone(0x0B0B0C))
+        case .light:  return (tone(0x006657), tone(0xEDF2F1), tone(0xFCFCFC))
+        case .dark:   return (tone(0x9CBFFF), tone(0x131A29), tone(0x0B101C))
+        case .spring: return (tone(0x9BE5A1), tone(0x15251E), tone(0x0C1612))
+        case .summer: return (tone(0xFFDB65), tone(0x123037), tone(0x091C21))
+        case .autumn: return (tone(0xFFA665), tone(0x2F1E18), tone(0x1C1210))
+        case .winter: return (tone(0x8DE4FF), tone(0x132538), tone(0x0A1525))
         }
     }
 
-    var accent: Color {
-        switch self {
-        case .system: Color(red: 1.0, green: 0.42, blue: 0.32)
-        case .light: Color(red: 0.00, green: 0.40, blue: 0.34)
-        case .dark: Color(red: 0.61, green: 0.75, blue: 1.00)
-        }
-    }
-
+    var accent: Color { palette.accent }
+    var sidebarSurface: Color { palette.sidebar }
+    var surface: Color { palette.surface }
     var accentInk: Color { self == .light ? .white : Color(red: 0.04, green: 0.09, blue: 0.12) }
     var sidebarSelection: Color { accent.opacity(self == .light ? 0.11 : 0.16) }
-    var sidebarSurface: Color {
-        switch self {
-        case .system: Color(red: 0.079, green: 0.077, blue: 0.077)
-        case .light: Color(red: 0.93, green: 0.95, blue: 0.945)
-        case .dark: Color(red: 0.075, green: 0.10, blue: 0.16)
-        }
-    }
-    var surface: Color {
-        switch self {
-        case .system: Color(red: 0.043, green: 0.043, blue: 0.047)
-        case .light: Color(red: 0.987, green: 0.99, blue: 0.988)
-        case .dark: Color(red: 0.045, green: 0.063, blue: 0.108)
-        }
-    }
 }
