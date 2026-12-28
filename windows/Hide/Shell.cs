@@ -42,6 +42,9 @@ internal sealed partial class Shell : Window
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         Closing += (_, e) => { if (Busy) { e.Cancel = true; Go(0); Alert(L("Disconnect before closing Hide!","Перед выходом отключите туннель.")); } };
+        if (!SystemParameters.HighContrast)
+            Application.Current.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] =
+                (Style)Application.LoadComponent(new Uri("ScrollBar.xaml", UriKind.Relative));
         UseLayoutRounding = true;
         Draw();
     }
@@ -167,6 +170,7 @@ internal sealed partial class Shell : Window
     private void Edit(Action change)
     {
         if (Busy && (tab != 7 || settings != 0)) { Alert(L("Disconnect before editing a route.","Перед изменением маршрута отключите туннель.")); Draw(); return; }
+        var previous = Profile;
         try { change(); storage.Save(state); }
         catch (FormatException) { Alert(L("Check the format, length and duplicates.", "Проверьте формат, длину и повторы.")); return; }
         catch (Exception)
@@ -174,6 +178,7 @@ internal sealed partial class Shell : Window
             Alert(L("Could not save changes. Hide! will close.", "Не удалось сохранить изменения. Hide! закроется."));
             Close(); return;
         }
+        if (previous != Profile) { addressRequest++; before = null; }
         Draw();
     }
 
@@ -238,6 +243,14 @@ internal sealed partial class Shell : Window
             Go(i);
             UpdateLayout();
             if (page.ActualWidth <= 0 || page.Children.Count < 3) throw new InvalidOperationException();
+            if (page.Parent is ScrollViewer viewer && viewer.ScrollableHeight > 0)
+            {
+                viewer.ScrollToBottom();
+                UpdateLayout();
+                if (viewer.VerticalOffset <= 0) throw new InvalidOperationException("Page did not scroll");
+                viewer.ScrollToTop();
+                UpdateLayout();
+            }
             if (theme != Theme.Alias || language != Core.Language.English) continue;
             var bitmap = new RenderTargetBitmap((int)Width, (int)Height, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render((Visual)Content);

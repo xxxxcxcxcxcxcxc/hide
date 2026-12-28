@@ -16,6 +16,7 @@ internal sealed partial class Shell
     private CancellationTokenSource? checks;
     private string? before, after;
     private bool verified;
+    private int addressRequest;
     private string Status => phase switch {
         "starting" or "locking" => L("Starting system tunnel", "Запуск туннеля"),
         "stopping" => L("Disconnecting", "Отключение"),
@@ -35,6 +36,7 @@ internal sealed partial class Shell
             : L("Hide! will change system routes and block other connections, including remote access. On failure choose Unlock Internet or restart Windows. Check HTTPS using gstatic.com and the exit address using api.ipify.org?",
                 "Hide! изменит системные маршруты и заблокирует другие соединения, включая удалённый доступ. При сбое выберите «Разблокировать интернет» или перезагрузите Windows. Проверить HTTPS через gstatic.com и выходной IP через api.ipify.org?");
         if (MessageBox.Show(this,warning,"Hide!",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        addressRequest++;
         phase = "starting"; verified = false; after = null; Draw();
         var token = Guid.NewGuid().ToString("N");
         try
@@ -54,7 +56,7 @@ internal sealed partial class Shell
             {
                 phase = value;
                 if (phase == "running") CheckInternet();
-                Draw();
+                else Draw();
                 if (phase is "locked" or "invalid" or "stopped") break;
             }
             if (phase == "invalid") Alert(L("Check the server, TLS settings and Tor bridges. Use an IPv4 entry. Direct Tor requires a numeric bridge.",
@@ -78,6 +80,9 @@ internal sealed partial class Shell
     private async void CheckInternet()
     {
         checks?.Cancel();
+        verified = false;
+        after = null;
+        Draw();
         var request = checks = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct = request.Token;
         using var http = new HttpClient(new HttpClientHandler { UseProxy=false, AllowAutoRedirect=false }) { Timeout=TimeSpan.FromSeconds(10) };
@@ -103,12 +108,15 @@ internal sealed partial class Shell
     {
         if (Busy || MessageBox.Show(this,L("Contact api.ipify.org over your current network?", "Запросить IP через текущую сеть на api.ipify.org?"),
             "Hide!",MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        int request = ++addressRequest;
+        before = null;
+        Draw();
         try
         {
             using var http = new HttpClient(new HttpClientHandler { UseProxy=false, AllowAutoRedirect=false }) { Timeout=TimeSpan.FromSeconds(8) };
             string ip = await http.GetStringAsync("https://api.ipify.org");
-            if (!Busy && IPAddress.TryParse(ip.Trim(),out var address)) { before = address.ToString(); Draw(); }
+            if (!Busy && request == addressRequest && IPAddress.TryParse(ip.Trim(),out var address)) { before = address.ToString(); Draw(); }
         }
-        catch (Exception) { Alert(L("Address unavailable.", "Не удалось получить адрес.")); }
+        catch (Exception) { if (request == addressRequest) Alert(L("Address unavailable.", "Не удалось получить адрес.")); }
     }
 }
