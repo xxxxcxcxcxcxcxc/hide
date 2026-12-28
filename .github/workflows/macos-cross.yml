@@ -37,7 +37,22 @@ jobs:
           sed -i '' 's/\[\[ "$(uname -m)" == arm64 \]\]/[[ "$HIDE_TARGET" == arm64 ]]/' scripts/prepare-mihomo.sh
           git diff -- scripts
           git diff --exit-code -- Sources Tests Package.swift Package.resolved
-      - name: Build, verify and mount the installer
+      - name: Load headless installer tooling for older tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/packaging-tools
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build-dmg.sh
+            /.design/brand/installer.tiff
+      - name: Prepare installer artwork
+        run: |
+          mkdir -p .design/brand
+          cp .build/packaging-tools/.design/brand/installer.tiff .design/brand/
+          cp .build/packaging-tools/scripts/build-dmg.sh scripts/
+      - name: Cross-compile the app
         env:
           HIDE_CONFIGURATION: release
           HIDE_TARGET: arm64
@@ -46,6 +61,9 @@ jobs:
           for binary in MacOS/Hide Helpers/HideTUNWorker Resources/Engines/mihomo Resources/Engines/Tor/tor/tor; do
             lipo ".build/packaged/Hide.app/Contents/$binary" -verify_arch arm64
           done
+      - name: Build and verify disk image
+        timeout-minutes: 5
+        run: |
           ./scripts/build-dmg.sh
           cd .build/packaged
           ditto -c -k --keepParent Hide.app Hide-macOS-arm64.zip

@@ -8,8 +8,12 @@ if [[ ! -x .build/dmg-env/bin/python ]]; then
     /usr/bin/python3 -m venv .build/dmg-env
 fi
 .build/dmg-env/bin/python -m pip install --disable-pip-version-check dmgbuild==1.6.5
-swift scripts/installer-art.swift
-tiffutil -cathidpicheck .build/installer/Art-{1,2}.tiff -out .build/installer/Background.tiff
+# CI has no interactive desktop. Regenerate the artwork on a Mac only when it changes.
+if [[ ${HIDE_UPDATE_ARTWORK:-0} == 1 ]]; then
+    swift scripts/installer-art.swift
+    tiffutil -cathidpicheck .build/installer/Art-{1,2}.tiff -out .design/brand/installer.tiff
+fi
+cp .design/brand/installer.tiff .build/installer/Background.tiff
 .build/dmg-env/bin/dmgbuild -s scripts/dmg-settings.py 'Install Hide!' "$dmg"
 hdiutil verify "$dmg"
 volume=$(mktemp -d)

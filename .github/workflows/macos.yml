@@ -60,6 +60,23 @@ jobs:
           ditto -x -k Hide-macOS-arm64.zip "$RUNNER_TEMP/verify"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify/Hide.app"
           shasum -a 256 Hide-macOS-arm64.zip > Hide-macOS-arm64.zip.sha256
+      - name: Load headless installer tooling for older tags
+        if: inputs.source_tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/packaging-tools
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build-dmg.sh
+            /.design/brand/installer.tiff
+      - name: Prepare installer artwork
+        if: inputs.source_tag != ''
+        run: |
+          mkdir -p .design/brand
+          cp .build/packaging-tools/.design/brand/installer.tiff .design/brand/
+          cp .build/packaging-tools/scripts/build-dmg.sh scripts/
       - name: Build and verify drag-and-drop installer
         run: ./scripts/build-dmg.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
