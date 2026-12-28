@@ -59,13 +59,20 @@ internal sealed partial class Shell : Window
             3 or 4 or 5 => "#7FE3CD", 6 or 7 or 8 => "#CCEA86",
             9 or 10 or 11 => "#FFAB64", _ => "#9CD6FF" } : "#FF684A");
         var layout = new DockPanel { Background = Background };
-        var side = new StackPanel { Width = 184, Margin = new Thickness(9, 20, 9, 12) };
-        var rail = new Border { Background = panel, BorderBrush = edge, BorderThickness = new Thickness(0,0,1,0),
-            Child = new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        var side = new StackPanel { Width = 164, Margin = new Thickness(8, 16, 8, 12) };
+        var sidebar = new DockPanel();
+        if (state.Seasons && (tab != 7 || settings != 0))
+        {
+            var landscape = new SeasonalLandscape();
+            DockPanel.SetDock(landscape,Dock.Bottom);
+            sidebar.Children.Add(landscape);
+        }
+        sidebar.Children.Add(new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var rail = new Border { Background = panel, BorderBrush = edge, BorderThickness = new Thickness(0,0,1,0), Child=sidebar };
         DockPanel.SetDock(rail, Dock.Left);
         layout.Children.Add(rail);
-        var logo = Row(Brand.Image(Icons[state.Icon],34), Brand.Image(Light ? "LightWordmark" : "Wordmark",96));
-        logo.Margin = new Thickness(11, 0, 0, 18);
+        var logo = Row(Brand.Image(Icons[state.Icon],31), Brand.Image(Light ? "LightWordmark" : "Wordmark",86));
+        logo.Margin = new Thickness(11, 0, 0, 16);
         side.Children.Add(logo);
         for (int i = 0; i < titles.Length; i++)
         {
@@ -74,13 +81,13 @@ internal sealed partial class Shell : Window
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.HorizontalContentAlignment = HorizontalAlignment.Left;
             b.Background = tab == i ? new SolidColorBrush(((SolidColorBrush)accent).Color) {Opacity=0.16} : Brushes.Transparent;
-            b.Padding = new Thickness(13, 6, 10, 6);
+            b.Padding = new Thickness(11, 4, 7, 4);
             var icon = Glyph(glyphs[i],18,tab==i ? accent : muted);
             icon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-            b.Content = Row(icon, Text(titles[i], 15, bold: tab == i));
+            b.Content = Row(icon, Text(titles[i], 14, bold: tab == i));
             side.Children.Add(b);
         }
-        page = new StackPanel { Margin = new Thickness(27, 18, 27, 30) };
+        page = new StackPanel { Margin = new Thickness(24, 16, 24, 30) };
         var main = new DockPanel();
         if (Busy || phase == "locked")
         {
@@ -104,14 +111,15 @@ internal sealed partial class Shell : Window
         if (tab != 0)
         {
             var headline = new StackPanel();
-            headline.Children.Add(Text(titles[tab],25,bold:true));
-            if (tab!=7) headline.Children.Add(Text(L("Identity","Личность")+" · "+Profile.Name,14,muted));
-            var mark = new Border { Background=panel, CornerRadius=new CornerRadius(13),Width=52,Height=52,
+            headline.Children.Add(Text(titles[tab],23,bold:true));
+            if (tab is not (7 or 1)) headline.Children.Add(Text(L("Identity","Личность")+" · "+Profile.Name,14,muted));
+            var mark = new Border { Background=panel, CornerRadius=new CornerRadius(13),Width=46,Height=46,
                 Child=Glyph(glyphs[tab],21,accent), VerticalAlignment=VerticalAlignment.Center };
             FrameworkElement? action = tab switch {
                 1 => Button(L("＋  New identity","＋  Новая личность"),NewIdentity),
                 2 => Button(editProfile ? L("Done","Готово") : L("Edit profile…","Изменить профиль…"),()=>{editProfile=!editProfile; Draw();}),
-                3 => Button(L("＋  Import file…","＋  Импорт файла…"),Import),
+                3 or 5 => Button(L("⚙  Settings…","⚙  Настройки…"),()=>{settings=tab==3 ? 1 : 3;Go(7);}),
+                4 => Button(L("Open server lists","Открыть серверы"),()=>Go(3)),
                 _ => null };
             page.Children.Add(Pair(Row(mark,headline),action));
             page.Children.Add(Line());
@@ -158,7 +166,7 @@ internal sealed partial class Shell : Window
     }
     private void Edit(Action change)
     {
-        if (Busy && tab != 7) { Alert(L("Disconnect before editing a route.","Перед изменением маршрута отключите туннель.")); Draw(); return; }
+        if (Busy && (tab != 7 || settings != 0)) { Alert(L("Disconnect before editing a route.","Перед изменением маршрута отключите туннель.")); Draw(); return; }
         try { change(); storage.Save(state); }
         catch (FormatException) { Alert(L("Check the format, length and duplicates.", "Проверьте формат, длину и повторы.")); return; }
         catch (Exception)
@@ -238,5 +246,15 @@ internal sealed partial class Shell : Window
             using var file = File.Create($"Hide-{i}.png");
             png.Save(file);
         }
+        state.Seasons=true;
+        state.Icon=1;
+        Go(0);
+        UpdateLayout();
+        var seasonal=new RenderTargetBitmap((int)Width,(int)Height,96,96,PixelFormats.Pbgra32);
+        seasonal.Render((Visual)Content);
+        var capture=new PngBitmapEncoder();
+        capture.Frames.Add(BitmapFrame.Create(seasonal));
+        using var stream=File.Create("Hide-season.png");
+        capture.Save(stream);
     }
 }

@@ -2,6 +2,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Hide.Core;
 using Microsoft.Win32;
 
@@ -28,20 +30,40 @@ internal sealed partial class Shell
     private int Selected => Array.IndexOf(Presets,(Profile.Tcp,Profile.UdpVpn));
     private void Choose(int i) => Edit(()=> (Profile.Tcp,Profile.UdpVpn)=Presets[i]);
 
+    private FrameworkElement RouteIcon()
+    {
+        if (phase is not ("starting" or "locking")) return Glyph(Busy ? "\uE774" : "\uE7E8",25,muted);
+        var ring=new Canvas { Width=26, Height=26, RenderTransformOrigin=new Point(0.5,0.5), VerticalAlignment=VerticalAlignment.Center };
+        for(int i=0;i<18;i++)
+        {
+            var dot=new System.Windows.Shapes.Ellipse { Width=3, Height=3, Fill=accent, Opacity=0.18+0.82*i/17 };
+            Canvas.SetLeft(dot,11.5+11*Math.Cos(i*Math.PI/9));
+            Canvas.SetTop(dot,11.5+11*Math.Sin(i*Math.PI/9));
+            ring.Children.Add(dot);
+        }
+        if (SystemParameters.ClientAreaAnimation) {
+            var rotation=new RotateTransform();
+            ring.RenderTransform=rotation;
+            rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(1.1)) {
+                RepeatBehavior=RepeatBehavior.Forever });
+        }
+        return ring;
+    }
+
     private void Overview()
     {
         var title = Busy ? L("Route overview","Обзор маршрута") : Status;
-        page.Children.Add(Pair(Row(Glyph(Busy ? "\uE774":"\uE7E8",25,muted), Text(title,26,bold:true)),
+        page.Children.Add(Pair(Row(RouteIcon(), Text(title,26,bold:true)),
             Button(L("＋  New identity","＋  Новая личность"),NewIdentity)));
         page.Children.Add(Row(Text(L("Identity","Личность"),14,muted),MenuButton(Profile.Name,
             state.Identities.Select(i=>i.Name).ToArray(),i=>Edit(()=>state.Selected=i))));
-        if (!Busy)
+        if (!Busy && phase!="locked")
         {
             var connect = Button(L("⏻   Connect","⏻   Подключить"),()=>Connect(),true);
             connect.Padding=new Thickness(17,10,17,10);
             var pick = MenuButton(Selected<0 ? L("Custom","Свой") : Names[Selected],Names,Choose);
             var card = Card("", Pair(Row(Text(L("Profile","Профиль"),14,muted),pick,
-                Button("☷",()=>Go(2))),connect), Text("→   "+Summary(),14,muted), Line());
+                Button("☷",()=>{tab=2;editProfile=true;Draw();})),connect), Text("→   "+Summary(),14,muted), Line());
             card.Children.Add(Text(Profile.Servers.Count==0 && Profile.Tcp!=TcpRoute.Tor ?
                 L("Add a VPN server in Servers.","Добавьте сервер в разделе «Серверы».") :
                 L("Mihomo  ·  gVisor  ·  MTU 1380","Mihomo  ·  gVisor  ·  MTU 1380"),14));
@@ -218,8 +240,17 @@ internal sealed partial class Shell
 
     private void Settings()
     {
-        page.Children.Add(Options([L("General","Основные"),titles[3],L("Network","Сеть"),"Tor"],settings,
-            i=>{settings=i;Draw();}));
+        var segments=Options([L("General","Основные"),titles[3],L("Network","Сеть"),"Tor"],settings,
+            i=>{settings=i;Draw();});
+        for(int i=0;i<segments.Children.Count;i++) {
+            var button=(Button)segments.Children[i];
+            button.Background=i==settings?(Light?Brushes.White:Ink("#414143")):Brushes.Transparent;
+            button.Foreground=Foreground;
+            button.Margin=new Thickness(1);
+        }
+        page.Children.Add(new Border { Child=segments, CornerRadius=new CornerRadius(14), Background=surface,
+            HorizontalAlignment=HorizontalAlignment.Left, Margin=new Thickness(0,8,0,0) });
+        if(state.Seasons && settings==0) page.Children.Add(new SeasonalLandscape());
         if(settings==1) { Card(titles[3],Text(Route(false)),Text(Route(true)),Button(L("Choose servers…","Выбрать серверы…"),()=>Go(3)));return; }
         if(settings==2) { Card("Wintun · gVisor",Text("MTU 1380  ·  DNS over HTTPS  ·  IPv4"),
             Button(L("Destination rules","Правила адресов"),()=>Go(4)),Button(L("Unlock Internet","Разблокировать интернет"),()=>Connect(true)));return; }
@@ -237,7 +268,8 @@ internal sealed partial class Shell
             button.Foreground=selected && i!=1 ? accent:Ink(i==1?"#133532":"#E3E5E8");
             button.HorizontalAlignment=HorizontalAlignment.Stretch;
             button.Margin=new Thickness(3);
-            themes.Children.Add(button);
+            themes.Children.Add(new Border { Child=button,BorderThickness=new Thickness(1.5),CornerRadius=new CornerRadius(7),
+                BorderBrush=selected?accent:edge,Margin=new Thickness(3) });
         }
         box.Children.Add(themes);box.Children.Add(Line());box.Children.Add(Text(L("App icon","Иконка приложения"),15,bold:true));
         var icons=new System.Windows.Controls.Primitives.UniformGrid { Columns=5 };
