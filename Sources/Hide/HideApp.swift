@@ -1,6 +1,25 @@
 import SwiftUI
 
 @main
+enum HideLauncher {
+    @MainActor static func main() {
+        // Check the distributed executable without starting the workspace or touching Keychain.
+        if CommandLine.arguments.dropFirst() == ["--check-resources"] {
+            guard AppIcon.allCases.allSatisfy({ $0.image?.isValid == true }),
+                  AppIcon.wordmark?.isValid == true, AppIcon.lightWordmark?.isValid == true,
+                  Globe.hasMapData,
+                  InterfaceLanguage.russian?.localizedString(forKey: "Settings", value: nil, table: nil) == "Настройки"
+            else {
+                print("Missing or invalid Hide artwork, map data or localization.")
+                exit(EXIT_FAILURE)
+            }
+            print("Verified bundled icons, wordmarks, maps and Russian localization.")
+            return
+        }
+        HideApp.main()
+    }
+}
+
 struct HideApp: App {
     @State private var model = Workspace()
     @Environment(\.openWindow) private var openWindow

@@ -60,6 +60,8 @@ cp "$products/HideTUNWorker" "$bundle/Contents/Helpers/HideTUNWorker"
 codesign --force --sign - "$bundle/Contents/Helpers/HideTUNWorker"
 
 cp "$products/Hide" "$bundle/Contents/MacOS/Hide"
+# ditto merges directories. Do not mix flat and Contents/Resources layouts.
+rm -rf "$bundle/Contents/Resources/Hide_Hide.bundle"
 ditto "$products/Hide_Hide.bundle" "$bundle/Contents/Resources/Hide_Hide.bundle"
 ./scripts/make-app-icon.sh "$bundle/Contents/Resources/HideAppIcon.icns"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
@@ -74,7 +76,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>Hide</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.5.0</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict>
 </plist>

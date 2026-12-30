@@ -60,6 +60,9 @@ jobs:
           ditto -x -k Hide-macOS-arm64.zip "$RUNNER_TEMP/verify"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify/Hide.app"
           shasum -a 256 Hide-macOS-arm64.zip > Hide-macOS-arm64.zip.sha256
+      - name: Check resources in the relocated application
+        if: inputs.source_tag == ''
+        run: '"$RUNNER_TEMP/verify/Hide.app/Contents/MacOS/Hide" --check-resources'
       - name: Load headless installer tooling for older tags
         if: inputs.source_tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

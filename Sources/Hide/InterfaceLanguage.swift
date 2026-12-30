@@ -32,14 +32,8 @@ final class InterfaceLanguage {
     }
 
 
-    private static let russian: Bundle? = {
-        #if SWIFT_PACKAGE
-        let resources = Bundle.module
-        #else
-        let resources = Bundle.main
-        #endif
-        return resources.url(forResource: "ru", withExtension: "lproj").flatMap(Bundle.init(url:))
-    }()
+    static let russian = Bundle.hideResources.url(forResource: "ru", withExtension: "lproj")
+        .flatMap(Bundle.init(url:))
 
     func text(_ key: String) -> String {
         guard locale.identifier == "ru", let bundle = Self.russian else { return key }

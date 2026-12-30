@@ -40,12 +40,7 @@ struct Globe: View {
     }
 
     private static func rings(_ resource: String) -> [[[Double]]] {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle.main
-        #endif
-        guard let url = bundle.url(forResource: resource, withExtension: "json"),
+        guard let url = Bundle.hideResources.url(forResource: resource, withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let rings = try? JSONDecoder().decode([[[Double]]].self, from: data) else { return [] }
         return rings
@@ -64,6 +59,8 @@ struct Globe: View {
         return result
     }()
     private static let worldLand = rings("world-coast")
+
+    static var hasMapData: Bool { !defaultLand.isEmpty && !worldLand.isEmpty }
 
     private var automaticCamera: Camera {
         let places = routes.flatMap(\.places).compactMap { $0 }

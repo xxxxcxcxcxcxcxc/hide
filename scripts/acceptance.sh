@@ -13,6 +13,7 @@ print "macOS $(sw_vers -productVersion) · $(uname -m)"
 ./scripts/build-app.sh --package-only
 bundle="$PWD/.build/packaged/Hide.app"
 worker="$bundle/Contents/Helpers/HideTUNWorker"
+"$bundle/Contents/MacOS/Hide" --check-resources
 if [[ "$mode" == --live ]]; then
     "$worker" --check-system-host
 fi

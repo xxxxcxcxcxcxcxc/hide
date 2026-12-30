@@ -4,12 +4,7 @@ enum AppIcon: String, CaseIterable, Codable {
     case alias = "Alias", ink = "Ink", ember = "Ember", frost = "Frost", mono = "Mono"
 
     @MainActor private static func load(_ name: String) -> NSImage? {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle.main
-        #endif
-        guard let url = bundle.url(forResource: name, withExtension: "svg") else { return nil }
+        guard let url = Bundle.hideResources.url(forResource: name, withExtension: "svg") else { return nil }
         return NSImage(contentsOf: url)
     }
 
