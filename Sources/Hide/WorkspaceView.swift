@@ -41,7 +41,7 @@ struct WorkspaceView: View {
                 .padding(.vertical, 14)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Destination.allCases) { page in sidebarButton(page) }
+                        ForEach(Destination.sidebar) { page in sidebarButton(page) }
                     }
                     .padding(.horizontal, 8).padding(.bottom, 10)
                 }
@@ -70,7 +70,7 @@ struct WorkspaceView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             if model.destination == .overview {
-                                Overview(model: model)
+                                Overview(model: model).id(model.identity.id)
                             } else {
                                 pageControls(model.destination)
                                     .disabled(model.connection.busy && ![.inspector, .settings, .routing].contains(model.destination))
@@ -96,7 +96,9 @@ struct WorkspaceView: View {
             if let key = model.preparationKey { await model.prepare(key) }
         }
         .sheet(item: $model.sheet) { sheet in
-            if sheet == .importProfile {
+            if sheet == .server {
+                ServerSelection(model: model)
+            } else if sheet == .importProfile {
                 ImportProfile(model: model, identity: model.identity)
             } else {
                 ProfileEditor(model: model, creatingIdentity: sheet == .identity,
@@ -140,10 +142,10 @@ struct WorkspaceView: View {
     }
 
     private func sidebarButton(_ page: Destination) -> some View {
-        let selected = model.destination == page
+        let selected = model.destination.parent == page
         let appearance = model.appearance
         return Button {
-            if !selected { model.destination = page }
+            if page == .settings { model.showSettings(.index) } else { model.destination = page }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: page.icon)
@@ -167,6 +169,11 @@ struct WorkspaceView: View {
 
     @ViewBuilder private func pageHeader(_ page: Destination) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if page.parent == .settings && (page != .settings || model.settingsSection != .index) {
+                Button { model.showSettings(.index) } label: {
+                    Label(tr("Settings"), systemImage: "chevron.left")
+                }.buttonStyle(.borderless).keyboardShortcut("[", modifiers: .command)
+            }
             HStack(spacing: 14) {
                 Image(systemName: page.icon)
                     .font(.title2)
@@ -175,7 +182,7 @@ struct WorkspaceView: View {
                     .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(tr(page.rawValue)).font(.title.weight(.semibold))
+                    Text(tr(page == .settings ? model.settingsSection.rawValue : page.rawValue)).font(.title.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     if page != .settings && page != .identities {
                         Text(tr("Identity · %@", model.identity.name)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
@@ -187,12 +194,10 @@ struct WorkspaceView: View {
                         .buttonStyle(.borderedProminent).disabled(model.connection.busy)
                 } else if page == .routing && !model.connection.busy {
                     Button(tr("Open server lists")) { model.destination = .servers }
-                } else if page == .servers || page == .bridges {
-                    Button {
-                        model.showSettings(page == .servers ? .servers : .tor)
-                    } label: {
-                        Label(tr("Settings…"), systemImage: "gearshape")
-                    }.disabled(model.connection.busy)
+                } else if page == .servers {
+                    Button { model.showSettings(.servers) } label: {
+                        Label(tr("Server scanning"), systemImage: "waveform.path.ecg")
+                    }
                 } else if page == .profiles {
                     Button(tr("Edit profile…")) { model.sheet = .profile }.disabled(model.connection.busy)
                 }
@@ -200,13 +205,6 @@ struct WorkspaceView: View {
             if model.connection.busy && page != .inspector && page != .settings {
                 Label(tr("Disconnect to make changes."), systemImage: "lock")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            if page == .settings {
-                Picker(tr("Section"), selection: $model.settingsSection) {
-                    ForEach(SettingsSection.allCases, id: \.self) { tab in Text(tr(tab.rawValue)).tag(tab) }
-                }
-                .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-                .accessibilityLabel(tr(page.rawValue))
             }
         }
     }
@@ -293,7 +291,7 @@ struct WorkspaceView: View {
             HStack {
                 Button(tr("Import profile…")) { model.sheet = .importProfile }
                 Spacer()
-                Button(tr("Choose servers…")) { model.showSettings(.servers) }
+                Button(tr("Choose servers…")) { model.destination = .servers }
             }
         case .servers:
             ImportedServers(identity: model.identity,
@@ -308,6 +306,7 @@ struct WorkspaceView: View {
                 model.serverRevision += 1
             }.id(model.identity.id)
         case .bridges:
+            BridgePolicySettings(model: model).padding(18).hidePanel()
             TorBridgeSettings(model: model).id(model.identity.id).padding(18).hidePanel()
             BridgeDiagnosticView(identity: model.identity).id(model.identity.id).padding(18).hidePanel()
         case .inspector:
@@ -320,6 +319,8 @@ struct WorkspaceView: View {
         case .settings:
             @Bindable var language = InterfaceLanguage.shared
             switch model.settingsSection {
+            case .index:
+                settingsIndex
             case .general:
                 VStack(alignment: .leading, spacing: 12) {
                     Picker(tr("Language"), selection: $language.choice) {
@@ -342,14 +343,47 @@ struct WorkspaceView: View {
             case .servers:
                 identitySettingsHeader
                 serverScanning.disabled(model.connection.busy)
-                ImportedServers(identity: model.identity, showSettings: true, showLists: { model.destination = .servers })
-                    .disabled(model.connection.busy).id(model.identity.id)
-            case .tor:
-                identitySettingsHeader
-                BridgePolicySettings(model: model).padding(18).hidePanel().disabled(model.connection.busy)
-                Button(tr("Manage and test bridges…")) { model.destination = .bridges }
             }
         }
+    }
+
+    private var settingsIndex: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 0) {
+                settingsRow("General", "paintpalette", tr("Language, theme and Dock icon")) { model.showSettings(.general) }
+            }.hidePanel()
+            Text(tr("Connection · %@", model.identity.name)).font(.headline)
+            VStack(spacing: 0) {
+                settingsRow("Identities", Destination.identities.icon, model.identity.name) { model.destination = .identities }
+                Divider().padding(.leading, 60)
+                settingsRow("Profiles", Destination.profiles.icon, tr(model.identity.profile.policy.title)) { model.destination = .profiles }
+                Divider().padding(.leading, 60)
+                settingsRow("Routing", Destination.routing.icon, "GeoIP · GeoSite") { model.destination = .routing }
+                Divider().padding(.leading, 60)
+                settingsRow("Network", "wifi", tr("DNS and tunnel")) { model.showSettings(.network) }
+            }.hidePanel()
+            Text(tr("Connection checks")).font(.headline)
+            VStack(spacing: 0) {
+                settingsRow("Server scanning", "waveform.path.ecg", tr(model.scanSettings.mode.rawValue)) { model.showSettings(.servers) }
+                Divider().padding(.leading, 60)
+                settingsRow("Inspector", Destination.inspector.icon, tr("Routes and diagnostics")) { model.destination = .inspector }
+            }.hidePanel()
+        }.frame(maxWidth: 650).frame(maxWidth: .infinity)
+    }
+
+    private func settingsRow(_ title: String, _ icon: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title3).foregroundStyle(model.appearance.accent)
+                    .frame(width: 32, height: 32)
+                    .background(model.appearance.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                Text(tr(title)).font(.headline).layoutPriority(1)
+                Spacer(minLength: 4)
+                Text(value).font(.callout).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+            }.padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder private var identitySettingsHeader: some View {
@@ -810,6 +844,12 @@ private struct Overview: View {
     @Bindable var model: Workspace
     @State private var compactRoute = false
     @State private var queued: Workspace.PreparationKey?
+    @State private var serverOptions: ServerOptions?
+    @State private var libraryFailed = false
+    private var needsServer: Bool {
+        guard let serverOptions else { return profile.policy != Preset.tor.policy }
+        return serverOptions.needsChoice(for: profile.policy)
+    }
     private var appearance: Appearance { model.appearance }
     private var profile: ConnectionProfile { model.identity.profile }
     private var blocked: Bool { model.forUDP && !profile.policy.udp }
@@ -975,10 +1015,7 @@ private struct Overview: View {
                 }
                 .fixedSize().accessibilityLabel(tr("Connection profile")).accessibilityValue(tr(profile.policy.title))
                 Button { model.sheet = .profile } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Text(tr("Edit…")).fixedSize()
-                        Image(systemName: "slider.horizontal.3")
-                    }
+                    Image(systemName: "slider.horizontal.3")
                 }
                     .help(tr("Edit profile and routing")).accessibilityLabel(tr("Edit profile and routing"))
                 Spacer(minLength: 0)
@@ -999,14 +1036,15 @@ private struct Overview: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!model.canOpenConnection)
+                    .disabled(needsServer || !model.canOpenConnection)
+                    .help(needsServer ? tr("Choose a server or Auto") : tr("Connect"))
                 }
                 Button {
                     model.connectionSheet = .options
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                     .buttonStyle(.borderless).accessibilityLabel(tr("Advanced connection options"))
                     .help(tr("Advanced connection options"))
-                    .disabled(queued != nil || model.preparation.running || !model.canOpenConnection)
+                    .disabled(needsServer || queued != nil || model.preparation.running || !model.canOpenConnection)
             }
             HStack(spacing: 18) {
                 Label("TCP · " + tr(profile.policy.tcp.rawValue), systemImage: "arrow.right")
@@ -1015,6 +1053,7 @@ private struct Overview: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+            OverviewServers(model: model, options: serverOptions, failed: libraryFailed)
             if model.connection.phase == .idle {
                 Divider()
                 HStack(spacing: 8) {
@@ -1053,10 +1092,21 @@ private struct Overview: View {
             }
         }
         .padding(16).hidePanel()
+        .task(id: model.libraryRefresh) {
+            let id = model.identity.id
+            do {
+                let result = try await IdentityVault.perform { try ServerOptions(ServerLibrary.load(id)) }
+                guard !Task.isCancelled else { return }
+                serverOptions = result
+                libraryFailed = false
+            } catch {
+                if !Task.isCancelled { serverOptions = nil; libraryFailed = true }
+            }
+        }
         .onChange(of: model.preparation) {
             guard let queued, !model.preparation.running else { return }
             self.queued = nil
-            guard model.canOpenConnection, model.preparationKey == queued, model.preparation.canStartQueued else { return }
+            guard !needsServer, model.canOpenConnection, model.preparationKey == queued, model.preparation.canStartQueued else { return }
             model.connectionSheet = .connect
         }
         .onChange(of: model.preparationKey) { if queued != model.preparationKey { queued = nil } }

@@ -4,9 +4,9 @@ Connection requirements and experimental behavior for Hide! on macOS. See [accep
 
 ## Start from a profile
 
-Choose an identity and a profile in **Overview**. Select the sliders to edit routes, or use **Profiles → Import profile…** to import a configuration. Each identity keeps its own routing policy, subscription choices, credentials, DNS preferences and bridges.
+Choose an identity and a profile in **Overview**. Select the sliders to edit routes, or use **Settings → Profiles → Import profile…** to import a configuration. Each identity keeps its own routing policy, subscription choices, credentials, DNS preferences and bridges.
 
-On launch, Hide! checks Keychain and administrator access before preparing the selected profile. While disconnected, it looks up the current public IP, attempts due VPN subscription updates and tests eligible servers. Changing the identity or profile cancels the previous preparation. **Connect** can wait for an in-progress check. A failed required route cancels that queued start. Use the ellipsis for advanced options. Tor bootstrap and final packet checks run on connection. The optional speed test is separate.
+On launch, Hide! checks Keychain and administrator access before preparing the selected profile. While disconnected, it looks up the current public IP, attempts due VPN subscription updates and tests eligible servers. Changing the identity or profile cancels the previous preparation. Before connecting a VPN route for the first time, choose a server or Auto. The choice is saved per identity and transport. Tor selects the exit even when its VPN entry is pinned. **Connect** can wait for an in-progress check. A failed required route cancels that queued start. Use the ellipsis for advanced options. Tor bootstrap and final packet checks run on connection. The optional speed test is separate.
 
 | Preset | Application TCP | General UDP | When a required component fails |
 | --- | --- | --- | --- |

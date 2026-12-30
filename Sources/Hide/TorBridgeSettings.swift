@@ -28,8 +28,6 @@ struct TorBridgeSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            LabeledContent(tr("Bridge policy"), value: tr(model.identity.profile.bridges.rawValue))
-            Divider()
             LabeledContent(tr("Saved bridges"), value: loaded ? String(saved.count) : tr("Unavailable"))
             if !saved.isEmpty {
                 Text(savedTransports).font(.callout).foregroundStyle(.secondary)

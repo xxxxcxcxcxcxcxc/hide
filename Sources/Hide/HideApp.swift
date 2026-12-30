@@ -84,7 +84,7 @@ private extension Workspace {
 
     func navigate(to target: Destination, using openWindow: OpenWindowAction) {
         guard canNavigateNow else { return }
-        destination = target
+        if target == .settings { showSettings(.index) } else { destination = target }
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -95,11 +95,11 @@ private struct NavigationMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        ForEach(Destination.allCases) { page in
+        ForEach(Destination.sidebar) { page in
             Button {
                 model.navigate(to: page, using: openWindow)
             } label: {
-                Label(tr(page.rawValue), systemImage: model.destination == page ? "checkmark" : page.icon)
+                Label(tr(page.rawValue), systemImage: model.destination.parent == page ? "checkmark" : page.icon)
             }
             .disabled(!model.navigationEnabled)
         }

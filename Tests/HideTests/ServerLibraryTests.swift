@@ -176,11 +176,11 @@ import SwiftUI
     let b = VPNSubscription(name: "Backup subscription", address: "https://two.example/sub", nodeIDs: [other.id])
     let library = ServerLibrary(nodes: [first, second, other], subscriptions: [a, b])
     func save<V: View>(_ view: V, name: String) throws {
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let image = try #require(renderer.nsImage)
-        let tiff = try #require(image.tiffRepresentation)
-        let bitmap = try #require(NSBitmapImageRep(data: tiff))
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
         try png.write(to: directory.appendingPathComponent(name + ".png"))
     }
@@ -196,13 +196,7 @@ import SwiftUI
     }
     let editor = SubscriptionEditor(address: "https://subscription.example/synthetic") { _, _, _ in nil }
         .background(Appearance.dark.surface).environment(\.colorScheme, .dark).tint(Appearance.dark.accent)
-    let hosting = NSHostingView(rootView: editor)
-    hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
-    hosting.layoutSubtreeIfNeeded()
-    let editorBitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-    hosting.cacheDisplay(in: hosting.bounds, to: editorBitmap)
-    let editorPNG = try #require(editorBitmap.representation(using: .png, properties: [:]))
-    try editorPNG.write(to: directory.appendingPathComponent("123-add-subscription.png"))
+    try save(editor, name: "123-add-subscription")
     let notice = KeychainExplanation(appearance: .dark) {}
         .frame(width: 720, height: 535)
         .background(Appearance.dark.surface).environment(\.colorScheme, .dark).tint(Appearance.dark.accent)

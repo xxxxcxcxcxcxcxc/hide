@@ -8,8 +8,6 @@ struct ImportedServers: View {
     var connection: SystemConnection?
     var originalIP: String?
     var reviewRouting: () -> Void = {}
-    var showSettings = false
-    var showLists: () -> Void = {}
     var importManual: (() -> Void)?
     var failedRefreshes: Set<UUID> = []
     @Binding var exitComparisons: [UUID: EgressProbe.Comparison]
@@ -42,7 +40,7 @@ struct ImportedServers: View {
     init(identity: Identity, prefilledAddress: String? = nil, onPrefillUsed: @escaping () -> Void = {},
          failedRefreshes: Set<UUID> = [], exitComparisons: Binding<[UUID: EgressProbe.Comparison]> = .constant([:]),
          connection: SystemConnection? = nil, originalIP: String? = nil, reviewRouting: @escaping () -> Void = {},
-         showSettings: Bool = false, showLists: @escaping () -> Void = {}, importManual: (() -> Void)? = nil) {
+         importManual: (() -> Void)? = nil) {
         self.identity = identity
         self.prefilledAddress = prefilledAddress
         self.onPrefillUsed = onPrefillUsed
@@ -50,8 +48,6 @@ struct ImportedServers: View {
         self.connection = connection
         self.originalIP = originalIP
         self.reviewRouting = reviewRouting
-        self.showSettings = showSettings
-        self.showLists = showLists
         self.importManual = importManual
         _exitComparisons = exitComparisons
     }
@@ -68,27 +64,12 @@ struct ImportedServers: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let library {
-                if showSettings {
-                    if library.nodes.isEmpty && library.preferences == VPNPreferences() {
-                        ContentUnavailableView {
-                            Label(tr("No saved servers"), systemImage: "server.rack")
-                        } description: {
-                            Text(tr("Add a subscription or import a server to choose a route."))
-                        } actions: {
-                            Button(tr("Open server lists"), action: showLists)
-                        }
-                    } else {
-                        routeChoices(library).padding(16).hidePanel()
-                    }
-                    ForEach(library.subscriptionsByName) { subscription in
+                groupTabs(library)
+                if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
+                    subscriptionDetails(subscription, library: library)
+                    DisclosureGroup(tr("Subscription settings")) {
                         refreshSettings(subscription, library: library)
-                    }
-                    udpSettings(library)
-                } else {
-                    groupTabs(library)
-                    if case .subscription(let id) = group, let subscription = library.subscriptions.first(where: { $0.id == id }) {
-                        subscriptionDetails(subscription, library: library)
-                    }
+                    }.padding(14).hidePanel().disabled(request != nil || saving)
                 }
                 if saving {
                     ProgressView(tr("Saving to Keychain…"))
@@ -102,9 +83,8 @@ struct ImportedServers: View {
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
                 if let error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
-                if !showSettings {
-                    serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
-                }
+                serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
+                udpSettings(library).disabled(request != nil || saving)
             } else if let error {
                 Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
                 Button(tr("Retry")) { Task { await load() } }
@@ -196,7 +176,7 @@ struct ImportedServers: View {
     }
 
     @ViewBuilder private func udpSettings(_ library: ServerLibrary) -> some View {
-        let nodes = library.nodes.filter { $0.kind == .vless }
+        let nodes = visibleNodes(library).filter { $0.kind == .vless }
         if !nodes.isEmpty {
             DisclosureGroup(tr("Allow UDP on VLESS servers")) {
                 Text(tr("The server must support UDP. Reachability is not verified."))
@@ -243,16 +223,6 @@ struct ImportedServers: View {
         }
         .toggleStyle(.switch).controlSize(.small)
         .padding(16).hidePanel().disabled(saving)
-    }
-
-    private func routeChoices(_ library: ServerLibrary) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Label(tr("Profile routes"), systemImage: "arrow.triangle.branch").font(.headline)
-            ServerChoice(title: tr("TCP · VPN entry"), nodes: library.nodes, selection: choice(.tcp), autoLabel: tr("Auto · compare servers"))
-            ServerChoice(title: "UDP · VPN", nodes: library.nodes.filter(\.supportsUDP), selection: choice(.udp), autoLabel: tr("Auto · compare servers"))
-            Text(tr("Auto compares eligible servers when connecting. Reconnects under a firewall block use the saved order. Manual choices stay fixed."))
-                .font(.callout).foregroundStyle(.secondary)
-        }.disabled(request != nil || saving)
     }
 
     private func groupTabs(_ library: ServerLibrary) -> some View {
@@ -377,10 +347,12 @@ struct ImportedServers: View {
     private func serverList(_ library: ServerLibrary) -> some View {
         let all = visibleNodes(library)
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let locations = GeoLocation.lookup(all.map(\.server))
         let nodes = query.isEmpty ? all : all.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.protocolName.localizedCaseInsensitiveContains(query)
+            let display = $0.presentation(in: locations)
+            return display.localizedSummary.localizedCaseInsensitiveContains(query) ||
+                display.summary.localizedCaseInsensitiveContains(query) || display.protocolName.localizedCaseInsensitiveContains(query)
         }
-        let locations = GeoLocation.lookup(nodes.map(\.server))
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(tr("%@ servers · %@ with UDP configured", all.count, all.filter(\.supportsUDP).count))
@@ -391,7 +363,7 @@ struct ImportedServers: View {
             if !all.isEmpty {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField(tr("Search by name or protocol"), text: $search).textFieldStyle(.plain)
+                    TextField(tr("Search by country, name or protocol"), text: $search).textFieldStyle(.plain)
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel(tr("Clear search"))
@@ -405,6 +377,7 @@ struct ImportedServers: View {
                 HStack {
                     ImportedServerLabel(presentation: node.presentation(in: locations))
                     Spacer(minLength: 8)
+                    routeMenu(node, preferences: library.preferences)
                     Button { checkingEgress = node } label: { Image(systemName: "globe") }
                         .help(tr("Check exit IPs by destination")).accessibilityLabel(tr("Check exit IPs for %@", node.name))
                     Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
@@ -430,10 +403,29 @@ struct ImportedServers: View {
         }
     }
 
-    private func choice(_ transport: Transport) -> Binding<UUID?> {
-        Binding(get: { library?.preferences[transport] }, set: { value in
-            Task { await persist { $0.preferences[transport] = value } }
-        })
+    @ViewBuilder private func routeMenu(_ node: ImportedNode, preferences: VPNPreferences) -> some View {
+        let scopes = ServerScope.choices(for: identity.profile.policy)
+        let tcp = scopes.contains(.tcp) && preferences.tcp == node.id
+        let udp = scopes.contains(.udp) && preferences.udp == node.id
+        if !scopes.isEmpty {
+            Menu {
+                ForEach(scopes, id: \.self) { scope in
+                    Button(scope.rawValue) {
+                        Task {
+                            if await persist({ try $0.select(node.id, for: scope) }), scope != .udp {
+                                refreshServer = node.id
+                            }
+                        }
+                    }.disabled(!scope.accepts(udp: node.supportsUDP))
+                }
+            } label: {
+                if tcp || udp {
+                    Label(tcp && udp ? "TCP + UDP" : tcp ? "TCP" : "UDP", systemImage: "checkmark")
+                } else { Text(tr("Select")) }
+            }
+            .fixedSize()
+            .accessibilityLabel(tr("Choose %@ for connection", node.name))
+        }
     }
 
     private func load() async {

@@ -308,7 +308,7 @@ final class SystemConnection {
 
     private func selection(for identity: Identity) async throws -> StagedSystemSelection {
         let (nodes, dns, geo, bridges) = try await IdentityVault.perform {
-            let nodes = try VPNCandidates.load(identity.id)
+            let nodes = try VPNCandidates.forConnection(identity)
             let dns = try CustomDNS.effective(identity: identity.id)
             let geo = identity.profile.policy.tcp == .vpn ? try GeoRouteStore.load(identity.id) : nil
             let bridges = identity.profile.bridges == .off ? [] :

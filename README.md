@@ -33,7 +33,7 @@ Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject
 
 1. In **Servers**, add an HTTPS subscription or import a server. Skip this step for Tor only.
 2. In **Overview**, select an identity and profile. Hide! checks eligible servers automatically. If another VPN owns the default route, disconnect it before starting the tunnel.
-3. Click **Connect** once. If checks are still running, Hide! waits for the selected routes. Open **Inspector** to see which DNS and HTTPS checks passed.
+3. Click **Connect** once. If checks are still running, Hide! waits for the selected routes. Open **Inspector** (under **Settings** on the main branch) to see which DNS and HTTPS checks passed.
 
 ## Choose a route
 
@@ -44,7 +44,7 @@ Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject
 | Tor over VPN | Mac → VPN → Tor → destination | Blocked by default |
 | Hybrid | Mac → Tor → destination | Separate VPN |
 
-A video call over UDP can show a different public IP from a browser using TCP. If you want both to use one VPN server, choose **VPN** and pin the same server for both protocols in **Settings → Servers**.
+On the main branch, choose **Overview → Choose…** to search by country and pin one server for **TCP + UDP**. For **Tor over VPN**, this selects the VPN entry. Tor chooses the exit. In beta 2, the server pickers are in **Settings → Servers**.
 
 <table>
   <tr>
@@ -59,7 +59,7 @@ A video call over UDP can show a different public IP from a browser using TCP. I
 
 ### When two sites see different IPs
 
-Open **Routing** and expand the server. Each row shows the address that site saw. Two different replies can indicate destination-based routing. A missing reply leaves the comparison incomplete. Neither result proves that traffic bypassed the tunnel.
+Open **Routing** (under **Settings** on the main branch) and expand the server. Each row shows the address that site saw. Two different replies can indicate destination-based routing. A missing reply leaves the comparison incomplete. Neither result proves that traffic bypassed the tunnel.
 
 For selected addresses, you can choose a different VPN, use Tor over VPN or block the connection. See [destination rules](docs/GUIDE.md#check-a-vpn-profile) for supported formats and DNS limitations.
 

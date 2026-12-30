@@ -735,3 +735,29 @@
 "macOS rejected the protected carrier host route. Unlock Internet and try another server." = "macOS отклонила защищённый маршрут. Разблокируйте интернет и выберите другой сервер.";
 "passed" = "успешно";
 "skipped" = "пропущено";
+
+/* Server selection and settings */
+"Choose a VPN server on Overview or in Servers." = "Выберите VPN-сервер на главной или в разделе «Серверы».";
+"Separate servers" = "Разные серверы";
+"VPN entry for Tor" = "Вход в Tor через VPN";
+"UDP server" = "Сервер UDP";
+"VPN server" = "VPN-сервер";
+"Choose…" = "Выбрать…";
+"The VPN is the first hop. Tor chooses the exit." = "Сначала подключаемся к VPN. Выходной узел выбирает Tor.";
+"Tor chooses the TCP route and exit. Manage bridges in Tor." = "Маршрут TCP и выходной узел выбирает Tor. Мосты можно настроить в разделе «Мосты Tor».";
+"Choose server" = "Выбор сервера";
+"Search by country, server or subscription" = "Страна, сервер или подписка";
+"Only TCP changes. UDP keeps its current route." = "Изменится только маршрут TCP. Для UDP сохранится текущий выбор.";
+"Only UDP changes. TCP keeps its current route." = "Изменится только маршрут UDP. Для TCP сохранится текущий выбор.";
+"Only servers with UDP enabled are shown. Select TCP to choose a TCP-only server." = "Здесь только серверы с включённым UDP. Чтобы увидеть остальные, выберите TCP.";
+"A manual choice stays fixed. Server country may differ from the exit country." = "Сервер останется выбранным. Страна сервера и страна выхода могут различаться.";
+"Subscription settings" = "Настройки подписки";
+"Choose %@ for connection" = "Выбрать %@ для подключения";
+"Language, theme and Dock icon" = "Язык, тема и значок Dock";
+"DNS and tunnel" = "DNS и туннель";
+"Routes and diagnostics" = "Маршруты и диагностика";
+"Choose a server or Auto" = "Выберите сервер или «Авто»";
+"Choose a server or Auto on Overview before connecting." = "Перед подключением выберите сервер или «Авто» на главной.";
+"Country unknown" = "Страна неизвестна";
+"%@ (endpoint)" = "%@ (по IP сервера)";
+"Search by country, name or protocol" = "Страна, название или протокол";

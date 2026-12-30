@@ -6,6 +6,8 @@ enum Destination: String, Identifiable, CaseIterable {
     case servers = "Servers", routing = "Routing", bridges = "Tor Bridges"
     case inspector = "Inspector", settings = "Settings"
 
+    static let sidebar: [Self] = [.overview, .servers, .bridges, .settings]
+    var parent: Self { Self.sidebar.contains(self) ? self : .settings }
     var id: Self { self }
 
     var icon: String {
@@ -23,11 +25,11 @@ enum Destination: String, Identifiable, CaseIterable {
 }
 
 enum SettingsSection: String, CaseIterable {
-    case general = "General", servers = "Servers", network = "Network", tor = "Tor"
+    case index = "Settings", general = "General", servers = "Server scanning", network = "Network"
 }
 
 enum EditorSheet: String, Identifiable {
-    case identity, profile, importProfile
+    case identity, profile, importProfile, server
     var id: Self { self }
 }
 
@@ -47,7 +49,7 @@ final class Workspace {
         }
     }
     var destination = Destination.overview
-    var settingsSection = SettingsSection.general
+    var settingsSection = SettingsSection.index
     func showSettings(_ section: SettingsSection) {
         settingsSection = section
         destination = .settings
@@ -64,6 +66,8 @@ final class Workspace {
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
+    private var refreshRevision = 0
+    var libraryRefresh: [Int] { [serverRevision, refreshRevision] }
     // Observations are session-only and never enter preferences.
     var exitComparisons: [UUID: EgressProbe.Comparison] {
         get { connection.exitComparisons }
@@ -205,7 +209,7 @@ final class Workspace {
 
     var refreshIdentity: UUID? {
         guard connection.phase == .idle, destination != .servers,
-              !(destination == .settings && settingsSection == .servers), sheet == nil, !removingIdentity else { return nil }
+              sheet == nil, !removingIdentity else { return nil }
         return identity.id
     }
 
@@ -240,6 +244,7 @@ final class Workspace {
                         let result = try await request.download(identity: id, nodes: library.nodes, scheduled: true)
                         guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
                         library = try await request.save(result, identity: id)
+                        refreshRevision += 1
                         connection.clearServerEvidence()
                         subscriptionRefreshErrors.remove(subscription.id)
                     } catch {

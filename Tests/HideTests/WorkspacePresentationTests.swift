@@ -28,12 +28,62 @@ import Testing
     #expect(Workspace(preferences: off).appearance == .light)
 }
 
+private func pickerLibrary() -> ServerLibrary {
+    let nodes = [
+        ImportedNode(name: "FI-Helsinki", kind: .vless, server: "192.0.2.1", port: 443, options: ["udp": .flag(true)]),
+        ImportedNode(name: "DE-Berlin", kind: .vless, server: "192.0.2.2", port: 443, options: ["udp": .flag(true)]),
+        ImportedNode(name: "FR-Paris", kind: .vless, server: "192.0.2.3", port: 443, options: [:])
+    ]
+    return ServerLibrary(nodes: nodes, subscriptions: [.init(name: "Travel", address: "https://example.test/private",
+                                                            nodeIDs: nodes.map(\.id))])
+}
+
+@Test @MainActor func pickerPreservesExplicitRoutesAndRejectsMissingServers() throws {
+    #expect(ServerScope.choices(for: Preset.tor.policy).isEmpty)
+    #expect(ServerScope.choices(for: Preset.chained.policy) == [.tcp])
+    #expect(ServerScope.choices(for: Preset.hybrid.policy) == [.udp])
+    #expect(ServerScope.choices(for: Preset.vpn.policy) == [.both, .tcp, .udp])
+    var library = pickerLibrary()
+    let nodes = library.nodes
+    let defaults = try JSONDecoder().decode(VPNPreferences.self, from: Data("{}".utf8))
+    #expect(defaults.needsChoice(for: Preset.vpn.policy))
+    #expect(!defaults.needsChoice(for: Preset.tor.policy))
+    try library.select(nil, for: .tcp)
+    #expect(!library.preferences.needsChoice(for: Preset.chained.policy))
+    #expect(library.preferences.needsChoice(for: Preset.hybrid.policy))
+    try library.select(nil, for: .both)
+    #expect(!library.preferences.needsChoice(for: Preset.vpn.policy))
+    try library.select(nodes[1].id, for: .both)
+    #expect(library.preferences == .init(tcp: nodes[1].id, udp: nodes[1].id))
+    #expect(throws: VPNCandidates.Unavailable.self) { try library.select(nodes[2].id, for: .both) }
+    #expect(library.preferences == .init(tcp: nodes[1].id, udp: nodes[1].id))
+    try library.select(nodes[0].id, for: .tcp)
+    let saved = try JSONDecoder().decode(ServerLibrary.self, from: JSONEncoder().encode(library))
+    #expect(saved.preferences == .init(tcp: nodes[0].id, udp: nodes[1].id))
+    let options = ServerOptions(saved)
+    #expect(options.entries.filter { $0.matches("Финляндия") }.map(\.id) == [nodes[0].id])
+    #expect(options.entries.filter { $0.matches("Germany") }.map(\.id) == [nodes[1].id])
+    #expect(options.entries.allSatisfy { $0.matches("travel") && !$0.matches("private") })
+    #expect(!options.needsChoice(for: Preset.vpn.policy))
+    library.removeNode(nodes[0].id)
+    #expect(ServerOptions(library).needsChoice(for: Preset.vpn.policy))
+    #expect(!ServerOptions(library).needsChoice(for: Preset.hybrid.policy))
+    let pool = VPNCandidates(nodes: library.nodes, preferences: library.preferences)
+    #expect(pool.attempts(for: .tcp, selected: nil).isEmpty)
+    #expect(throws: VPNCandidates.Unavailable.self) { try pool.validate(Preset.chained.policy, resolver: nil) }
+    try library.select(nil, for: .tcp)
+    #expect(library.preferences == .init(tcp: nil, udp: nodes[1].id, autoTCP: true))
+}
+
 @Test @MainActor func workspaceMenuOpensSettingsForTheActiveIdentity() async {
     let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: nil))
     #expect(!model.navigationEnabled)
     await model.unlockKeychain { _ in }
     #expect(model.navigationEnabled)
+    #expect(Destination.sidebar == [.overview, .servers, .bridges, .settings])
+    #expect(model.settingsSection == .index)
     for page in Destination.allCases {
+        #expect(Destination.sidebar.contains(page.parent))
         model.destination = page
         #expect(model.destination == page)
     }
@@ -41,7 +91,7 @@ import Testing
         model.showSettings(section)
         #expect(model.destination == .settings)
         #expect(model.settingsSection == section)
-        #expect((model.refreshIdentity == nil) == (section == .servers))
+        #expect(model.refreshIdentity == model.identity.id)
     }
     model.sheet = .profile
     #expect(!model.navigationEnabled)
@@ -60,7 +110,7 @@ import Testing
     #expect(settings.text("Settings") == "Настройки")
     #expect(settings.text("Connect") == "Подключить")
     for page in Destination.allCases { #expect(settings.text(page.rawValue) != page.rawValue) }
-    for section in SettingsSection.allCases where section != .tor {
+    for section in SettingsSection.allCases {
         #expect(settings.text(section.rawValue) != section.rawValue)
     }
     #expect(settings.text("100% example") == "100% example")
@@ -88,7 +138,13 @@ import Testing
         let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
         try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + page.rawValue)
     }
-    model.showSettings(.tor)
+    var sample = pickerLibrary()
+    try sample.select(sample.nodes[0].id, for: .both)
+    let vpn = Workspace(preferences: preferences)
+    vpn.applyPreset(.vpn)
+    let picker = ServerSelection(model: vpn, options: ServerOptions(sample)).environment(\.colorScheme, .dark)
+    try saveWorkspaceImage(picker, size: CGSize(width: 510, height: 515), directory: directory, name: "ru-server-picker")
+    model.destination = .bridges
     let tor = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
     try saveWorkspaceImage(tor, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-tor-settings")
     preferences.seasonalThemes = true

@@ -20,6 +20,14 @@ struct VerifiedVPNTransports: Sendable {
 struct VPNPreferences: Codable, Equatable, Sendable {
     var tcp: UUID?
     var udp: UUID?
+    // Older libraries had no way to distinguish the default from an explicit Auto choice.
+    var autoTCP: Bool?
+    var autoUDP: Bool?
+
+    func needsChoice(for policy: Policy) -> Bool {
+        (policy.tcp != .tor && tcp == nil && autoTCP != true) ||
+        (policy.udp && udp == nil && autoUDP != true)
+    }
 
     subscript(transport: Transport) -> UUID? {
         get { transport == .tcp ? tcp : udp }
@@ -39,11 +47,19 @@ struct VPNCandidates: Sendable {
         return Self(nodes: library.nodes, preferences: library.preferences)
     }
 
+    static func forConnection(_ identity: Identity) throws -> Self {
+        let pool = try load(identity.id)
+        guard !pool.preferences.needsChoice(for: identity.profile.policy) else { throw Unavailable.choose }
+        return pool
+    }
+
     enum Unavailable: LocalizedError {
+        case choose
         case selection(Transport)
 
         var errorDescription: String? {
             switch self {
+            case .choose: "Choose a server or Auto on Overview before connecting."
             case .selection(.tcp): "The saved TCP server is unavailable. Choose another server or Auto in Servers."
             case .selection(.udp): "The saved UDP server is missing or UDP is disabled. Review Servers."
             }

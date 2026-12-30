@@ -104,8 +104,8 @@ struct VPNProfileCheckView: View {
                 }
                 try SystemHelper.check(worker: MihomoNativeTUNPreflight.workerURL)
                 message = tr("Reading saved credentials from Keychain…")
-                let (candidates, dns, geo) = try await IdentityVault.perform { [id = identity.id] in
-                    (try VPNCandidates.load(id), try CustomDNS.effective(identity: id), try GeoRouteStore.load(id))
+                let (candidates, dns, geo) = try await IdentityVault.perform { [identity] in
+                    (try VPNCandidates.forConnection(identity), try CustomDNS.effective(identity: identity.id), try GeoRouteStore.load(identity.id))
                 }
                 try Task.checkCancellation()
                 guard !candidates.nodes.isEmpty else { message = tr("Import a VPN server in Servers first."); return }

@@ -4,6 +4,7 @@ import SwiftUI
 struct ServerPresentation {
     let title: String
     let country: String?
+    let regionCode: String?
     let endpointEstimate: Bool
     let protocolName: String
 
@@ -19,6 +20,17 @@ struct ServerPresentation {
 
     var subtitle: String { countryLabel + " · " + protocolName }
 
+    @MainActor var localizedCountry: String {
+        guard let name = regionCode.flatMap({ InterfaceLanguage.shared.locale.localizedString(forRegionCode: $0) }) ?? country
+        else { return tr("Country unknown") }
+        return endpointEstimate ? tr("%@ (endpoint)", name) : name
+    }
+
+    @MainActor var localizedSummary: String {
+        let name = localizedCountry
+        return country == nil || title.localizedCaseInsensitiveContains(name) ? title : title + " · " + name
+    }
+
     var help: String {
         let origin = endpointEstimate ? "Country estimated from the server endpoint using the local IP database."
             : country == nil ? "No country label or local endpoint location is available." : "Country advertised in the provider’s server label."
@@ -28,6 +40,7 @@ struct ServerPresentation {
     init(_ node: ImportedNode, place: GeoPlace?) {
         let providerCode = Self.providerCountry(in: node.name)
         let code = providerCode ?? place?.countryCode
+        regionCode = code
         let flag = code.flatMap(Self.flag)
         title = flag.map { node.name.contains($0) ? node.name : $0 + " " + node.name } ?? node.name
         country = providerCode.flatMap(Self.english.localizedString(forRegionCode:))
@@ -83,7 +96,7 @@ struct ImportedServerLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(presentation.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.tail)
-            Text(presentation.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(presentation.localizedCountry + " · " + presentation.protocolName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
         .help(presentation.help)

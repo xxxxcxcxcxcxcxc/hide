@@ -292,7 +292,7 @@ struct TorProfileCheckView: View {
             message = tr("Reading saved credentials from Keychain…")
             let (resolver, candidates, bridges) = try await IdentityVault.perform { [identity] in
                 let resolver = try CustomDNS.effective(identity: identity.id)
-                let candidates = try VPNCandidates.load(identity.id)
+                let candidates = try VPNCandidates.forConnection(identity)
                 let bridges = identity.profile.bridges == .off ? [] :
                     try IdentityVault.load([TorBridge].self, secret: .bridges, identity: identity.id) ?? []
                 return (resolver, candidates, bridges)
@@ -313,6 +313,8 @@ struct TorProfileCheckView: View {
             connection.connectTor(check: check, engine: url, identity: identity, candidates: candidates,
                                   resolver: resolver, echo: inputs.echo, allowBootstrap: inputs.allowBootstrap, includePublicBridges: publicBridges && canDiscover)
             dismiss()
+        } catch let error as VPNCandidates.Unavailable {
+            if !Task.isCancelled { message = tr(error.localizedDescription) }
         } catch let error as SystemHelper.Failure {
             if !Task.isCancelled { message = error.message }
         } catch {
