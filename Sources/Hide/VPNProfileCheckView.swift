@@ -119,7 +119,7 @@ struct VPNProfileCheckView: View {
                     recent: connection.recentScan,
                     progress: { check, done, count in
                         await MainActor.run {
-                            connection.recordExits(check)
+                            connection.recordServerCheck(check)
                             checked = done
                             total = count
                         }

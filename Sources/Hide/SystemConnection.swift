@@ -22,11 +22,17 @@ final class SystemConnection {
             }
         }
     }
+    private(set) var latencies: [UUID: ServerLatency] = [:]
     var exitDetails: [UUID: [EgressObservation]] = [:]
     var exitComparisons: [UUID: EgressProbe.Comparison] = [:]
 
-    func clearServerEvidence() {
+    func resetServerMeasurements() {
         recentScan = nil
+        latencies.removeAll()
+    }
+
+    func clearServerEvidence() {
+        resetServerMeasurements()
         exitComparisons.removeAll()
         exitDetails.removeAll()
     }
@@ -590,14 +596,15 @@ final class SystemConnection {
         }
     }
 
-    func recordExits(_ check: VPNServerHealth.Check) {
+    func recordServerCheck(_ check: VPNServerHealth.Check) {
+        latencies[check.id, default: .init()].record(check)
         guard check.request.tcp else { return }
         exitDetails[check.id] = check.tcp?.exits
         exitComparisons[check.id] = EgressProbe.Comparison.assess(check.tcp?.exits ?? [], original: originalIP)
     }
 
     private func updateServerCheckProgress(check: VPNServerHealth.Check, completed: Int, total: Int) {
-        recordExits(check)
+        recordServerCheck(check)
         if phase == .starting { detail = "Checking VPN servers · \(completed) of \(total)" }
     }
 }

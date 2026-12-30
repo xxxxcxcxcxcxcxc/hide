@@ -112,6 +112,8 @@ The server library stores subscription links, node credentials, ownership and ro
 
 Use **Overview → Choose…** to search across subscriptions by name or country. **TCP + UDP** pins both routes in one step and lists only UDP-capable servers. Use **TCP** or **UDP** to change just one route. **Auto** restores automatic selection for the chosen protocols. The country label comes from the provider or a local IP estimate. It cannot guarantee where traffic exits.
 
+The picker shows the last response time in milliseconds for each protocol. TCP includes HTTPS setup through the VPN. UDP measures a datagram round trip. For Tor over VPN, these readings cover the VPN entry only. Select **Latency** to put faster servers first. **TCP + UDP** sorts by the slower response and puts incomplete results last. Sorting leaves your saved route and server order intact. Select **Check again** for fresh measurements.
+
 With **Tor over VPN**, choose the VPN that connects to Tor. Tor selects its own exit. **Tor only** has no VPN picker. **Hybrid** lets you choose the VPN for UDP.
 
 **Overview → Choose…** saves independent TCP and UDP choices for each identity in Keychain. Overview uses the TCP choice for VPN or Tor over VPN, and the UDP choice for VPN or hybrid routing. A manual selection never falls back. Replacing a subscription keeps an unchanged entry selected. A missing or changed entry requires a new selection or Auto. With custom DNS, choose a numeric server for a manual route. Inspector reachability checks and subscription refresh can override their initial selection for one operation.

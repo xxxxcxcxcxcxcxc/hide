@@ -761,3 +761,12 @@
 "Country unknown" = "Страна неизвестна";
 "%@ (endpoint)" = "%@ (по IP сервера)";
 "Search by country, name or protocol" = "Страна, название или протокол";
+
+/* Last measured VPN response times */
+"%@ ms" = "%@ мс";
+"Timeout" = "Тайм-аут";
+"No reply" = "Нет ответа";
+"Latency" = "Задержка";
+"Lowest latency first" = "Сначала с меньшей задержкой";
+"Lowest latency first, using the slower of TCP and UDP." = "Сначала с меньшей задержкой. Учитывается более медленный из двух протоколов.";
+"Last response through the VPN. TCP includes HTTPS setup. UDP measures a datagram round trip." = "Последний замер через VPN. TCP включает установку HTTPS-соединения. UDP — время отправки пакета и получения ответа.";

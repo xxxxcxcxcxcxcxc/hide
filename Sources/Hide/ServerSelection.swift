@@ -97,7 +97,7 @@ struct OverviewServers: View {
         if let primary = ServerScope.choices(for: policy).first {
             Button {
                 if options?.entries.isEmpty == true { model.destination = .servers }
-                else { model.sheet = .server }
+                else { model.showServerPicker(preferences: options?.preferences) }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "server.rack").foregroundStyle(model.appearance.accent)
@@ -117,6 +117,13 @@ struct OverviewServers: View {
                         }
                     }
                     Spacer(minLength: 4)
+                    if let preferences = options?.preferences {
+                        let tcp = preferences.tcp.flatMap { model.connection.latencies[$0]?.tcp }
+                        let udp = preferences.udp.flatMap { model.connection.latencies[$0]?.udp }
+                        if (primary != .udp && tcp != nil) || (primary != .tcp && udp != nil) {
+                            LatencyLabel(latency: .init(tcp: tcp, udp: udp), scope: primary)
+                        }
+                    }
                     Text(tr("Choose…")).fixedSize().foregroundStyle(model.appearance.accent)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
@@ -140,6 +147,7 @@ struct ServerSelection: View {
     @State private var scope: ServerScope
     @State private var search = ""
     @State private var saving = false
+    @State private var sortByLatency = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -158,17 +166,38 @@ struct ServerSelection: View {
                 Spacer()
                 Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text(identity.name + " · " + tr(identity.profile.policy.title)).foregroundStyle(.secondary)
+            HStack {
+                Text(identity.name + " · " + tr(identity.profile.policy.title)).lineLimit(1)
+                Spacer()
+                if model.preparation.running {
+                    Text(model.preparation.label).monospacedDigit().lineLimit(1)
+                } else if model.preparationKey != nil {
+                    Button {
+                        model.connection.resetServerMeasurements()
+                        model.serverRevision += 1
+                    } label: {
+                        Label(tr("Check again"), systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderless).fixedSize()
+                }
+            }.foregroundStyle(.secondary).font(.callout)
+            if case .failed = model.preparation {
+                Text(model.preparation.label).font(.callout).foregroundStyle(.secondary)
+            }
             if let options {
                 if scopes.count > 1 {
                     Picker(tr("Transport"), selection: $scope) {
                         ForEach(scopes, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
                 }
-                TextField(tr("Search by country, server or subscription"), text: $search)
-                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField(tr("Search by country, server or subscription"), text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    LatencySortButton(enabled: $sortByLatency, scope: scope)
+                }
                 let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-                let rows = options.entries.filter { scope.accepts(udp: $0.udp) && $0.matches(query) }
+                let latencies = model.connection.latencies
+                let filtered = options.entries.filter { scope.accepts(udp: $0.udp) && $0.matches(query) }
+                let rows = sortByLatency ? filtered.sortedByLatency(latencies, for: scope) : filtered
                 let split = scope == .both && options.split
                 let current = scope.selection(in: options.preferences)
                 Button { select(nil) } label: {
@@ -187,7 +216,9 @@ struct ServerSelection: View {
                                     ImportedServerLabel(presentation: item.display)
                                     Spacer()
                                     Text(item.source ?? tr("Manual")).font(.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1).frame(maxWidth: 130, alignment: .trailing)
+                                        .lineLimit(1).frame(maxWidth: 94, alignment: .trailing)
+                                    LatencyLabel(latency: latencies[item.id], scope: scope, checking: model.preparation.running)
+                                        .frame(minWidth: 82, alignment: .trailing)
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(selected ? model.appearance.accent : Color.secondary)
                                 }.padding(10).contentShape(Rectangle())
@@ -218,8 +249,8 @@ struct ServerSelection: View {
         .background(model.appearance.surface)
         .tint(model.appearance.accent)
         .disabled(saving).interactiveDismissDisabled(saving)
-        .task {
-            guard options == nil else { return }
+        .task(id: model.refreshRevision) {
+            guard options == nil || model.refreshRevision > 0 else { return }
             do {
                 let result = try await IdentityVault.perform { [id = identity.id] in try ServerOptions(ServerLibrary.load(id)) }
                 if scope == .both && result.split {
@@ -243,8 +274,8 @@ struct ServerSelection: View {
                 try await IdentityVault.perform { [key = identity.id] in
                     _ = try ServerLibrary.update(key) { try $0.select(id, for: target) }
                 }
+                model.sheet = nil
                 model.serverRevision += 1
-                dismiss()
             } catch {
                 self.error = tr((error as? LocalizedError)?.errorDescription ?? "Unable to save the server library in Keychain.")
             }

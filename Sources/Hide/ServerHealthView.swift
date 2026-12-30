@@ -131,7 +131,7 @@ struct ServerHealthView: View {
                         await MainActor.run {
                             if run?.id == current.id {
                                 results[check.id] = check
-                                connection?.exitDetails[check.id] = check.tcp?.exits
+                                connection?.recordServerCheck(check)
                                 exitComparisons[check.id] = EgressProbe.Comparison.assess(check.tcp?.exits ?? [], original: originalIP)
                             }
                         }

@@ -66,7 +66,7 @@ final class Workspace {
     var sheet: EditorSheet?
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
-    private var refreshRevision = 0
+    private(set) var refreshRevision = 0
     var libraryRefresh: [Int] { [serverRevision, refreshRevision] }
     // Observations are session-only and never enter preferences.
     var exitComparisons: [UUID: EgressProbe.Comparison] {
@@ -204,13 +204,22 @@ final class Workspace {
     // Isolated probes may use an existing VPN. Starting a system tunnel
     // still requires a successful helper diagnosis after that VPN stops.
     var canOpenConnection: Bool {
-        connection.phase != .idle || (preparationKey != nil && connection.startupFailure == nil)
+        sheet == nil && (connection.phase != .idle || (preparationKey != nil && connection.startupFailure == nil))
     }
 
     var refreshIdentity: UUID? {
         guard connection.phase == .idle, destination != .servers,
-              sheet == nil, !removingIdentity else { return nil }
+              sheet == nil || sheet == .server, !removingIdentity else { return nil }
         return identity.id
+    }
+
+    func showServerPicker(preferences: VPNPreferences?) {
+        sheet = .server
+        // Leave an automatic comparison running. A pinned scan covers just the
+        // chosen routes, so expand it when the user wants to compare servers.
+        if !preparation.running || preferences?.tcp != nil || preferences?.udp != nil {
+            serverRevision += 1
+        }
     }
 
     func prepare(_ key: PreparationKey) async {
@@ -297,7 +306,7 @@ final class Workspace {
             }
         }
         guard !library.nodes.isEmpty else { preparation = .empty; return }
-        let pool = VPNCandidates(nodes: library.nodes, preferences: library.preferences)
+        let pool = VPNCandidates(nodes: library.nodes, preferences: sheet == .server ? .init() : library.preferences)
         let settings = key.identity.scanSettings
         let inputs = ProfileCheckInputs.standard
         let count = VPNServerHealth.requests(candidates: pool, policy: policy, splitIDs: splitIDs).count
@@ -310,7 +319,7 @@ final class Workspace {
             progress: { check, done, count in
                 await MainActor.run {
                     guard self.isCurrent(key, token) else { return }
-                    self.connection.recordExits(check)
+                    self.connection.recordServerCheck(check)
                     self.preparation = .checking(done, count)
                 }
             })
@@ -325,7 +334,7 @@ final class Workspace {
         let stamp = compatible ? previous?.completed : nil
         connection.recentScan = .init(checks: checks, engine: engine, resolver: resolver,
                                       settings: settings, completed: stamp ?? .now)
-        preparation = .assess(checks, policy: policy, preferences: pool.preferences, splitIDs: splitIDs)
+        preparation = .assess(checks, policy: policy, preferences: library.preferences, splitIDs: splitIDs)
     }
 
     private func isCurrent(_ key: PreparationKey, _ token: UUID) -> Bool {

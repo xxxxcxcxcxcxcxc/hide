@@ -38,6 +38,53 @@ private func pickerLibrary() -> ServerLibrary {
                                                             nodeIDs: nodes.map(\.id))])
 }
 
+private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: Bool = false) -> VPNServerHealth.Check {
+    .init(request: .init(node: node, tcp: true, udp: node.supportsUDP), node: node, route: nil,
+          tcp: tcp.map { .init(milliseconds: $0, regionalReplies: 0) }, udpMilliseconds: udp, timedOut: timeout)
+}
+
+@Test @MainActor func latencySortIsTransportSpecificAndNeverChangesServerChoices() throws {
+    var library = pickerLibrary()
+    let nodes = library.nodes
+    try library.select(nodes[0].id, for: .both)
+    let connection = SystemConnection()
+    connection.recordServerCheck(latencySample(nodes[0], tcp: 35, udp: 98))
+    connection.recordServerCheck(latencySample(nodes[1], tcp: 74, udp: 20))
+    connection.recordServerCheck(latencySample(nodes[2], tcp: nil, udp: nil, timeout: true))
+    let entries = ServerOptions(library).entries
+    #expect(entries.sortedByLatency(connection.latencies, for: .tcp).map(\.id) == nodes.map(\.id))
+    for scope in [ServerScope.udp, .both] {
+        #expect(entries.sortedByLatency(connection.latencies, for: scope).map(\.id) == [nodes[1].id, nodes[0].id, nodes[2].id])
+    }
+    #expect(connection.latencies[nodes[2].id]?.tcp == .timeout)
+    #expect(connection.latencies[nodes[2].id]?.udp == nil)
+    connection.recordServerCheck(.init(request: .init(node: nodes[0], tcp: true, udp: false),
+                                       node: nodes[0], route: nil, tcp: nil, udpMilliseconds: nil))
+    #expect(connection.latencies[nodes[0].id]?.tcp == .unavailable)
+    #expect(connection.latencies[nodes[0].id]?.udp == .measured(98))
+    #expect(library.preferences == .init(tcp: nodes[0].id, udp: nodes[0].id))
+    connection.exitComparisons[nodes[0].id] = .different
+    connection.resetServerMeasurements()
+    #expect(connection.latencies.isEmpty)
+    #expect(connection.exitComparisons[nodes[0].id] == .different)
+    connection.recordServerCheck(latencySample(nodes[0], tcp: 90, udp: 45))
+    connection.clearServerEvidence()
+    #expect(connection.latencies.isEmpty)
+    #expect(connection.exitComparisons.isEmpty)
+}
+
+@Test @MainActor func comparingServerLatencyKeepsPreparationAvailableButCannotStartTunnel() async {
+    let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: nil))
+    await model.unlockKeychain { _ in }
+    model.showServerPicker(preferences: VPNPreferences(tcp: UUID()))
+    #expect(model.preparationKey != nil)
+    #expect(!model.canOpenConnection)
+    model.sheet = .profile
+    #expect(model.preparationKey == nil)
+    model.sheet = nil
+    #expect(model.canOpenConnection)
+}
+
 @Test @MainActor func pickerPreservesExplicitRoutesAndRejectsMissingServers() throws {
     #expect(ServerScope.choices(for: Preset.tor.policy).isEmpty)
     #expect(ServerScope.choices(for: Preset.chained.policy) == [.tcp])
@@ -142,6 +189,8 @@ private func pickerLibrary() -> ServerLibrary {
     try sample.select(sample.nodes[0].id, for: .both)
     let vpn = Workspace(preferences: preferences)
     vpn.applyPreset(.vpn)
+    vpn.connection.recordServerCheck(latencySample(sample.nodes[0], tcp: 63, udp: 39))
+    vpn.connection.recordServerCheck(latencySample(sample.nodes[1], tcp: 107, udp: 72))
     let picker = ServerSelection(model: vpn, options: ServerOptions(sample)).environment(\.colorScheme, .dark)
     try saveWorkspaceImage(picker, size: CGSize(width: 510, height: 515), directory: directory, name: "ru-server-picker")
     model.destination = .bridges

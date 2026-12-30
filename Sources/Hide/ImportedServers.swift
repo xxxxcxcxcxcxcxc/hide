@@ -32,6 +32,7 @@ struct ImportedServers: View {
     @State private var checkingEgress: ImportedNode?
     @State private var checkingServers = false
     @State private var search = ""
+    @State private var sortByLatency = false
     @State private var removingManualServers = false
     @State private var error: String?
     @State private var status: String?
@@ -348,16 +349,20 @@ struct ImportedServers: View {
         let all = visibleNodes(library)
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let locations = GeoLocation.lookup(all.map(\.server))
-        let nodes = query.isEmpty ? all : all.filter {
+        let filtered = query.isEmpty ? all : all.filter {
             let display = $0.presentation(in: locations)
             return display.localizedSummary.localizedCaseInsensitiveContains(query) ||
                 display.summary.localizedCaseInsensitiveContains(query) || display.protocolName.localizedCaseInsensitiveContains(query)
         }
+        let latencies = connection?.latencies ?? [:]
+        let scope: ServerScope = identity.profile.policy == Preset.hybrid.policy ? .udp : .tcp
+        let nodes = sortByLatency ? filtered.sortedByLatency(latencies, for: scope) : filtered
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(tr("%@ servers · %@ with UDP configured", all.count, all.filter(\.supportsUDP).count))
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                LatencySortButton(enabled: $sortByLatency, scope: scope).disabled(all.isEmpty)
                 Button(tr("Check servers…")) { checkingServers = true }.disabled(all.isEmpty)
             }
             if !all.isEmpty {
@@ -377,13 +382,14 @@ struct ImportedServers: View {
                 HStack {
                     ImportedServerLabel(presentation: node.presentation(in: locations))
                     Spacer(minLength: 8)
+                    LatencyLabel(latency: latencies[node.id], scope: node.supportsUDP ? .both : .tcp)
                     routeMenu(node, preferences: library.preferences)
                     Button { checkingEgress = node } label: { Image(systemName: "globe") }
                         .help(tr("Check exit IPs by destination")).accessibilityLabel(tr("Check exit IPs for %@", node.name))
                     Button { if index > 0 { move(node.id, next: nodes[index - 1].id) } } label: { Image(systemName: "chevron.up") }
-                        .accessibilityLabel(tr("Move %@ up", node.name)).disabled(!query.isEmpty || index == 0)
+                        .accessibilityLabel(tr("Move %@ up", node.name)).disabled(sortByLatency || !query.isEmpty || index == 0)
                     Button { if index + 1 < nodes.count { move(node.id, next: nodes[index + 1].id) } } label: { Image(systemName: "chevron.down") }
-                        .accessibilityLabel(tr("Move %@ down", node.name)).disabled(!query.isEmpty || index == nodes.count - 1)
+                        .accessibilityLabel(tr("Move %@ down", node.name)).disabled(sortByLatency || !query.isEmpty || index == nodes.count - 1)
                     Button { removingNode = node } label: { Image(systemName: "trash") }
                         .accessibilityLabel(tr("Remove %@", node.name))
                 }

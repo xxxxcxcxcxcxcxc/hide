@@ -1110,6 +1110,7 @@ private struct Overview: View {
             model.connectionSheet = .connect
         }
         .onChange(of: model.preparationKey) { if queued != model.preparationKey { queued = nil } }
+        .onChange(of: model.sheet) { if model.sheet != nil { queued = nil } }
         .onDisappear { queued = nil }
     }
 
