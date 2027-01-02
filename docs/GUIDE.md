@@ -4,7 +4,7 @@
 
 ## First connection
 
-These instructions follow the main branch. Beta 2 uses the older **Overview** and **Servers** pages.
+Upgrading from beta 2? **Connection** replaces **Overview**. Your saved lists and Tor bridges are in **Subscriptions & Tor**.
 
 1. Open **Subscriptions & Tor** to add a subscription or import a server. **Tor only** works without a VPN subscription.
 2. In **Connection**, select an identity and a mode. Select a server from the list or choose **Auto**. Hide! remembers each explicit choice. When upgrading from a build that used Auto by default, choose once.
@@ -13,6 +13,12 @@ These instructions follow the main branch. Beta 2 uses the older **Overview** an
 Opening Hide! starts checks without starting a system tunnel. The packaged app checks Keychain access, requests administrator approval, looks up the public IP and tests eligible servers across the active identity’s subscriptions and manual imports. Daily updates run through VPN when enabled and due. For Tor, startup checks the runtime and required manual bridges. Tor starts building its circuit when you connect.
 
 Connecting may interrupt existing connections. A moving dot shows the configured path during startup. With Reduce Motion enabled the diagram stays still. Once connected, the map uses observed locations. Open **Connection details** for DNS and HTTPS results, circuits and traffic.
+
+## Where is the globe?
+
+In **Connection**, click **Map** on the right below the route diagram. Click **Servers** to return to server selection. **Tor only** shows the map by default. When you start a tunnel, the map opens automatically.
+
+Switch between **TCP** and **UDP** on the globe. Choose **Compact route** for the list of hops, then **Globe** to switch back. Locations are estimates. Private bridges stay off the map.
 
 ## Find a control
 

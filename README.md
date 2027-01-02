@@ -1,8 +1,8 @@
 ![Hide! — VPN and Tor for macOS](.design/brand/header.svg)
 
 <p align="center">
-  <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.2/Hide-macOS-arm64.dmg"><b>Download macOS beta · DMG</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.2">Release notes</a>
+  <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.3/Hide-macOS-arm64.dmg"><b>Download macOS beta 3 · DMG</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.3">Release notes</a>
   &nbsp; · &nbsp; <a href="docs/GUIDE.md">User guide</a>
   &nbsp; · &nbsp; <a href="docs/NATIVE_TUN.md">Tunnel internals</a>
   &nbsp; · &nbsp; <a href="docs/SECURITY_AUDIT.md">Test coverage</a>
@@ -12,7 +12,7 @@ Hide! lets you choose where TCP and UDP go on your Mac. For example, you can sen
 
 ![Connection screen with Helsinki selected as the VPN entry for Tor and response times for each server](.design/brand/connection.png)
 
-*Main branch, sample servers. Select a row to pin the VPN entry. Tor chooses the exit.*
+*Sample servers in beta 3. Select a row to pin the VPN entry. Tor chooses the exit.*
 
 ## Try it on your Mac
 
@@ -21,23 +21,23 @@ Hide! lets you choose where TCP and UDP go on your Mac. For example, you can sen
 
 **macOS 14 or later · Apple Silicon · Administrator access for the network helper**
 
-Beta 2 fixes a startup crash in the installed app. If beta 1 closes before the window opens, replace it with this build.
+**New in beta 3 (build 9)** — Choose your VPN server on the Connection screen. **Ping all** measures eligible servers across subscriptions. Your selection stays pinned when you sort the list or run the checks again.
 
-Download the [0.5.0 beta 2 installer](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.2/Hide-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.2/Hide-macOS-arm64.dmg.sha256). Run this in the folder containing both files.
+Download the [0.5.0 beta 3 installer](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.3/Hide-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/xxxxcxcxcxcxcxc/hide/releases/download/v0.5.0-beta.3/Hide-macOS-arm64.dmg.sha256). Run this in the folder containing both files.
 
 ```sh
 shasum -a 256 -c Hide-macOS-arm64.dmg.sha256
 ```
 
-Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. The [release page](https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.2) also offers a ZIP of the same app. The build is ad hoc signed. Developer ID signing and notarization are pending.
+Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. The [release page](https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.3) also offers a ZIP of the same app. The build is ad hoc signed. Developer ID signing and notarization are pending.
 
-In **beta 2**, add your subscription in **Servers**, choose a route in **Settings → Servers** and connect from **Overview**.
-
-### On the main branch
+### First connection
 
 1. Open **Subscriptions & Tor** to add an HTTPS link or import a server. For Tor only, you can skip this step. Add a bridge here if automatic discovery fails.
 2. In **Connection**, select an identity and a mode. Choose a server or select **Auto**. Use **Ping all** for fresh measurements across subscriptions.
 3. Click **Connect**. If checks are running, Hide! waits for the required routes. Disconnect any other VPN that owns the default route first.
+
+**Looking for the globe?** In **Connection**, click **Map** under the route diagram. Click **Servers** to return to the list. The map opens automatically when the tunnel starts. In compact view, click **Globe** below the list of hops.
 
 ## Choose a route
 
@@ -71,7 +71,7 @@ In **beta 2**, add your subscription in **Servers**, choose a route in **Setting
 
 ### When two sites see different IPs
 
-Open **Routing** (under **Settings** on the main branch) and expand the server. Each row shows the address that site saw. Two different replies can indicate destination-based routing. A missing reply leaves the comparison incomplete. Neither result proves that traffic bypassed the tunnel.
+Open **Settings → Routing** and expand the server. Each row shows the address that site saw. Two different replies can indicate destination-based routing. A missing reply leaves the comparison incomplete. Neither result proves that traffic bypassed the tunnel.
 
 For selected addresses, you can choose a different VPN, use Tor over VPN or block the connection. See [destination rules](docs/GUIDE.md#check-a-vpn-profile) for supported formats and DNS limitations.
 
