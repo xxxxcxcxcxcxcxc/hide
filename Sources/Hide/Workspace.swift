@@ -2,22 +2,21 @@ import SwiftUI
 import HideEngine
 
 enum Destination: String, Identifiable, CaseIterable {
-    case overview = "Overview", identities = "Identities", profiles = "Profiles"
-    case servers = "Servers", routing = "Routing", bridges = "Tor Bridges"
+    case overview = "Connection", identities = "Identities", profiles = "Profiles"
+    case servers = "Subscriptions & Tor", routing = "Routing"
     case inspector = "Inspector", settings = "Settings"
 
-    static let sidebar: [Self] = [.overview, .servers, .bridges, .settings]
+    static let sidebar: [Self] = [.overview, .servers, .settings]
     var parent: Self { Self.sidebar.contains(self) ? self : .settings }
     var id: Self { self }
 
     var icon: String {
         switch self {
-        case .overview: "house"
+        case .overview: "power"
         case .identities: "person"
         case .profiles: "square.3.layers.3d"
-        case .servers: "server.rack"
+        case .servers: "link"
         case .routing: "point.3.connected.trianglepath.dotted"
-        case .bridges: "network"
         case .inspector: "magnifyingglass"
         case .settings: "gearshape"
         }
@@ -29,7 +28,7 @@ enum SettingsSection: String, CaseIterable {
 }
 
 enum EditorSheet: String, Identifiable {
-    case identity, profile, importProfile, server
+    case identity, profile, importProfile
     var id: Self { self }
 }
 
@@ -48,7 +47,11 @@ final class Workspace {
             }
         }
     }
-    var destination = Destination.overview
+    var destination = Destination.overview {
+        didSet {
+            if destination != .overview { serverOptions = nil }
+        }
+    }
     var settingsSection = SettingsSection.index
     func showSettings(_ section: SettingsSection) {
         settingsSection = section
@@ -67,7 +70,8 @@ final class Workspace {
     var subscriptionDraft: (identity: UUID, address: String)?
     var serverRevision = 0
     private(set) var refreshRevision = 0
-    var libraryRefresh: [Int] { [serverRevision, refreshRevision] }
+    var serverOptions: ServerOptions?
+    private var scannedSplitIDs = Set<UUID>()
     // Observations are session-only and never enter preferences.
     var exitComparisons: [UUID: EgressProbe.Comparison] {
         get { connection.exitComparisons }
@@ -93,6 +97,19 @@ final class Workspace {
             self.preferences = Preferences()
         }
     }
+
+    #if DEBUG
+    private(set) var previewLibrary: ServerLibrary?
+
+    func previewServers(_ library: ServerLibrary, checks: [VPNServerHealth.Check]) {
+        previewLibrary = library
+        serverOptions = ServerOptions(library)
+        if identity.profile.policy == Preset.tor.policy { preparation = .tor; return }
+        checks.forEach { connection.recordServerCheck($0) }
+        preparation = library.nodes.isEmpty ? .empty : .assess(checks, policy: identity.profile.policy,
+                                                              preferences: library.preferences, splitIDs: [])
+    }
+    #endif
 
     func unlockKeychain(check: @escaping @Sendable (UUID) throws -> Void = IdentityVault.verifyAccess) async {
         guard keychainAccess == .warning || keychainAccess == .denied else { return }
@@ -209,21 +226,35 @@ final class Workspace {
 
     var refreshIdentity: UUID? {
         guard connection.phase == .idle, destination != .servers,
-              sheet == nil || sheet == .server, !removingIdentity else { return nil }
+              sheet == nil, !removingIdentity else { return nil }
         return identity.id
     }
 
-    func showServerPicker(preferences: VPNPreferences?) {
-        sheet = .server
-        // Leave an automatic comparison running. A pinned scan covers just the
-        // chosen routes, so expand it when the user wants to compare servers.
-        if !preparation.running || preferences?.tcp != nil || preferences?.udp != nil {
-            serverRevision += 1
+    func pingServers() {
+        guard preparationKey != nil, !preparation.running,
+              !ServerScope.choices(for: identity.profile.policy).isEmpty else { return }
+        connection.resetServerMeasurements()
+        serverRevision += 1
+    }
+
+    // Selecting a row changes the required route, never the scope of a comparison.
+    func didSelectServer(_ options: ServerOptions) {
+        serverOptions = options
+        switch preparation {
+        case .complete, .noRoute:
+            if let recent = connection.recentScan {
+                preparation = .assess(recent.checks, policy: identity.profile.policy,
+                                      preferences: options.preferences, splitIDs: scannedSplitIDs)
+            }
+        default: break
         }
     }
 
     func prepare(_ key: PreparationKey) async {
         guard preparationKey == key else { return }
+        #if DEBUG
+        if previewLibrary != nil { return }
+        #endif
         let token = UUID()
         preparationRun = token
         let id = key.identity.id
@@ -269,7 +300,7 @@ final class Workspace {
                 }
             } catch {
                 guard !Task.isCancelled, preparationRun == token, preparationKey == key else { return }
-                preparation = .failed("Checks unavailable · retry or review Servers")
+                preparation = .failed("Check failed. Retry or review your subscriptions.")
             }
             do { try await Task.sleep(for: .seconds(3600)) } catch { return }
         }
@@ -287,26 +318,14 @@ final class Workspace {
         }
         try Task.checkCancellation()
         guard preparationRun == token, preparationKey == key else { return }
-        if policy.tcp.usesTor {
-            guard let tor = TorDirectRuntime.preferredTor() else {
-                preparation = .failed("Tor runtime unavailable")
-                return
-            }
-            if profile.bridges == .manual {
-                let plan = TorProfileCheck(profile: profile, bridges: bridges, tor: tor,
-                                           endpoint: VPNReachability.carrierHealthEndpoint)
-                guard !bridges.isEmpty, bridges.allSatisfy(plan.supports) else {
-                    preparation = .failed("Review manual bridges in Tor Bridges")
-                    return
-                }
-            }
-            if policy.tcp == .tor && !policy.udp {
-                preparation = .tor
-                return
-            }
+        // A missing bridge blocks the Tor route, but VPN measurements remain useful.
+        let torFailure = Self.torReadiness(profile, bridges: bridges)
+        if policy == Preset.tor.policy {
+            preparation = torFailure ?? .tor
+            return
         }
-        guard !library.nodes.isEmpty else { preparation = .empty; return }
-        let pool = VPNCandidates(nodes: library.nodes, preferences: sheet == .server ? .init() : library.preferences)
+        guard !library.nodes.isEmpty else { preparation = torFailure ?? .empty; return }
+        let pool = library.comparisonCandidates
         let settings = key.identity.scanSettings
         let inputs = ProfileCheckInputs.standard
         let count = VPNServerHealth.requests(candidates: pool, policy: policy, splitIDs: splitIDs).count
@@ -334,7 +353,22 @@ final class Workspace {
         let stamp = compatible ? previous?.completed : nil
         connection.recentScan = .init(checks: checks, engine: engine, resolver: resolver,
                                       settings: settings, completed: stamp ?? .now)
-        preparation = .assess(checks, policy: policy, preferences: library.preferences, splitIDs: splitIDs)
+        scannedSplitIDs = splitIDs
+        preparation = torFailure ?? .assess(checks, policy: policy,
+                                            preferences: serverOptions?.preferences ?? library.preferences, splitIDs: splitIDs)
+    }
+
+    private static func torReadiness(_ profile: ConnectionProfile, bridges: [TorBridge]) -> Preparation? {
+        guard profile.policy.tcp.usesTor else { return nil }
+        guard let tor = TorDirectRuntime.preferredTor() else { return .failed("Tor runtime unavailable") }
+        if profile.bridges == .manual {
+            let plan = TorProfileCheck(profile: profile, bridges: bridges, tor: tor,
+                                       endpoint: VPNReachability.carrierHealthEndpoint)
+            if bridges.isEmpty || !bridges.allSatisfy(plan.supports) {
+                return .failed("Add a compatible Tor bridge or choose Automatic.")
+            }
+        }
+        return nil
     }
 
     private func isCurrent(_ key: PreparationKey, _ token: UUID) -> Bool {
@@ -343,17 +377,19 @@ final class Workspace {
 
     func selectIdentity(_ id: UUID) {
         guard id != identity.id, let selected = preferences.identities.first(where: { $0.id == id }) else { return }
-        subscriptionRefreshErrors.removeAll()
-        connection.clearServerEvidence()
         if connection.active {
-            connection.requestSwitch(to: selected) {
-                self.preferences.activeID = id
-                self.forUDP = false
-            }
+            connection.requestSwitch(to: selected) { self.activateIdentity(id) }
         } else if !connection.busy && !connection.switchingIdentity {
-            preferences.activeID = id
-            forUDP = false
+            activateIdentity(id)
         }
+    }
+
+    private func activateIdentity(_ id: UUID) {
+        subscriptionRefreshErrors.removeAll()
+        serverOptions = nil
+        connection.clearServerEvidence()
+        preferences.activeID = id
+        forUDP = false
     }
 
     func addIdentity(_ name: String, profile: ConnectionProfile) {
@@ -386,6 +422,7 @@ final class Workspace {
         }
         preferences.identities.removeAll { $0.id == id }
         if preferences.activeID == id {
+            serverOptions = nil
             connection.clearServerEvidence()
             preferences.activeID = preferences.identities.first?.id
         }

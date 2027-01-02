@@ -56,6 +56,7 @@ struct ImportedServers: View {
     #if DEBUG
     init(preview identity: Identity, library: ServerLibrary, subscription: UUID) {
         self.identity = identity
+        importManual = {}
         _exitComparisons = .constant([:])
         _library = State(initialValue: library)
         _group = State(initialValue: .subscription(subscription))
@@ -84,8 +85,12 @@ struct ImportedServers: View {
                 }
                 if let status { Text(status).font(.callout).foregroundStyle(.secondary) }
                 if let error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
-                serverList(library).padding(16).hidePanel().disabled(request != nil || saving)
-                udpSettings(library).disabled(request != nil || saving)
+                if !visibleNodes(library).isEmpty {
+                    DisclosureGroup(tr("Manage servers")) {
+                        serverList(library).padding(.top, 10)
+                    }.padding(14).hidePanel().disabled(request != nil || saving)
+                    udpSettings(library).disabled(request != nil || saving)
+                }
             } else if let error {
                 Label(error, systemImage: "lock.shield").foregroundStyle(.secondary)
                 Button(tr("Retry")) { Task { await load() } }
@@ -218,7 +223,7 @@ struct ImportedServers: View {
                     } }
                 })).disabled(PinnedMihomo.bundled == nil)
                 Text(PinnedMihomo.bundled == nil ? tr("Daily refresh requires the packaged app.") :
-                     tr("While Hide! is open and idle, the active identity uses its TCP choice and protected DNS. Refresh pauses in Servers and during a tunnel session."))
+                     tr("Updates pause while editing subscriptions or using the tunnel."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -287,7 +292,7 @@ struct ImportedServers: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(subscription.displayName, systemImage: "link").font(.headline).lineLimit(1)
                     if let date = subscription.lastUpdated {
-                        Text(tr("Updated ") + date.formatted(date: .abbreviated, time: .shortened))
+                        Text(tr("Updated ") + date.formatted(.dateTime.day().month().year().hour().minute().locale(InterfaceLanguage.shared.locale)))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text(subscription.nodeIDs.isEmpty ? tr("Subscription · awaiting first download") : tr("Subscription · awaiting refresh of the changed link"))
@@ -311,15 +316,11 @@ struct ImportedServers: View {
                 if let routing = subscription.providerRouting {
                     Text(routing.geoSummary + tr(" · %@ omitted", routing.omittedRules))
                     if let tags = routing.geoTags { Text(tags.joined(separator: " · ")) }
-                } else {
-                    Text(tr("No GeoIP or GeoSite lists found in the subscription."))
                 }
                 if warnings > 0 {
                     Label(tr("Possible bypass or destination routing on %@ servers", warnings), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
-                Text(tr("Exit IPs can reveal differences, but cannot prove hidden rules."))
-                    .foregroundStyle(.secondary)
             }
             .font(.callout).fixedSize(horizontal: false, vertical: true)
             Divider()
@@ -531,7 +532,8 @@ private struct SubscriptionAllowance: View {
 
     private var allowance: String {
         if let remaining = usage?.remaining, let total = usage?.total {
-            return tr("%@ of %@ left", ByteCountFormatter.string(fromByteCount: remaining, countStyle: .file), ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
+            let units = ByteCountFormatStyle(style: .file).locale(InterfaceLanguage.shared.locale)
+            return tr("%@ of %@ left", units.format(remaining), units.format(total))
         }
         if usage?.total == 0 { return tr("No limit reported") }
         return tr("Not reported")
@@ -539,7 +541,7 @@ private struct SubscriptionAllowance: View {
 
     private var expiration: String {
         if let date = usage?.expiresAt {
-            return (date <= .now ? tr("Expired · ") : "") + date.formatted(date: .abbreviated, time: .shortened)
+            return (date <= .now ? tr("Expired · ") : "") + date.formatted(.dateTime.day().month().year().hour().minute().locale(InterfaceLanguage.shared.locale))
         }
         return usage?.expire == 0 ? tr("No expiry reported") : tr("Not reported")
     }

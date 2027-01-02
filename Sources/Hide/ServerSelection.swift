@@ -16,6 +16,9 @@ enum ServerScope: String, Sendable {
 }
 
 extension ServerLibrary {
+    // This pool never starts a tunnel. A comparison covers the whole library even when a route is pinned.
+    var comparisonCandidates: VPNCandidates { VPNCandidates(nodes: nodes) }
+
     mutating func select(_ id: UUID?, for scope: ServerScope) throws {
         if let id {
             guard let node = nodes.first(where: { $0.id == id }) else {
@@ -76,206 +79,170 @@ struct ServerOptions: Sendable {
         return false
     }
 
-    @MainActor func title(for scope: ServerScope) -> String {
-        if scope == .both && split { return tr("Separate servers") }
+    @MainActor func title(for scope: ServerScope) -> String? {
         guard let id = scope.selection(in: preferences) else {
-            return (scope == .udp ? preferences.autoUDP : preferences.autoTCP) == true
-                ? tr("Auto · compare servers") : tr("Choose a server or Auto")
+            return (scope == .udp ? preferences.autoUDP : preferences.autoTCP) == true ? tr("Auto") : nil
         }
-        return entries.first { $0.id == id && scope.accepts(udp: $0.udp) }?.display.localizedSummary
-            ?? tr("Unavailable · choose again")
+        return entries.first { $0.id == id && scope.accepts(udp: $0.udp) }?.display.title
     }
 }
 
-struct OverviewServers: View {
-    let model: Workspace
-    let options: ServerOptions?
-    let failed: Bool
-
-    var body: some View {
-        let policy = model.identity.profile.policy
-        if let primary = ServerScope.choices(for: policy).first {
-            Button {
-                if options?.entries.isEmpty == true { model.destination = .servers }
-                else { model.showServerPicker(preferences: options?.preferences) }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "server.rack").foregroundStyle(model.appearance.accent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(policy.tcp == .chained ? tr("VPN entry for Tor") : primary == .udp ? tr("UDP server") : tr("VPN server"))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if let options {
-                            if primary == .both && options.split {
-                                Text("TCP · " + options.title(for: .tcp)).lineLimit(1)
-                                Text("UDP · " + options.title(for: .udp)).lineLimit(1)
-                            } else {
-                                Text(options.entries.isEmpty && options.preferences == VPNPreferences()
-                                     ? tr("Add server…") : options.title(for: primary)).font(.headline).lineLimit(1)
-                            }
-                        } else {
-                            Text(failed ? tr("Unavailable") : tr("Loading server library…"))
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if let preferences = options?.preferences {
-                        let tcp = preferences.tcp.flatMap { model.connection.latencies[$0]?.tcp }
-                        let udp = preferences.udp.flatMap { model.connection.latencies[$0]?.udp }
-                        if (primary != .udp && tcp != nil) || (primary != .tcp && udp != nil) {
-                            LatencyLabel(latency: .init(tcp: tcp, udp: udp), scope: primary)
-                        }
-                    }
-                    Text(tr("Choose…")).fixedSize().foregroundStyle(model.appearance.accent)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .padding(12).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        if policy.tcp.usesTor {
-            Label(policy.tcp == .chained ? tr("The VPN is the first hop. Tor chooses the exit.")
-                  : tr("Tor chooses the TCP route and exit. Manage bridges in Tor."),
-                  systemImage: "network").font(.callout).foregroundStyle(.secondary)
-        }
-    }
-}
-
+/// A flat list across all subscriptions. The search and sort affect presentation only.
 struct ServerSelection: View {
     let model: Workspace
-    let identity: Identity
-    @State private var options: ServerOptions?
+    let options: ServerOptions
+    @Binding var saving: Bool
     @State private var scope: ServerScope
     @State private var search = ""
-    @State private var saving = false
     @State private var sortByLatency = false
     @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
 
-    init(model: Workspace, options: ServerOptions? = nil) {
+    init(model: Workspace, options: ServerOptions, saving: Binding<Bool>) {
         self.model = model
-        identity = model.identity
-        _options = State(initialValue: options)
+        self.options = options
+        _saving = saving
         _scope = State(initialValue: ServerScope.choices(for: model.identity.profile.policy).first ?? .tcp)
     }
 
+    private var scopes: [ServerScope] { ServerScope.choices(for: model.identity.profile.policy) }
+
     var body: some View {
-        let scopes = ServerScope.choices(for: identity.profile.policy)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(tr("Choose server"), systemImage: "server.rack").font(.title2.bold())
-                Spacer()
-                Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            HStack {
-                Text(identity.name + " · " + tr(identity.profile.policy.title)).lineLimit(1)
-                Spacer()
-                if model.preparation.running {
-                    Text(model.preparation.label).monospacedDigit().lineLimit(1)
-                } else if model.preparationKey != nil {
-                    Button {
-                        model.connection.resetServerMeasurements()
-                        model.serverRevision += 1
-                    } label: {
-                        Label(tr("Check again"), systemImage: "arrow.clockwise")
-                    }.buttonStyle(.borderless).fixedSize()
-                }
-            }.foregroundStyle(.secondary).font(.callout)
-            if case .failed = model.preparation {
-                Text(model.preparation.label).font(.callout).foregroundStyle(.secondary)
-            }
-            if let options {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = query.isEmpty ? options.entries : options.entries.filter { $0.matches(query) }
+        let rows = sortByLatency ? matches.sortedByLatency(model.connection.latencies, for: scope) : matches
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(tr(model.identity.profile.policy.tcp == .chained ? "VPN entry for Tor" :
+                        scopes == [.udp] ? "UDP server" : "Servers"))
+                    .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text("\(rows.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer(minLength: 0)
                 if scopes.count > 1 {
                     Picker(tr("Transport"), selection: $scope) {
                         ForEach(scopes, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    }.labelsHidden().fixedSize()
                 }
-                HStack {
-                    TextField(tr("Search by country, server or subscription"), text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    LatencySortButton(enabled: $sortByLatency, scope: scope)
+                Button { model.pingServers() } label: {
+                    Label(tr("Ping all"), systemImage: "waveform.path.ecg")
                 }
-                let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-                let latencies = model.connection.latencies
-                let filtered = options.entries.filter { scope.accepts(udp: $0.udp) && $0.matches(query) }
-                let rows = sortByLatency ? filtered.sortedByLatency(latencies, for: scope) : filtered
-                let split = scope == .both && options.split
-                let current = scope.selection(in: options.preferences)
-                Button { select(nil) } label: {
-                    HStack {
-                        Label(tr("Auto · compare servers"), systemImage: "bolt")
-                        Spacer()
-                        if current == nil && !split && (scope == .udp ? options.preferences.autoUDP : options.preferences.autoTCP) == true { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                    }.padding(10).contentShape(Rectangle())
-                }.buttonStyle(.plain).hidePanel()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { item in
-                            let selected = !split && item.id == current
-                            Button { select(item.id) } label: {
-                                HStack(spacing: 12) {
-                                    ImportedServerLabel(presentation: item.display)
-                                    Spacer()
-                                    Text(item.source ?? tr("Manual")).font(.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1).frame(maxWidth: 94, alignment: .trailing)
-                                    LatencyLabel(latency: latencies[item.id], scope: scope, checking: model.preparation.running)
-                                        .frame(minWidth: 82, alignment: .trailing)
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? model.appearance.accent : Color.secondary)
-                                }.padding(10).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                            Divider().padding(.leading, 10)
-                        }
-                        if rows.isEmpty {
-                            Text(tr("No matching servers")).foregroundStyle(.secondary).padding()
+                .disabled(model.preparation.running || model.preparationKey == nil)
+                .help(tr("Check all eligible VPN servers, including hidden rows."))
+            }
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField(tr("Country, server or subscription"), text: $search).textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel(tr("Clear search"))
+                    }
+                }.padding(.horizontal, 9).frame(minHeight: 29)
+                    .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
+                LatencySortButton(enabled: $sortByLatency, scope: scope)
+                let auto = isSelected(nil)
+                Button { select(nil, for: scope) } label: {
+                    Label(tr("Auto"), systemImage: auto ? "checkmark" : "bolt")
+                }
+                .accessibilityAddTraits(auto ? .isSelected : [])
+                .help(tr("Auto · compare servers"))
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
+            }
+            if rows.isEmpty {
+                Text(tr("No matching servers")).foregroundStyle(.secondary).padding(.vertical, 12)
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(rows) { item in
+                                row(item).overlay(alignment: .bottom) {
+                                    if item.id != rows.last?.id { Divider().padding(.leading, 42) }
+                                }
+                            }
                         }
                     }
-                }.hidePanel()
-                if scopes.count > 1 {
-                    Text(scope == .tcp ? tr("Only TCP changes. UDP keeps its current route.") :
-                         scope == .udp ? tr("Only UDP changes. TCP keeps its current route.") :
-                         tr("Only servers with UDP enabled are shown. Select TCP to choose a TCP-only server."))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .hidePanel()
+                    .onAppear {
+                        if let selected = scope.selection(in: options.preferences) {
+                            reader.scrollTo(selected, anchor: .center)
+                        }
+                    }
                 }
-                if identity.profile.policy.tcp == .chained {
-                    Text(tr("The VPN is the first hop. Tor chooses the exit.")).font(.callout)
-                }
-                Text(tr("A manual choice stays fixed. Server country may differ from the exit country."))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if error == nil { ProgressView() }
-            if let error { Text(error).foregroundStyle(.red) }
-            Button(tr("Open server lists")) { model.destination = .servers; dismiss() }
-        }
-        .padding(22).frame(width: 510, height: 515, alignment: .topLeading)
-        .background(model.appearance.surface)
-        .tint(model.appearance.accent)
-        .disabled(saving).interactiveDismissDisabled(saving)
-        .task(id: model.refreshRevision) {
-            guard options == nil || model.refreshRevision > 0 else { return }
-            do {
-                let result = try await IdentityVault.perform { [id = identity.id] in try ServerOptions(ServerLibrary.load(id)) }
-                if scope == .both && result.split {
-                    if result.needsChoice(for: Preset.hybrid.policy) { scope = .udp }
-                    else if result.needsChoice(for: Preset.chained.policy) { scope = .tcp }
-                }
-                options = result
-            } catch {
-                self.error = tr("Unable to unlock the saved server library in macOS Keychain.")
             }
-        }
+        }.disabled(saving)
     }
 
-    private func select(_ id: UUID?) {
-        guard !saving, !model.connection.busy, model.identity == identity else { return }
+    private func isSelected(_ id: UUID?) -> Bool {
+        let preferences = options.preferences
+        guard scope != .both || !options.split, scope.selection(in: preferences) == id else { return false }
+        return id != nil || (scope == .udp ? preferences.autoUDP : preferences.autoTCP) == true
+    }
+
+    private func row(_ item: ServerOptions.Entry) -> some View {
+        let selected = isSelected(item.id)
+        let split = scope == .both && options.split
+        let tcp = split && options.preferences.tcp == item.id
+        let udp = split && options.preferences.udp == item.id
+        let marked = selected || tcp || udp
+        let target = scope == .both && !item.udp ? ServerScope.tcp : scope
+        let usable = target.accepts(udp: item.udp)
+        return Button { select(item.id, for: target) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(marked ? model.appearance.accent : Color.secondary)
+                    .frame(width: 20).accessibilityHidden(true)
+                ImportedServerLabel(presentation: item.display).layoutPriority(1)
+                if tcp || udp {
+                    Text(tcp ? "TCP" : "UDP").font(.caption.bold()).foregroundStyle(model.appearance.accent)
+                }
+                Spacer(minLength: 2)
+                if let warning = model.exitComparisons[item.id], warning.warning {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        .accessibilityLabel(tr(warning.rawValue)).help(tr(warning.rawValue))
+                }
+                Text(item.source ?? tr("Manual")).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).frame(maxWidth: 118, alignment: .trailing)
+                if !usable {
+                    Text(tr("TCP only")).foregroundStyle(.secondary).font(.callout).frame(minWidth: 94, alignment: .trailing)
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        LatencyLabel(latency: model.connection.latencies[item.id], scope: target, checking: model.preparation.running)
+                        if target != scope {
+                            Text(tr("TCP only")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.frame(minWidth: 94, alignment: .trailing)
+                }
+            }
+            .padding(.horizontal, 12).frame(minHeight: 50)
+            .background(marked ? model.appearance.sidebarSelection : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!usable)
+        .help(target != scope ? tr("Only TCP changes. UDP keeps its current route.") : item.display.localizedSummary)
+        .accessibilityAddTraits(marked ? .isSelected : [])
+    }
+
+    private func select(_ id: UUID?, for target: ServerScope) {
+        guard !saving, !model.connection.busy else { return }
+        let identity = model.identity.id
         saving = true
-        let target = scope
+        error = nil
         Task {
             defer { saving = false }
             do {
-                try await IdentityVault.perform { [key = identity.id] in
-                    _ = try ServerLibrary.update(key) { try $0.select(id, for: target) }
+                let updated = try await IdentityVault.perform {
+                    try ServerOptions(ServerLibrary.update(identity) { try $0.select(id, for: target) })
                 }
-                model.sheet = nil
-                model.serverRevision += 1
+                guard model.identity.id == identity, model.destination == .overview else { return }
+                model.didSelectServer(updated)
+                if target == .tcp && scopes.contains(.udp) && updated.needsChoice(for: Preset.hybrid.policy) {
+                    scope = .udp
+                } else if target == .udp && scopes.contains(.tcp) && updated.needsChoice(for: Preset.chained.policy) {
+                    scope = .tcp
+                }
             } catch {
                 self.error = tr((error as? LocalizedError)?.errorDescription ?? "Unable to save the server library in Keychain.")
             }

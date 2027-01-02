@@ -27,30 +27,23 @@ struct VPNProfileCheckView: View {
                     Text(tr("Connect VPN")).font(.title2.bold())
                     Text(identity.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(identity.tunnelSettings.stack.rawValue).font(.headline)
-                    Text("MTU \(String(identity.tunnelSettings.mtu.rawValue))")
-                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                }.fixedSize()
             }
             ConnectionCheckContent {
-                if connection.phase == .idle {
-                    Text(identity.scanSettings.summary).font(.callout.weight(.medium))
-                }
-                Text(tr("Checks from Servers are reused for two minutes. Hide! verifies the selected tunnel before connecting."))
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if connection.phase == .blocked || connection.phase == .failed {
-                    Label(tr("The retained firewall block stays active. Reconnect uses only permitted carriers."), systemImage: "lock.shield")
-                        .font(.callout).foregroundStyle(.secondary)
+                if engine != nil {
+                    ConnectionPath(policy: identity.profile.policy, animating: true)
                 } else {
-                    Label(tr("Existing network connections may be interrupted when the system tunnel starts."), systemImage: "info.circle")
-                        .font(.callout).foregroundStyle(.secondary)
+                    if connection.phase == .blocked || connection.phase == .failed {
+                        Label(tr("The retained firewall block stays active. Reconnect uses only permitted carriers."), systemImage: "lock.shield")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        Label(tr("Existing network connections may be interrupted when the system tunnel starts."), systemImage: "info.circle")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup(tr("Advanced connection checks"), isExpanded: $advanced) {
+                        ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
+                            .padding(.top, 8)
+                    }
                 }
-                DisclosureGroup(tr("Advanced connection checks"), isExpanded: $advanced) {
-                    ProfileCheckFields(inputs: $inputs, udp: identity.profile.policy.udp)
-                        .padding(.top, 8)
-                }.disabled(engine != nil)
                 if engine != nil && total > 0 {
                     ProgressView(value: Double(checked), total: Double(total)) {
                         Text(tr("Preparing routes"))
@@ -65,9 +58,8 @@ struct VPNProfileCheckView: View {
             Divider()
             HStack {
                 if engine != nil {
-                    ProgressView().controlSize(.small)
                     Spacer()
-                    Button(tr("Cancel")) { engine = nil; message = tr("Cancelled") }
+                    Button(tr("Cancel")) { engine = nil; dismiss() }.keyboardShortcut(.cancelAction)
                 } else {
                     Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                     Spacer()
@@ -108,10 +100,10 @@ struct VPNProfileCheckView: View {
                     (try VPNCandidates.forConnection(identity), try CustomDNS.effective(identity: identity.id), try GeoRouteStore.load(identity.id))
                 }
                 try Task.checkCancellation()
-                guard !candidates.nodes.isEmpty else { message = tr("Import a VPN server in Servers first."); return }
+                guard !candidates.nodes.isEmpty else { message = tr("Add a VPN server in Subscriptions & Tor."); return }
                 total = VPNServerHealth.requests(candidates: candidates, policy: identity.profile.policy, splitIDs: geo?.serverIDs ?? []).count
                 checked = 0
-                message = tr("Using recent results and checking any remaining servers…")
+                message = tr("Checking VPN routes…")
                 let plan = try await VPNProfileCheck.prepareRanked(policy: identity.profile.policy,
                     candidates: candidates, resolver: dns, geoRoutes: geo, failoverEndpoint: url,
                     allowBootstrap: inputs.allowBootstrap, engine: engine, endpoint: url,
@@ -129,7 +121,7 @@ struct VPNProfileCheckView: View {
                     return
                 }
                 if plan.vpn.geoRoutes?.usesTor != true {
-                    message = tr("Verifying the selected packet routes and protected DNS…")
+                    message = tr("Checking the tunnel and DNS…")
                     let result = try await plan.validate(engine: engine, tunnel: identity.tunnelSettings, verifyPreparedDNS: true)
                     guard result.startedProfile && result.verifiedPreparedDNS else {
                         throw VPNProfileCheck.Failure.preparedDNSUnavailable

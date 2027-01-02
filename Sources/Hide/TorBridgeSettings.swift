@@ -17,6 +17,12 @@ struct TorBridgeSettings: View {
     init(model: Workspace) {
         self.model = model
         identityID = model.identity.id
+        #if DEBUG
+        if model.previewLibrary != nil {
+            _loading = State(initialValue: false)
+            _loaded = State(initialValue: true)
+        }
+        #endif
     }
 
     private var speedIdentity: Identity {
@@ -28,21 +34,25 @@ struct TorBridgeSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            LabeledContent(tr("Saved bridges"), value: loaded ? String(saved.count) : tr("Unavailable"))
             if !saved.isEmpty {
-                Text(savedTransports).font(.callout).foregroundStyle(.secondary)
-                ForEach(Array(saved.enumerated()), id: \.offset) { index, bridge in
-                    HStack {
-                        Text(tr("%@ bridge %@", bridge.transport.rawValue, index + 1))
-                        Spacer()
-                        Button(tr("Speed test · 10 s…")) { speedIndex = index }
-                            .disabled(editing || loading || model.connection.busy)
-                            .sheet(isPresented: Binding(get: { speedIndex == index }, set: { if !$0 { speedIndex = nil } })) {
-                                TorProfileCheckView(identity: speedIdentity, singleBridge: bridge, measureSpeed: true)
-                            }
-                        Button(tr("Remove…")) { bridgeToRemove = index }
-                            .disabled(editing || loading)
+                DisclosureGroup {
+                    ForEach(Array(saved.enumerated()), id: \.offset) { index, bridge in
+                        HStack {
+                            Text(tr("%@ bridge %@", bridge.transport.rawValue, index + 1))
+                            Spacer()
+                            Button(tr("Speed test · 10 s…")) { speedIndex = index }
+                                .disabled(editing || loading || model.connection.busy)
+                                .sheet(isPresented: Binding(get: { speedIndex == index }, set: { if !$0 { speedIndex = nil } })) {
+                                    TorProfileCheckView(identity: speedIdentity, singleBridge: bridge, measureSpeed: true)
+                                }
+                            Button(tr("Remove…")) { bridgeToRemove = index }
+                                .disabled(editing || loading)
+                        }
                     }
+                    Button(tr("Remove saved bridges…"), role: .destructive) { removing = true }
+                        .disabled(editing || loading)
+                } label: {
+                    LabeledContent(tr("Saved bridges"), value: savedTransports)
                 }
             }
             if loading {
@@ -66,11 +76,10 @@ struct TorBridgeSettings: View {
                     Button(tr("Cancel")) { resetEditor() }
                 }
             } else {
-                HStack {
-                    Button(tr("Add bridges…")) { editing = true }.buttonStyle(.borderedProminent)
+                HStack(spacing: 14) {
+                    Button { editing = true } label: { Label(tr("Add bridges…"), systemImage: "plus") }
                     Link(tr("Request from Tor Project"), destination: URL(string: "https://bridges.torproject.org/")!)
                 }
-                if !saved.isEmpty { Button(tr("Remove saved bridges…"), role: .destructive) { removing = true } }
             }
             if let error { Text(tr(error)).foregroundStyle(.red) }
         }
@@ -171,14 +180,15 @@ struct BridgePolicySettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label(tr("Tor entry"), systemImage: "arrow.triangle.branch").font(.headline)
-            Picker(tr("Bridge policy"), selection: mode) {
-                ForEach(Bridges.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(tr("Tor bridges"), systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
+                Spacer()
+                Picker(tr("Bridge policy"), selection: mode) {
+                    ForEach(Bridges.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            .pickerStyle(.segmented).labelsHidden()
-
-            Text(policyDescription).foregroundStyle(.secondary)
+            Text(policyDescription).font(.callout).foregroundStyle(.secondary)
             DisclosureGroup(tr("Transport details")) {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent(tr("Tor runtime"), value: TorDirectRuntime.embeddedAvailable ? tr("Embedded Tor + Lyrebird") :
@@ -198,8 +208,8 @@ struct BridgePolicySettings: View {
     private var policyDescription: String {
         switch mode.wrappedValue {
         case .off: tr("Connect to Tor without bridges.")
-        case .automatic: tr("Automatically discover public obfs4 bridges over the selected entry path. Saved bridges take priority.")
-        case .manual: tr("Use the bridges saved for this identity when Tor is available.")
+        case .automatic: tr("Try saved bridges first, then find public bridges.")
+        case .manual: tr("Use only the bridges you add here.")
         }
     }
 }

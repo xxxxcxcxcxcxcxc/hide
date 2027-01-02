@@ -10,9 +10,9 @@
 
 Hide! lets you choose where TCP and UDP go on your Mac. For example, you can send TCP through Tor and block UDP, or give UDP its own VPN server. Save each setup under a separate identity.
 
-![Hide! Overview with a Tor circuit from Dublin through Amsterdam and Stockholm to Vienna](.design/brand/overview.png)
+![Connection screen with Helsinki selected as the VPN entry for Tor and response times for each server](.design/brand/connection.png)
 
-*Sample session. The lines show the order of the hops. Locations are estimates. Private bridges stay off the map.*
+*Main branch, sample servers. Select a row to pin the VPN entry. Tor chooses the exit.*
 
 ## Try it on your Mac
 
@@ -31,9 +31,13 @@ shasum -a 256 -c Hide-macOS-arm64.dmg.sha256
 
 Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject the disk. The [release page](https://github.com/xxxxcxcxcxcxcxc/hide/releases/tag/v0.5.0-beta.2) also offers a ZIP of the same app. The build is ad hoc signed. Developer ID signing and notarization are pending.
 
-1. In **Servers**, add an HTTPS subscription or import a server. Skip this step for Tor only.
-2. In **Overview**, select an identity and profile. Hide! checks eligible servers automatically. If another VPN owns the default route, disconnect it before starting the tunnel.
-3. Click **Connect** once. If checks are still running, Hide! waits for the selected routes. Open **Inspector** (under **Settings** on the main branch) to see which DNS and HTTPS checks passed.
+In **beta 2**, add your subscription in **Servers**, choose a route in **Settings → Servers** and connect from **Overview**.
+
+### On the main branch
+
+1. Open **Subscriptions & Tor** to add an HTTPS link or import a server. For Tor only, you can skip this step. Add a bridge here if automatic discovery fails.
+2. In **Connection**, select an identity and a mode. Choose a server or select **Auto**. Use **Ping all** for fresh measurements across subscriptions.
+3. Click **Connect**. If checks are running, Hide! waits for the required routes. Disconnect any other VPN that owns the default route first.
 
 ## Choose a route
 
@@ -44,16 +48,24 @@ Open **Hide-macOS-arm64.dmg**, drag **Hide.app** to **Applications**, then eject
 | Tor over VPN | Mac → VPN → Tor → destination | Blocked by default |
 | Hybrid | Mac → Tor → destination | Separate VPN |
 
-On the main branch, choose **Overview → Choose…** to search by country and pin one server for **TCP + UDP**. For **Tor over VPN**, this selects the VPN entry. Tor chooses the exit. In beta 2, the server pickers are in **Settings → Servers**.
+**TCP + UDP** selects both paths on a server that supports UDP. You can also choose each path separately. The list shows measurements in milliseconds. TCP includes HTTPS setup through the server. UDP measures a datagram round trip. In Tor over VPN mode, the value covers the VPN entry.
 
 <table>
   <tr>
-    <td width="50%"><a href=".design/brand/profiles.png"><img alt="Profiles with Tor over VPN selected" src=".design/brand/profiles.png"></a></td>
-    <td width="50%"><a href=".design/brand/inspector.png"><img alt="Inspector showing the configured policy and available local checks" src=".design/brand/inspector.png"></a></td>
+    <td width="50%"><a href=".design/brand/subscriptions.png"><img alt="Subscription lists, bridge discovery and manual bridge entry" src=".design/brand/subscriptions.png"></a></td>
+    <td width="50%"><a href=".design/brand/overview.png"><img alt="Sample Tor circuit from Dublin through Amsterdam and Stockholm to Vienna" src=".design/brand/overview.png"></a></td>
   </tr>
   <tr>
-    <td><b>Profiles</b><br>Choose a preset or edit the TCP and UDP paths separately.</td>
-    <td><b>Inspector</b><br>Compare the saved policy with what macOS and the test sites report.</td>
+    <td><b>Subscriptions &amp; Tor</b><br>Refresh a list, paste a bridge or test a Tor route.</td>
+    <td><b>Connected</b><br>Follow the observed circuit. Locations are estimates. Private bridges stay off the map.</td>
+  </tr>
+  <tr>
+    <td><a href=".design/brand/profiles.png"><img alt="Profiles with Tor over VPN selected" src=".design/brand/profiles.png"></a></td>
+    <td><a href=".design/brand/inspector.png"><img alt="Inspector showing the configured policy and available local checks" src=".design/brand/inspector.png"></a></td>
+  </tr>
+  <tr>
+    <td><b>Settings → Profiles</b><br>Choose a preset or edit the TCP and UDP paths separately.</td>
+    <td><b>Settings → Inspector</b><br>Compare the saved policy with what macOS and the test sites report.</td>
   </tr>
 </table>
 

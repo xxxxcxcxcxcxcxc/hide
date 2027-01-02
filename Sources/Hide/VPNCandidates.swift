@@ -59,9 +59,9 @@ struct VPNCandidates: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .choose: "Choose a server or Auto on Overview before connecting."
-            case .selection(.tcp): "The saved TCP server is unavailable. Choose another server or Auto in Servers."
-            case .selection(.udp): "The saved UDP server is missing or UDP is disabled. Review Servers."
+            case .choose: "Choose a server or Auto in Connection."
+            case .selection(.tcp): "The TCP server is unavailable. Choose another server or Auto."
+            case .selection(.udp): "Choose a server that supports UDP."
             }
         }
     }

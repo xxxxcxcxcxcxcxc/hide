@@ -257,10 +257,12 @@ final class SystemConnection {
     }
 
     #if DEBUG
-    static func previewStartup(failure: SystemHelper.Failure?) -> SystemConnection {
+    static func previewStartup(failure: SystemHelper.Failure?, address: String? = nil, phase: Phase = .idle) -> SystemConnection {
         let connection = SystemConnection()
         connection.startupAttempted = true
         connection.startupFailure = failure
+        connection.originalIP = address
+        connection.phase = phase
         return connection
     }
 
@@ -581,7 +583,7 @@ final class SystemConnection {
                 case TorProfileCheck.Failure.rejected:
                     detail = "Tor started, but the selected HTTPS endpoint did not return 204."
                 case TorConfigurationError.transportUnavailable, TorConfigurationError.bridgesUnavailable:
-                    detail = "No compatible Tor bridge is available. Review Tor Bridges."
+                    detail = "No compatible bridge. Open Subscriptions & Tor."
                 case TorRuntimeError.invalidBinary:
                     detail = "The packaged Tor runtime is unavailable."
                 case TorProfileCheck.Failure.torStopped:

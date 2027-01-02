@@ -148,7 +148,7 @@ struct GeoRouteSettings: View {
 
     private func serverObservations(_ servers: [ImportedNode]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("A missing site response only limits the IP comparison. Check VPN availability in Servers."))
+            Text(tr("A missing reply limits the IP comparison. Check the server in Connection."))
                 .font(.callout).foregroundStyle(.secondary)
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(servers) { node in
@@ -314,7 +314,7 @@ struct GeoRouteSettings: View {
             Text(tr("Review supplied domain and IP lists in order. Choose a VPN server, Tor over VPN or Block for each target. Unmatched traffic uses your profile."))
                 .font(.callout).foregroundStyle(.secondary)
             if !exitComparisons.isEmpty {
-                Text(tr("Exit comparisons cover the two sites tested in Servers. Matching IPs cannot rule out other destination rules."))
+                Text(tr("Matching IPs at two sites cannot rule out other destination rules."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Menu(tr("Choose subscription…")) {

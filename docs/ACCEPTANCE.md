@@ -32,10 +32,12 @@ On a clean test Mac, use the packaged app outside the terminal launcher. Check t
 
 ## Verify automatic preparation
 
-1. Launch the packaged app with a test identity. Approve access and leave Overview untouched. Check that the public IP lookup and eligible server checks finish without starting a tunnel. Confirm that only due subscriptions with daily refresh enabled attempt a VPN update.
-2. Select Connect during a scan. Cancel it, then repeat while switching profiles and identities. In each case verify that no previous selection starts a tunnel. Repeat with an unavailable pinned UDP route and confirm that a TCP reply alone cannot trigger the queued start.
-3. Use a working profile and select Connect once during preparation. Verify reuse of fresh results, packet checks for the selected routes and the resulting system session. Repeat with advanced options and a different HTTPS endpoint to exercise a fresh scan.
-4. Run a saved bridge speed test. Record the bootstrap, HTTPS and download outcomes separately. Check the ten-second download budget, the 100 MB ceiling and teardown on cancellation. Confirm that startup alone never schedules this download.
+1. Launch the packaged app with a test identity. Approve access and leave **Connection** untouched. Check that the public IP lookup and eligible server checks finish without starting a tunnel. Confirm that only due subscriptions with daily refresh enabled attempt a VPN update.
+2. In **Connection**, pin one server and filter the list. Select **Ping all**. Verify that the check covers eligible servers across all lists, leaves the pin in place and shows milliseconds or an explicit failure for each tested transport. Select **Latency** and confirm the saved order stays unchanged.
+3. Select Connect during a scan. Cancel it, then repeat while switching profiles and identities. In each case verify that no previous selection starts a tunnel. Repeat with an unavailable pinned UDP route and confirm that a TCP reply alone cannot trigger the queued start.
+4. Use a working profile and select Connect once during preparation. Verify reuse of fresh results, packet checks for the selected routes and the resulting system session. Repeat with advanced options and a different HTTPS endpoint to exercise a fresh scan.
+5. Open **Subscriptions & Tor → Saved bridges**. Run a saved bridge speed test. Record the bootstrap, HTTPS and download outcomes separately. Check the ten-second download budget, the 100 MB ceiling and teardown on cancellation. Confirm that startup alone never schedules this download.
+6. Compare VPN, Tor over VPN, Tor only and Hybrid. Verify that the moving marker appears only during a requested start, remains still with Reduce Motion on and stops after cancellation. Check the TCP and UDP paths independently.
 
 ## Run the live cases in the same session
 
@@ -45,7 +47,7 @@ Use saved profiles and test destinations you control. Confirm the expected behav
 | --- | --- |
 | Import a real VPN subscription and connect with its supported TCP and UDP carrier | The tunnel starts, the independent test endpoint observes the selected VPN path, and ordinary GUI and CLI connections use it. |
 | IPv4, IPv6 and DNS | Each applicable address family reaches the selected path or is blocked. The first unscoped system resolver is 127.0.0.1 port 15553 while connected. The TUN address 198.18.25.2 still responds to intercepted port-53 queries. Both use the profile's encrypted DNS policy. |
-| Destination-specific exit IP | In Servers, use the globe action on a saved gateway. Compare Russian and international witness addresses. While connected, compare the separate Inspector results. A gateway may select different exits, and a failed witness is reported separately. |
+| Destination-specific exit IP | In **Subscriptions & Tor → Manage servers**, use the globe action on a saved gateway. Compare Russian and international witness addresses. While connected, compare the separate Inspector results. A gateway may select different exits, and a failed witness is reported separately. |
 | Scheduled refresh | Enable daily refresh on a test subscription. Verify the protected TCP path, DNS and device preference. Test a failed download, disabling refresh during a request and a changed URL. Confirm no direct retry. |
 | Server scanning | Check a list with numeric and named endpoints in Parallel mode. Confirm that checks start together, results appear as they arrive and a stalled server times out independently. Repeat in One at a time mode and verify saved order. Compare exit observations with the address reported before connection. |
 | VPN-only UDP | A controlled UDP receiver receives the expected datagram through the VPN. |

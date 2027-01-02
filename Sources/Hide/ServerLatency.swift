@@ -43,7 +43,7 @@ struct LatencyLabel: View {
             if scope != .udp { reading("TCP", latency?.tcp) }
             if scope != .tcp { reading("UDP", latency?.udp) }
         }
-        .font(.caption.monospacedDigit())
+        .font(.callout.monospacedDigit())
         .fixedSize()
         .accessibilityElement(children: .combine)
         .help(tr("Last response through the VPN. TCP includes HTTPS setup. UDP measures a datagram round trip."))

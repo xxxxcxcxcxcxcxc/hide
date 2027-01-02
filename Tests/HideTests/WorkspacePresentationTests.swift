@@ -43,6 +43,62 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
           tcp: tcp.map { .init(milliseconds: $0, regionalReplies: 0) }, udpMilliseconds: udp, timedOut: timeout)
 }
 
+private func exampleLibrary(count: Int = 12) throws -> ServerLibrary {
+    let names = ["🇫🇮 Helsinki", "🇩🇪 Frankfurt", "🇳🇱 Amsterdam", "🇸🇪 Stockholm", "🇫🇷 Paris", "🇨🇭 Zurich",
+                 "🇬🇧 London", "🇨🇦 Toronto", "🇯🇵 Tokyo", "🇦🇺 Sydney", "🇦🇹 Vienna", "🇵🇱 Warsaw"]
+    let nodes = (0..<count).map { i in
+        let suffix = i < names.count ? "" : " · \(i / names.count + 1)"
+        return ImportedNode(name: names[i % names.count] + suffix, kind: .vless,
+                            server: "192.0.2.\(i + 1)", port: 443, options: i == 4 ? [:] : ["udp": .flag(true)])
+    }
+    let travel = VPNSubscription(name: "Travel", address: "https://travel.example/list",
+                                 nodeIDs: nodes.prefix(5).map(\.id), lastUpdated: Date(timeIntervalSince1970: 1798848000),
+                                 usage: SubscriptionUsage(header: "upload=300000000;download=12000000000;total=100000000000"))
+    let home = VPNSubscription(name: "Home", address: "https://home.example/list",
+                               nodeIDs: nodes.dropFirst(5).map(\.id))
+    var library = ServerLibrary(nodes: nodes, subscriptions: [travel, home])
+    try library.select(nodes[0].id, for: .both)
+    return library
+}
+
+private func exampleChecks(_ library: ServerLibrary) -> [VPNServerHealth.Check] {
+    let values = [63, 81, 57, 94, 105, 79, 116, 158, 222, 307, 86, 96]
+    return library.nodes.enumerated().map { i, node in
+        let value = values[i % values.count]
+        return latencySample(node, tcp: i == 9 ? nil : value, udp: i != 9 && node.supportsUDP ? value - 23 : nil, timeout: i == 9)
+    }
+}
+
+@Test @MainActor func serverComparisonCoversAllSubscriptionsAndHonorsTransportSupport() throws {
+    let library = try exampleLibrary(count: 88)
+    let pool = library.comparisonCandidates
+    let pinned = VPNCandidates(nodes: library.nodes, preferences: library.preferences)
+    #expect(VPNServerHealth.requests(candidates: pinned, policy: Preset.vpn.policy).count == 1)
+    let vpn = VPNServerHealth.requests(candidates: pool, policy: Preset.vpn.policy)
+    #expect(vpn.map(\.node.id) == library.nodes.map(\.id))
+    #expect(vpn.allSatisfy { $0.tcp && $0.udp == $0.node.supportsUDP })
+    let chained = VPNServerHealth.requests(candidates: pool, policy: Preset.chained.policy)
+    #expect(chained.count == 88)
+    #expect(chained.allSatisfy { $0.tcp && !$0.udp })
+    let hybrid = VPNServerHealth.requests(candidates: pool, policy: Preset.hybrid.policy)
+    #expect(hybrid.count == 87)
+    #expect(hybrid.allSatisfy { !$0.tcp && $0.udp })
+    #expect(VPNServerHealth.requests(candidates: pool, policy: Preset.tor.policy).isEmpty)
+    let options = ServerOptions(library)
+    #expect(options.entries.filter { $0.matches("home") }.count == 83)
+    #expect(options.title(for: .tcp) == "🇫🇮 Helsinki")
+    #expect(options.entries.allSatisfy { !$0.matches(".example") })
+}
+
+@Test @MainActor func connectionListScrollsAcrossSubscriptionsInTheSmallestWindow() throws {
+    let library = try exampleLibrary(count: 88)
+    let model = Workspace(preferences: Preferences())
+    model.previewServers(library, checks: exampleChecks(library))
+    let view = ServerSelection(model: model, options: try #require(model.serverOptions), saving: .constant(false))
+        .frame(width: 479, height: 242)
+    try verifyVerticalScroll(of: view, width: 479, height: 242, minimumHeight: 88 * 49)
+}
+
 @Test @MainActor func latencySortIsTransportSpecificAndNeverChangesServerChoices() throws {
     var library = pickerLibrary()
     let nodes = library.nodes
@@ -73,16 +129,40 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     #expect(connection.exitComparisons.isEmpty)
 }
 
-@Test @MainActor func comparingServerLatencyKeepsPreparationAvailableButCannotStartTunnel() async {
-    let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: nil))
+@Test @MainActor func pingRefreshesTheWholeListWithoutChangingThePinnedRoute() async throws {
+    var library = pickerLibrary()
+    let first = library.nodes[0], second = library.nodes[1]
+    try library.select(first.id, for: .both)
+    var preferences = Preferences()
+    preferences.identities[0].profile.policy = Preset.vpn.policy
+    let connection = SystemConnection.previewStartup(failure: nil)
+    let model = Workspace(preferences: preferences, connection: connection)
     await model.unlockKeychain { _ in }
-    model.showServerPicker(preferences: VPNPreferences(tcp: UUID()))
-    #expect(model.preparationKey != nil)
-    #expect(!model.canOpenConnection)
-    model.sheet = .profile
-    #expect(model.preparationKey == nil)
-    model.sheet = nil
+    let checks = [latencySample(first, tcp: 50, udp: 30), latencySample(second, tcp: nil, udp: 12)]
+    model.previewServers(library, checks: checks)
+    connection.recentScan = .init(checks: checks, engine: URL(fileURLWithPath: "/fixture"),
+                                  resolver: try CustomDNS("https://192.0.2.53/dns-query"), settings: .init())
+    #expect(model.preparation.canStartQueued)
+    try library.select(second.id, for: .both)
+    model.didSelectServer(ServerOptions(library))
+    #expect(!model.preparation.canStartQueued)
+    #expect(connection.latencies.count == 2)
+    let key = model.preparationKey
+    model.pingServers()
+    #expect(model.preparationKey != key)
+    #expect(connection.latencies.isEmpty)
+    #expect(connection.recentScan == nil)
+    #expect(model.serverOptions?.preferences == library.preferences)
     #expect(model.canOpenConnection)
+    model.sheet = .profile
+    let revision = model.serverRevision
+    model.pingServers()
+    #expect(model.serverRevision == revision)
+    #expect(!model.canOpenConnection)
+    model.sheet = nil
+    model.destination = .servers
+    #expect(model.serverOptions == nil)
+    #expect(model.preparationKey == nil)
 }
 
 @Test @MainActor func pickerPreservesExplicitRoutesAndRejectsMissingServers() throws {
@@ -127,7 +207,7 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     #expect(!model.navigationEnabled)
     await model.unlockKeychain { _ in }
     #expect(model.navigationEnabled)
-    #expect(Destination.sidebar == [.overview, .servers, .bridges, .settings])
+    #expect(Destination.sidebar == [.overview, .servers, .settings])
     #expect(model.settingsSection == .index)
     for page in Destination.allCases {
         #expect(Destination.sidebar.contains(page.parent))
@@ -173,29 +253,44 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var preferences = Preferences()
     preferences.identities.append(Identity(name: "Travel"))
-    let model = Workspace(preferences: preferences)
+    let model = Workspace(preferences: preferences, connection: .previewStartup(failure: nil, address: "192.0.2.14"))
     await model.unlockKeychain { _ in }
     let language = InterfaceLanguage.shared
     let previous = language.choice
     defer { language.choice = previous }
     language.choice = .russian
     #expect(tr("Checking servers · %@ of %@", 87, 88) == "Проверка серверов · 87 из 88")
-    for page in [Destination.overview, .settings, .identities, .profiles, .inspector] {
+    let sample = try exampleLibrary()
+    let checks = exampleChecks(sample)
+    model.previewServers(sample, checks: checks)
+    for page in [Destination.overview, .servers, .settings, .identities, .profiles, .inspector] {
         model.destination = page
         let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
         try saveWorkspaceImage(view, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-" + page.rawValue)
+        if page == .servers {
+            try saveWorkspaceImage(view, size: CGSize(width: 1050, height: 760), directory: directory, name: "ru-subscriptions")
+        }
     }
-    var sample = pickerLibrary()
-    try sample.select(sample.nodes[0].id, for: .both)
-    let vpn = Workspace(preferences: preferences)
-    vpn.applyPreset(.vpn)
-    vpn.connection.recordServerCheck(latencySample(sample.nodes[0], tcp: 63, udp: 39))
-    vpn.connection.recordServerCheck(latencySample(sample.nodes[1], tcp: 107, udp: 72))
-    let picker = ServerSelection(model: vpn, options: ServerOptions(sample)).environment(\.colorScheme, .dark)
-    try saveWorkspaceImage(picker, size: CGSize(width: 510, height: 515), directory: directory, name: "ru-server-picker")
-    model.destination = .bridges
-    let tor = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
-    try saveWorkspaceImage(tor, size: CGSize(width: 720, height: 535), directory: directory, name: "ru-tor-settings")
+    for preset in Preset.allCases {
+        preferences.identities[0].profile.policy = preset.policy
+        let vpn = Workspace(preferences: preferences, connection: .previewStartup(failure: nil, address: "192.0.2.14"))
+        await vpn.unlockKeychain { _ in }
+        vpn.previewServers(sample, checks: checks)
+        let view = WorkspaceView(model: vpn).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 1050, height: 690), directory: directory, name: "ru-" + preset.rawValue)
+    }
+    preferences.identities[0].profile.policy = Preset.chained.policy
+    let starting = Workspace(preferences: preferences,
+                             connection: .previewStartup(failure: nil, address: "192.0.2.14", phase: .starting))
+    await starting.unlockKeychain { _ in }
+    starting.previewServers(sample, checks: checks)
+    try saveWorkspaceImage(WorkspaceView(model: starting).environment(\.colorScheme, .dark),
+                           size: CGSize(width: 720, height: 535), directory: directory, name: "ru-starting")
+    let empty = Workspace(preferences: preferences, connection: .previewStartup(failure: nil))
+    await empty.unlockKeychain { _ in }
+    empty.previewServers(.init(), checks: [])
+    try saveWorkspaceImage(WorkspaceView(model: empty).environment(\.colorScheme, .dark),
+                           size: CGSize(width: 720, height: 535), directory: directory, name: "ru-empty")
     preferences.seasonalThemes = true
     let seasonal = Workspace(preferences: preferences)
     await seasonal.unlockKeychain { _ in }
@@ -245,8 +340,13 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
         ForEach(0..<8, id: \.self) { _ in Text("VPN server check") }
         ProfileCheckFields(inputs: .constant(.standard), udp: true)
     }
-    let host = NSHostingView(rootView: content.frame(width: 412))
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 412, height: 290),
+    try verifyVerticalScroll(of: content.frame(width: 412), width: 412, height: 290)
+}
+
+@MainActor private func verifyVerticalScroll(of content: some View, width: CGFloat, height: CGFloat,
+                                             minimumHeight: CGFloat = 0) throws {
+    let host = NSHostingView(rootView: content)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = host
     defer { window.contentView = nil }
@@ -257,6 +357,7 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     }
     let scroll = try #require(findScrollView(in: host))
     let document = try #require(scroll.documentView)
+    #expect(document.frame.height >= minimumHeight)
     let bottom = document.frame.height - scroll.contentSize.height
     #expect(bottom > 0)
     scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
@@ -276,6 +377,39 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     let png = try #require(bitmap.representation(using: .png, properties: [:]))
     try png.write(to: directory.appendingPathComponent(name + ".png"))
     window.contentView = nil
+}
+
+// Optional frame capture uses only synthetic credentials and the starting state.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_MOTION_FRAMES"] != nil))
+@MainActor func renderConnectionMotion() async throws {
+    let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["HIDE_TEST_MOTION_FRAMES"]))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let library = try exampleLibrary()
+    let language = InterfaceLanguage.shared
+    let previous = language.choice
+    defer { language.choice = previous }
+    language.choice = .russian
+    let model = Workspace(preferences: Preferences(), connection: .previewStartup(failure: nil, address: "192.0.2.14", phase: .starting))
+    await model.unlockKeychain { _ in }
+    model.previewServers(library, checks: exampleChecks(library))
+    let view = WorkspaceView(model: model).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+    let host = NSHostingView(rootView: view.frame(width: 720, height: 535))
+    host.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 535),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = host
+    defer { window.contentView = nil }
+    host.layoutSubtreeIfNeeded()
+    let rect = NSRect(x: 0, y: host.isFlipped ? 0 : 535 - 243, width: 720, height: 243)
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: rect))
+    let clock = ContinuousClock()
+    let start = clock.now
+    for frame in 0..<45 {
+        try await clock.sleep(until: start.advanced(by: .milliseconds(frame * 40)))
+        host.cacheDisplay(in: rect, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: directory.appendingPathComponent(String(format: "%03d.png", frame)))
+    }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["HIDE_TEST_WORKSPACE_SCREENSHOT"] != nil))
@@ -306,8 +440,17 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
     var publicDemo = demo
     publicDemo.identities[0].profile.policy = Preset.chained.policy
     publicDemo.identities.append(Identity(name: "Travel"))
-    let gallery = Workspace(preferences: publicDemo)
+    publicDemo.identities[0].profile.bridges = .automatic
+    let gallery = Workspace(preferences: publicDemo, connection: .previewStartup(failure: nil, address: "192.0.2.14"))
     await gallery.unlockKeychain { _ in }
+    let library = try exampleLibrary()
+    gallery.previewServers(library, checks: exampleChecks(library))
+    for page in [Destination.overview, .servers] {
+        gallery.destination = page
+        let view = WorkspaceView(model: gallery).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
+        try saveWorkspaceImage(view, size: CGSize(width: 1050, height: 760), directory: directory,
+                               name: page == .overview ? "connection" : "subscriptions")
+    }
     for page in [Destination.profiles, .identities, .inspector, .settings] {
         gallery.destination = page
         let view = WorkspaceView(model: gallery).environment(\.colorScheme, .dark).environment(\.locale, language.locale)
@@ -346,7 +489,8 @@ private func latencySample(_ node: ImportedNode, tcp: Int?, udp: Int?, timeout: 
         preferences.identities[0].profile.policy.udp = true
         let model = Workspace(preferences: preferences, connection: connection)
         await model.unlockKeychain { _ in }
-        let idle = Workspace(preferences: preferences)
+        let idle = Workspace(preferences: preferences, connection: .previewStartup(failure: nil, address: "192.0.2.14"))
+        idle.previewServers(library, checks: exampleChecks(library))
         if let month {
             let date = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: month, day: 1)))
             model.refreshSeason(on: date)
